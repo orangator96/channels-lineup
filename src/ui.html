@@ -62,6 +62,7 @@ header{min-width:0}
 .setrow{display:flex;gap:10px;align-items:flex-start;padding:10px 0;border-bottom:1px solid var(--line);cursor:pointer}
 .setrow input{margin-top:3px}
 .k{color:var(--dim);font-size:12px}
+a{color:#8fb4ff} a:hover{color:#b9d0ff}
 #settings h4{margin:18px 0 8px;font-size:12px;text-transform:uppercase;letter-spacing:.06em;color:var(--dim)}
 .setbtns{display:flex;gap:8px;flex-wrap:wrap}
 button.danger{color:var(--bad);border-color:#5a2a2a}
@@ -314,6 +315,10 @@ kbd{font-size:11px;background:var(--panel2);border:1px solid var(--line);border-
     <label class="setrow"><input type="checkbox" id="playlistGroups" checked><span><b>Playlist groups become groups</b><br><span class="k">A playlist group no rule recognizes (e.g. “Anime”) gets a group of its own. Off: those channels are filed by guide data and name instead. Each group's rules are in its ⋯ menu → Rules….</span></span></label>
     <div class="setrow" style="cursor:default"><span style="flex:1"><b>Channels stacks duplicates by</b><br><span class="k" id="stackInfo">Match the "Stack Duplicates" setting in your Channels apps. Copies that Channels stacks into one guide entry aren't treated as duplicates to review.</span></span>
       <select id="stackMode"><option value="number">Channel number</option><option value="guide">Guide data</option></select></div>
+    <h4>Channels DVR</h4>
+    <div class="setcol"><span class="k">The DVR this app works with: its IP or hostname, with port 8089 (e.g. 192.168.1.50:8089).</span>
+      <div style="display:flex;gap:6px;margin-top:8px"><input type="text" id="dvrAddr" style="flex:1" placeholder="192.168.1.50:8089"><button id="dvrConnect">Connect</button></div>
+      <p class="k" id="dvrInfo" style="margin:6px 0 0"></p></div>
     <h4>Automatic Updates<button type="button" class="helpq" data-help="automatic-updates" title="Help">?</button></h4>
     <div class="setcol"><b>Check the DVR for changes</b><br><span class="k">Files new channels by your rules (flagged for review), keeps event sources current, and saves your collections. It never overwrites a collection that was edited in Channels, and doesn't save while you have unsaved changes here.</span>
       <select id="updEvery"><option value="">Default</option><option value="0">Off</option><option value="15">Every 15 minutes</option><option value="30">Every 30 minutes</option><option value="60">Every hour</option><option value="180">Every 3 hours</option><option value="360">Every 6 hours</option><option value="720">Every 12 hours</option><option value="1440">Once a day</option></select></div>
@@ -323,6 +328,10 @@ kbd{font-size:11px;background:var(--panel2);border:1px solid var(--line);border-
     <label class="setrow"><input type="checkbox" id="compactCols"><span><b>Compact columns</b><br><span class="k">Narrower columns and rows, so more groups fit on screen.</span></span></label>
     <h4>Layout file</h4>
     <div class="setbtns"><button id="exportBtn">Export layout…</button><button id="importBtn">Import layout…</button></div>
+    <h4>About</h4>
+    <p class="k" id="aboutLine">Channels Lineup</p>
+    <div class="setbtns"><button id="diagBtn" title="A summary to paste into a bug report: versions, kinds of sources and counts, recent updates. No addresses or channel names.">Copy diagnostics…</button>
+      <a href="https://github.com/orangator96/channels-lineup/issues/new/choose" target="_blank" rel="noopener" style="align-self:center;font-size:12px">Report a problem ↗</a></div>
     <h4>Danger zone</h4>
     <div class="setbtns"><button class="danger" id="resetBtn">Reset layout…</button></div>
     <p class="k" id="setInfo"></p>
@@ -363,7 +372,8 @@ const newId = () => "g" + Math.random().toString(36).slice(2, 9);
 async function api(path, opts = {}) {
   const r = await fetch(path, { headers: { "Content-Type": "application/json" }, ...opts });
   const text = await r.text();
-  if (!r.ok) throw new Error(`${opts.method || "GET"} ${path} → ${r.status} ${text.slice(0, 200)}`);
+  if (!r.ok) { let why = null; try { why = JSON.parse(text).error; } catch {}
+    const e = new Error(`${opts.method || "GET"} ${path} → ${r.status} ${text.slice(0, 200)}`); e.why = why; throw e; }
   try { return text ? JSON.parse(text) : null; } catch { return text; }
 }
 
@@ -504,6 +514,9 @@ async function loadAll() {
   S.collections = Array.isArray(collections) ? collections : [];
   $("#dvrDot").className = "dot ok";
   $("#dvrStatus").textContent = `${cfg.dvr.replace(/^https?:\/\//, "")} · ${S.devices.length} source${S.devices.length === 1 ? "" : "s"}`; S.dvrAddr = cfg.dvr;
+  S.version = cfg.version; S.build = cfg.build || {}; S.python = cfg.python; S.dvrFrom = cfg.dvrFrom; S.dvrDefault = cfg.dvrDefault; S.dvrDefaultFrom = cfg.dvrDefaultFrom;
+  showDvrSetting();
+  $("#aboutLine").innerHTML = `Channels Lineup ${esc(versionText())} · <a href="#" id="aboutLink">About…</a>`;
   S.offline = new Map(Object.entries(snap.offline || {})); // a source that errors or comes back empty is offline, not emptied
   S.hiddenUids = new Set(snap.hiddenUids || []); S.hiddenKeys = new Set(snap.hiddenKeys || []); // hidden on the DVR = doesn't exist
   S.channels.clear();
@@ -1530,6 +1543,7 @@ const TOOL_ITEMS = () => [
     } },
   { label: "Mark everything as reviewed", run: () => { markAllReviewed([...S.channels.keys()].filter(u => needsReview(S.channels.get(u)))); persistLayout(); render(); toast("Everything marked reviewed", "ok"); } },
   { label: "Reload channels from DVR", run: () => boot() },
+  { label: "About Channels Lineup…", run: () => aboutDialog() },
   { label: "Re-read guide data", run: () => loadGuide(true) },
   { label: "Reset layout (everything → Unsorted)", danger: true, run: () => confirm2("Reset layout", "Moves every channel back to Unsorted and restores the default groups. Nothing changes on the DVR until you Save.", "Reset", async () => { S.dirty = true; await engineOp("reset"); render(); }) },
 ];
@@ -1549,6 +1563,15 @@ $("#settingsBtn").addEventListener("click", () => {
     : `Not stored on your DVR, so set this to match your Channels apps (Settings › Manage Sources › Stack Duplicates). Copies Channels stacks into one guide entry aren't treated as duplicates to review.`; $("#setInfo").textContent = `DVR: ${S.dvrAddr || "?"} · your layout is saved in channels_layout.json next to the script.`; $("#settings").classList.toggle("show"); });
 $("#closeSettings").addEventListener("click", () => $("#settings").classList.remove("show"));
 $("#exportBtn").addEventListener("click", () => tool("Export layout").run());
+$("#diagBtn").addEventListener("click", async () => {
+  const text = await (await fetch("/local/diagnostics")).text();
+  modal(`<h3>Diagnostics</h3><p>Paste this into a bug report. It has no addresses, source names or channel names; check it if you like.</p>
+    <textarea readonly style="width:100%;height:320px;font:12px ui-monospace,Menlo,monospace;background:var(--panel2);color:var(--text);border:1px solid var(--line);border-radius:8px;padding:8px">${esc(text)}</textarea>
+    <div class="row"><button data-cancel>Close</button><button class="primary" data-ok>Copy</button></div>`, async () => {
+      try { await navigator.clipboard.writeText(text); toast("Diagnostics copied", "ok"); }
+      catch { toast("Couldn't copy automatically: select the text and copy it.", "err"); }
+    }, true);
+});
 $("#importBtn").addEventListener("click", () => tool("Import layout").run());
 $("#resetBtn").addEventListener("click", () => tool("Reset layout").run());
 $("#stackMode").addEventListener("change", e => { S.layout.stackBy = e.target.value; persistLayout(); render(); toast(`Stacking by ${e.target.value === "guide" ? "guide data" : "channel number"}`, "ok"); });
@@ -1638,6 +1661,60 @@ document.addEventListener("keydown", e => {
   if (e.key === "/") { e.preventDefault(); $("#search").focus(); }
 });
 window.addEventListener("beforeunload", e => { if (S.dirty) { e.preventDefault(); e.returnValue = ""; } });
+
+/* ---------- Which DVR (Settings → Channels DVR; also offered when it can't be reached) ---------- */
+const bareAddr = a => String(a || "").replace(/^https?:\/\//, "");
+function showDvrSetting() {
+  if (document.activeElement !== $("#dvrAddr")) $("#dvrAddr").value = bareAddr(S.dvrAddr);
+  $("#dvrInfo").innerHTML = S.dvrFrom === "app" ? `Set here. <a href="#" id="dvrReset">Use ${esc(bareAddr(S.dvrDefault))} instead</a> (from ${({ "command line": "the command line", CHANNELS_DVR: "CHANNELS_DVR", default: "the default" })[S.dvrDefaultFrom] || "the command line or CHANNELS_DVR"}).`
+    : `From ${S.dvrFrom === "default" ? "the default" : S.dvrFrom === "CHANNELS_DVR" ? "the CHANNELS_DVR setting" : "the command line"}; an address entered here takes priority.`;
+}
+async function connectDvr(addr) {
+  let r;
+  try { r = await api("/local/dvr", { method: "POST", body: JSON.stringify({ dvr: addr || null }) }); } // test it first
+  catch (e) { return toast(e.why || e.message, "err"); }
+  const doSwitch = async () => {
+    try {
+      await api("/local/dvr", { method: "PUT", body: JSON.stringify({ dvr: addr || null }) });
+      toast(`Connected to ${bareAddr(r.dvr)} (${r.sources} sources)`, "ok");
+      $("#settings").classList.remove("show"); await boot(); refreshUpdate();
+    } catch (e) { toast(e.message, "err"); }
+  };
+  const was = bareAddr(S.dvrAddr);
+  if (S.channels.size && was && bareAddr(r.dvr) !== was)
+    confirm2("Switch to another DVR?", `Your groups list channels from ${esc(was)}. On another DVR, channels that aren't there show as missing until you remove them, and saving writes that DVR's collections.`, "Switch", doSwitch);
+  else doSwitch();
+}
+$("#dvrConnect").addEventListener("click", () => connectDvr($("#dvrAddr").value.trim()));
+$("#dvrAddr").addEventListener("keydown", e => { if (e.key === "Enter") connectDvr(e.target.value.trim()); });
+document.addEventListener("click", e => {
+  if (e.target.id === "dvrReset") { e.preventDefault(); connectDvr(null); }
+  if (e.target.id === "dvrFixBtn") connectDvr($("#dvrFix").value.trim());
+});
+
+/* ---------- About ---------- */
+const REPO = "https://github.com/orangator96/channels-lineup";
+function versionText() { const b = S.build || {}; return `${S.version || ""}${b.ref && b.ref !== "v" + S.version ? ` (${b.ref})` : ""}`; }
+function aboutDialog() {
+  const b = S.build || {}, row = (k, v) => v ? `<tr><td class="k" style="padding:3px 14px 3px 0;white-space:nowrap">${k}</td><td>${v}</td></tr>` : "";
+  const when = b.built ? new Date(b.built).toLocaleString([], { dateStyle: "medium", timeStyle: "short" }) : "";
+  modal(`<h3>Channels Lineup</h3>
+    <p style="margin-top:0">Groups and orders your Channels DVR channels into collections, and keeps them current.</p>
+    <table style="font-size:13px;margin:6px 0 10px">
+      ${row("Version", esc(S.version || "?"))}
+      ${row(/^v\d/.test(b.ref || "") ? "Release" : "Branch", b.ref ? `<a href="${REPO}/tree/${encodeURIComponent(b.ref)}" target="_blank" rel="noopener">${esc(b.ref)}</a>` : "")}
+      ${row("Commit", b.commit ? `<a href="${REPO}/commit/${esc(b.commit)}" target="_blank" rel="noopener"><code>${esc(b.commit.slice(0, 7))}</code></a>` : "")}
+      ${row("Built", esc(when))}
+      ${row("Running from", esc(b.from || "") + (S.python ? ` · Python ${esc(S.python)}` : ""))}
+    </table>
+    <p><b>Written by Claude</b>, Anthropic's AI, working with <a href="https://github.com/orangator96" target="_blank" rel="noopener">orangator96</a>, who came up with it, directed it, and tested it against a real DVR. Most of the code, tests and documentation were generated by Claude.</p>
+    <p class="k">MIT license · Not affiliated with Fancy Bits or Channels.</p>
+    <div class="setbtns" style="margin:8px 0">
+      <a href="${REPO}" target="_blank" rel="noopener">GitHub ↗</a> · <a href="#" data-help="top">User Guide</a> · <a href="${REPO}/releases" target="_blank" rel="noopener">Releases ↗</a> · <a href="${REPO}/issues/new/choose" target="_blank" rel="noopener">Report a problem ↗</a></div>
+    <div class="row"><button type="button" id="aboutDiag">Copy diagnostics…</button><button data-cancel style="display:none">Close</button><button class="primary" data-ok>Close</button></div>`, () => {});
+  $("#aboutDiag").onclick = () => { $("#modalBg").classList.remove("show"); $("#diagBtn").click(); };
+}
+document.addEventListener("click", e => { if (e.target.id === "aboutLink") { e.preventDefault(); aboutDialog(); } });
 
 /* ---------- Help: the User Guide (docs/USER_GUIDE.md, built into the server) ---------- */
 const helpLink = slug => `<button type="button" class="helpq" data-help="${slug}" title="Help">?</button>`;
@@ -1792,8 +1869,10 @@ async function boot() {
     }
     if (S.refSummary) note(S.refSummary);
   } catch (e) {
+    try { const cfg = await api("/local/config"); S.dvrAddr = cfg.dvr; S.dvrFrom = cfg.dvrFrom; S.dvrDefault = cfg.dvrDefault; S.version = cfg.version; S.build = cfg.build; showDvrSetting(); } catch {}
     $("#dvrDot").className = "dot bad"; $("#dvrStatus").textContent = "Can't reach DVR";
-    $("#board").innerHTML = `<div class="loading">Couldn't talk to your Channels DVR.<br><br><code>${esc(e.message)}</code><br><br>Check the address you passed to the script (e.g. <kbd>python3 channels_lineup.py 192.168.1.50</kbd>).</div>`;
+    $("#board").innerHTML = `<div class="loading">Couldn't talk to your Channels DVR.<br><br><code>${esc(e.message)}</code><br><br>Enter your DVR's address (IP or hostname, port 8089):<br><br>
+      <span style="display:inline-flex;gap:6px"><input type="text" id="dvrFix" value="${esc(bareAddr(S.dvrAddr || ""))}" placeholder="192.168.1.50:8089" style="width:240px"><button class="primary" id="dvrFixBtn">Connect</button></span></div>`;
   }
 }
 boot().then(() => refreshUpdate());

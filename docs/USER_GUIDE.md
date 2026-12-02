@@ -115,6 +115,15 @@ Choose the collection to write in the header (or make one with **New…**), chec
   group's ⋯ menu to recreate it or stop.
 - **Unsorted** is saved at the end of the main collection (turn that off in ⚙ Settings); **Excluded** never is.
 
+### Earlier versions
+
+Each time the app saves over a collection it keeps what was there before (the last 10 versions per collection).
+To go back, open **Collections…** (or **••• → Managed collections…**), then **Versions…** next to the collection,
+and choose **Restore**. What's on the DVR at that moment is kept as a version too, so a restore can itself be undone.
+
+A restored collection counts as *changed in Channels*. Automatic updates leave it alone, and the next **Save to DVR**
+asks before overwriting it.
+
 ## New and missing channels
 
 - **New channels** a source adds are put in Unsorted, or filed by your rules if **Auto-file new channels** is on in
@@ -160,11 +169,25 @@ If the app is open in a browser when an update changes something, the page reloa
 
 ## Settings
 
-**⚙ Settings** holds: the automatic update schedule and recent runs; **Auto-file new channels**; **Playlist groups
-become groups**; how stacked duplicates are recognized; whether Unsorted is saved; display options; and
-**Export / Import layout** (your groups and choices, as a file).
+**⚙ Settings** holds:
+
+- **Channels DVR:** the DVR's address (IP or hostname, port 8089). An address entered here wins over the one the
+  app was started with (`CHANNELS_DVR` or the command line) and takes effect at once. Switching to a different DVR
+  asks first: your groups list the old DVR's channels.
+- **Automatic Updates:** the schedule and recent runs.
+- **Auto-file new channels**, **Playlist groups become groups**, how stacked duplicates are recognized, and
+  whether Unsorted is saved.
+- Display options, and **Export / Import layout** (your groups and choices, as a file).
+- **About:** the version that's running. **About…** shows the release or branch, commit and build date, and the
+  credits. **Copy diagnostics…** gives a summary to paste into a bug report: versions, kinds of sources and their
+  channel counts, recent updates and problems. It contains no addresses, source names or channel names.
 
 ## Troubleshooting
+
+- **"Can't reach DVR":** enter the right address on that screen, or in ⚙ Settings → Channels DVR. In Docker,
+  use the DVR's LAN IP rather than `localhost`.
+- **Reporting a problem:** ⚙ Settings → About → **Copy diagnostics…**, then
+  [open an issue](https://github.com/orangator96/channels-lineup/issues/new/choose) and paste it.
 
 - **"Couldn't load channels from …":** that source's channels keep their places, marked missing, and updates
   wait until it loads again. Try **Reload channels** in the connection panel.

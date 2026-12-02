@@ -36,6 +36,7 @@ os.makedirs(DATA_DIR, exist_ok=True)
 LAYOUT_FILE = os.path.join(DATA_DIR, "channels_layout.json")
 PROXY_PREFIXES = ("/devices", "/dvr/collections/channels")
 
+APP_VERSION = "0.1.0"  # also the release tag (v0.1.0); CI checks they match
 PAGE = r"""__PAGE__"""
 # docs/USER_GUIDE.md, shown in the app's Help panel (built in by build.py so the two always match)
 GUIDE = r"""__GUIDE__"""
@@ -291,6 +292,74 @@ def guide_profiles(dvr, hours=24):
 _img_cache = {}
 
 
+def build_info():
+    """What exactly is running. Docker images carry it from the GitHub build (LINEUP_BUILD_*); a git checkout
+    is asked directly; otherwise just APP_VERSION."""
+    env = {k: os.environ.get("LINEUP_BUILD_" + k.upper()) for k in ("ref", "commit", "built")}
+    if env["commit"]:
+        return {"version": APP_VERSION, "ref": env["ref"], "commit": env["commit"], "built": env["built"], "from": "Docker image"}
+    if os.path.isdir(os.path.join(HERE, ".git")):
+        import subprocess
+        def git(*a):
+            try:
+                return subprocess.run(["git", "-C", HERE, *a], capture_output=True, text=True, timeout=5).stdout.strip() or None
+            except Exception:
+                return None
+        commit = git("rev-parse", "HEAD")
+        if commit:
+            dirty = bool(git("status", "--porcelain", "--untracked-files=no"))
+            return {"version": APP_VERSION, "ref": git("describe", "--tags", "--exact-match") or git("rev-parse", "--abbrev-ref", "HEAD"),
+                    "commit": commit, "built": git("log", "-1", "--format=%cI"), "from": "git checkout" + (" (with local changes)" if dirty else "")}
+    return {"version": APP_VERSION, "ref": None, "commit": None, "built": None, "from": "file"}
+
+
+def diagnostics(dvr):
+    """A summary for bug reports: versions, source types and counts, layout shape, recent updates, problems.
+    Leaves out addresses, source names and channel names, so it's safe to paste publicly."""
+    import platform
+    b = build_info()
+    out = [f"Channels Lineup {APP_VERSION}{' · ' + str(b['ref']) if b['ref'] else ''}{' @ ' + b['commit'][:7] if b['commit'] else ''} ({b['from']}) · Python {platform.python_version()} · {platform.system()} {platform.machine()}"
+           f"{' · Docker' if os.path.exists('/.dockerenv') else ''}"]
+    try:
+        snap = current_snapshot(dvr)
+        lay = read_layout() or {}
+        lu = Lineup(snap, json.loads(json.dumps(lay)) if lay.get("groups") else None).attach()
+        kind = lambda d: "antenna (HDHomeRun)" if is_hdhr(d) else "M3U playlist" if is_m3u(d) else (d.get("DeviceID") or "?").split("-")[0] + " (" + (d.get("Provider") or "other") + ")"
+        out.append("Sources (priority order):")
+        for i, d in enumerate(snap.devices):
+            n = sum(1 for c in snap.ch.values() if c["deviceId"] == d["DeviceID"])
+            flags = [f for f, on in (("offline", d["DeviceID"] in snap.offline), ("dynamic", d["DeviceID"] in (lay.get("dynamicSources") or {})),
+                                     ("excluded", d["DeviceID"] in (lay.get("excludedSources") or []))) if on]
+            out.append(f"  {i + 1}. {kind(d)}: {n} channels{' · ' + ', '.join(flags) if flags else ''}")
+        L = lu.L
+        rules = L.get("rules") or []
+        lu.mark_dups()
+        out.append(f"Channels: {len(snap.ch)} visible, {len(snap.hidden_uids)} hidden, {len(lu.missing)} missing · "
+                   f"{len({id(v) for v in lu.dup_set.values()})} duplicate sets · "
+                   f"{sum(1 for c in snap.ch.values() if c.get('stackOf'))} stacked copies")
+        out.append(f"Layout: {len(L['groups'])} groups · rules: {sum(1 for r in rules if r.get('default') and not r.get('edited'))} default, "
+                   f"{sum(1 for r in rules if r.get('edited'))} edited defaults, {sum(1 for r in rules if not r.get('default'))} your own · "
+                   f"{len(L.get('members', {}).get('__unsorted') or [])} in Unsorted · stack mode {L.get('stackBy') or (snap.stack_found or {}).get('value') or 'number'}"
+                   f" · auto-file new {'on' if L.get('autoNew') is not False else 'off'} · unsaved changes {'yes' if L.get('unsaved') else 'no'}")
+        out.append(f"Collections managed: {1 if L.get('collection') else 0} main, {sum(1 for g in L['groups'] if (g.get('saveTo') or 'main') != 'main')} separate"
+                   f"{' · ' + str(sum(1 for g in L['groups'] if g.get('collState') == 'deleted')) + ' deleted in Channels' if any(g.get('collState') == 'deleted' for g in L['groups']) else ''}")
+        g = snap.guide_info or {}
+        out.append(f"Guide data: {'loaded, ' + str(g.get('withListings')) + ' channels with listings' if snap.guide_loaded else 'not loaded yet'}"
+                   f"{' · notes: ' + '; '.join(map(str, g.get('notes')))[:300] if g.get('notes') else ''}")
+        if getattr(snap, "m3u_misses", None):
+            out.append(f"Playlists that couldn't be read: {len(snap.m3u_misses)}")
+        if Handler.img_error:
+            out.append(f"Logo problem: {str(Handler.img_error)[:200]}")
+    except Exception as e:
+        out.append(f"(couldn't read the DVR: {type(e).__name__}: {e})")
+    sch = Handler.scheduler.status() if getattr(Handler, "scheduler", None) else {}
+    out.append(f"Automatic updates: {'every %d min' % sch['every'] if sch.get('every') else 'off'} ({sch.get('everyFrom')})")
+    for r in (sch.get("history") or [])[:8]:
+        out.append(f"  {time.strftime('%Y-%m-%d %H:%M', time.localtime(r.get('finished') or 0))} {r.get('trigger')}: {r.get('status')}: {r.get('summary')}"
+                   + "".join(f"\n      not saved: {x}" for x in r.get("skipped") or []))
+    return "\n".join(out) + "\n"
+
+
 class Handler(BaseHTTPRequestHandler):
     dvr = "http://localhost:8089"
     img_error = ""
@@ -455,7 +524,31 @@ class Handler(BaseHTTPRequestHandler):
         if method == "GET" and path in ("/", "/index.html"):
             return self._send(200, PAGE, "text/html; charset=utf-8")
         if path == "/local/config" and method == "GET":
-            return self._send(200, json.dumps({"dvr": self.dvr, "imgError": Handler.img_error}))
+            return self._send(200, json.dumps({"dvr": self.dvr, "imgError": Handler.img_error, "version": APP_VERSION, "build": build_info(),
+                                            "dvrFrom": "app" if read_state().get("dvr") else Handler.dvr_default_from, "dvrDefault": Handler.dvr_default, "dvrDefaultFrom": Handler.dvr_default_from,
+                                            "python": sys.version.split()[0]}))
+        if path == "/local/dvr" and method in ("POST", "PUT"):  # Settings → Channels DVR: {dvr} (null = back to the default)
+            body = json.loads(self._body() or b"{}") or {}
+            want = body.get("dvr")
+            try:
+                addr = normalise_dvr(want) if want else Handler.dvr_default
+                with _urlopen(addr + "/devices", 6) as r:
+                    n = len(json.load(r))
+            except Exception as e:
+                return self._send(502, json.dumps({"error": f"No Channels DVR answered at {want or Handler.dvr_default}: {e}"}))
+            if method == "PUT":  # connect: remember it and switch everything over
+                st = read_state()
+                if want:
+                    st["dvr"] = want
+                else:
+                    st.pop("dvr", None)
+                write_state(st)
+                Handler.dvr = Handler.scheduler.dvr = addr
+                _snapshot["snap"] = None
+                _guide_cache["at"] = 0
+            return self._send(200, json.dumps({"ok": True, "dvr": addr, "sources": n}))
+        if path == "/local/diagnostics" and method == "GET":
+            return self._send(200, diagnostics(self.dvr), "text/plain; charset=utf-8")
         if path == "/local/layout":
             with _layout_lock:
                 if method == "GET":
@@ -558,21 +651,29 @@ class Handler(BaseHTTPRequestHandler):
 
 def main():
     ap = argparse.ArgumentParser(description="Channels Lineup: group and order Channels DVR channels into channel collections.")
-    ap.add_argument("dvr", nargs="?", default=os.environ.get("CHANNELS_DVR", "localhost:8089"),
-                    help="DVR address, e.g. 192.168.1.50 or 192.168.1.50:8089 (default localhost:8089)")
+    ap.add_argument("dvr", nargs="?", default=None,
+                    help="Channels DVR address, e.g. 192.168.1.50 or 192.168.1.50:8089 (default: $CHANNELS_DVR or localhost:8089; "
+                         "an address chosen in the app's Settings wins)")
     ap.add_argument("--port", type=int, default=int(os.environ.get("LINEUP_PORT") or os.environ.get("SORTER_PORT") or "8090"), help="Port for this page (default 8090)")
     ap.add_argument("--host", default=os.environ.get("LINEUP_HOST") or os.environ.get("SORTER_HOST") or "127.0.0.1",
                     help="Interface to listen on (default 127.0.0.1; use 0.0.0.0 to open from other devices, e.g. in Docker)")
     ap.add_argument("--no-browser", action="store_true", default=bool(os.environ.get("LINEUP_NO_BROWSER") or os.environ.get("SORTER_NO_BROWSER")),
                     help="Don't open a browser automatically")
     a = ap.parse_args()
+    a.dvr_given = a.dvr is not None
+    if a.dvr is None:
+        a.dvr = os.environ.get("CHANNELS_DVR") or "localhost:8089"
 
-    Handler.dvr = normalise_dvr(a.dvr)
+    Handler.dvr_default = normalise_dvr(a.dvr)
+    Handler.dvr_default_from = "command line" if a.dvr_given else "CHANNELS_DVR" if os.environ.get("CHANNELS_DVR") else "default"
+    saved = read_state().get("dvr")  # chosen in the app (Settings → Channels DVR): wins over the above
+    Handler.dvr = normalise_dvr(saved) if saved else Handler.dvr_default
     Handler.scheduler = Scheduler(Handler.dvr)
     try:
         with _urlopen(Handler.dvr + "/devices", 5) as r:
             n = len(json.load(r))
-        print(f"Connected to Channels DVR at {Handler.dvr} ({n} source{'s' if n != 1 else ''}).", flush=True)
+        print(f"Connected to Channels DVR at {Handler.dvr} ({n} source{'s' if n != 1 else ''})"
+              f"{' (address set in the app)' if saved else ''}.", flush=True)
     except Exception as e:
         print(f"Warning: couldn't reach Channels DVR at {Handler.dvr} ({e}).", file=sys.stderr)
         print("The page will still start; check the address if channels don't load.", file=sys.stderr)

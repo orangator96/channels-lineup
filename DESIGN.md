@@ -271,6 +271,20 @@ filed automatically from Unsorted; `fileLowerCopies` only ever moves the arrivin
   back to the direct URL; transparent padding is zoomed away; dark logos get `invert + hue-rotate` instead of a
   light box. Status/load messages live in the panel behind the header connection indicator.
 
+## Release prep (2026-12-02)
+
+- Requests that change anything are refused when the browser's `Origin` isn't the app's own page (requests
+  without an Origin, i.e. scripts, are allowed). No Host-header check: it would break reverse proxies and custom names.
+- `Lineup.write` keeps a collection's previous items in `data/backups/<slug>.json` (last 10) before overwriting;
+  `/local/engine/versions` and `restore` (restore backs up the current items first and leaves `lastSaved` alone,
+  so the collection counts as changed in Channels).
+- DVR address: the app's choice (`lineup_state.json` → `dvr`) beats the command line and `CHANNELS_DVR`;
+  `/local/dvr` POST tests, PUT switches (snapshot and guide cache reset).
+- `APP_VERSION` in `src/server_template.py`; a `v*` tag must match it (CI). Images get `LINEUP_BUILD_REF/COMMIT/BUILT`
+  build args; a git checkout is asked with `git`; `/local/config` → `build`, shown in About.
+- `/local/diagnostics`: plain text without addresses, source names or channel names.
+- CI: `build.py --check`, runs on Python 3.8, `tests/run_all.sh` (all Playwright tests against the mock DVR), then the image.
+
 ## Docs and in-app help (2026-12-02)
 
 - `README.md`: what it is, installing (Portainer / Docker / script), configuration, updating, development.

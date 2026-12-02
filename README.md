@@ -57,7 +57,8 @@ volumes:
   channels-lineup-data:
 ```
 
-- Set `CHANNELS_DVR` to your DVR's address: its IP or hostname, with port `8089`.
+- Set `CHANNELS_DVR` to your DVR's address: its IP or hostname, with port `8089`. (You can also leave it and enter
+  the address in the app: ⚙ Settings → Channels DVR.)
 - If the DVR runs in Docker on the same machine, `172.17.0.1:8089` (the Docker host) usually works.
 - **Deploy the stack**, then open `http://<server-ip>:8090`.
 
@@ -98,7 +99,7 @@ are stored in the data folder and take priority.
 
 | Variable | Default | Meaning |
 |---|---|---|
-| `CHANNELS_DVR` | `localhost:8089` | Your Channels DVR server, e.g. `192.168.1.50:8089` or `http://dvr.local:8089` |
+| `CHANNELS_DVR` | `localhost:8089` | Your Channels DVR server, e.g. `192.168.1.50:8089` or `http://dvr.local:8089`. An address entered in ⚙ Settings → Channels DVR takes priority |
 | `LINEUP_UPDATE_EVERY` | `1h` | Default update schedule: `30m`, `1h`, `6h`, `1d`, `off` (minimum 5 minutes) |
 | `LINEUP_PORT` | `8090` | Port for the web page |
 | `LINEUP_HOST` | `0.0.0.0` in Docker, `127.0.0.1` otherwise | Interface to listen on |
@@ -122,8 +123,10 @@ Your layout lives in the volume and is kept.
 
 ## Security
 
-There's no login. Anyone who can open the page can rearrange and save your channel collections, though not
-change anything else on the DVR. Run it on your home network only, and don't forward its port to the internet.
+There's no login. Anyone on your network who can open the page can rearrange and save your channel collections,
+though not change anything else on the DVR (the DVR's own API on port 8089 is just as open). Changes are only
+accepted from the app's own page, so other websites you visit can't make your browser change them. Run it on your
+home network and don't forward its port to the internet.
 
 ## Troubleshooting
 
@@ -147,3 +150,8 @@ For problems while using the app, see the [User Guide](docs/USER_GUIDE.md#troubl
 Every push to `main` builds and publishes the image, `ghcr.io/orangator96/channels-lineup`.
 
 This project isn't affiliated with Fancy Bits or Channels.
+
+## License
+
+[MIT](LICENSE). Written largely by Claude (Anthropic's AI) under the direction of
+[orangator96](https://github.com/orangator96); see the note at the top. Changes are listed in [CHANGELOG.md](CHANGELOG.md).

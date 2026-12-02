@@ -82,8 +82,8 @@ def _seed_rules():
         r["default"] = f"{r['kind']}:{r['type']}"
         r["seed"] = i
     # the seeded rules must file exactly like the tables they came from
-    src = {f"names:{t}": rx for t, rx in TYPE_RULES} | {f"playlist:{t}": rx for t, rx in GENRE_RULES} | \
-          {f"guide:{t}": rx for t, rx in GUIDE_RULES} | {"networks:Locals": NETWORK_RE}
+    src = dict({f"names:{t}": rx for t, rx in TYPE_RULES}, **{f"playlist:{t}": rx for t, rx in GENRE_RULES},
+               **{f"guide:{t}": rx for t, rx in GUIDE_RULES}, **{"networks:Locals": NETWORK_RE})
     for r in seeds:
         if r["default"] in src:
             assert compile_terms(r["mode"], r["terms"]).pattern == src[r["default"]].pattern, r["default"]

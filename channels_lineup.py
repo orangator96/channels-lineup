@@ -36,6 +36,7 @@ os.makedirs(DATA_DIR, exist_ok=True)
 LAYOUT_FILE = os.path.join(DATA_DIR, "channels_layout.json")
 PROXY_PREFIXES = ("/devices", "/dvr/collections/channels")
 
+APP_VERSION = "0.1.0"  # also the release tag (v0.1.0); CI checks they match
 PAGE = r"""<!DOCTYPE html>
 <html lang="en">
 <head>
@@ -100,6 +101,7 @@ header{min-width:0}
 .setrow{display:flex;gap:10px;align-items:flex-start;padding:10px 0;border-bottom:1px solid var(--line);cursor:pointer}
 .setrow input{margin-top:3px}
 .k{color:var(--dim);font-size:12px}
+a{color:#8fb4ff} a:hover{color:#b9d0ff}
 #settings h4{margin:18px 0 8px;font-size:12px;text-transform:uppercase;letter-spacing:.06em;color:var(--dim)}
 .setbtns{display:flex;gap:8px;flex-wrap:wrap}
 button.danger{color:var(--bad);border-color:#5a2a2a}
@@ -352,6 +354,10 @@ kbd{font-size:11px;background:var(--panel2);border:1px solid var(--line);border-
     <label class="setrow"><input type="checkbox" id="playlistGroups" checked><span><b>Playlist groups become groups</b><br><span class="k">A playlist group no rule recognizes (e.g. “Anime”) gets a group of its own. Off: those channels are filed by guide data and name instead. Each group's rules are in its ⋯ menu → Rules….</span></span></label>
     <div class="setrow" style="cursor:default"><span style="flex:1"><b>Channels stacks duplicates by</b><br><span class="k" id="stackInfo">Match the "Stack Duplicates" setting in your Channels apps. Copies that Channels stacks into one guide entry aren't treated as duplicates to review.</span></span>
       <select id="stackMode"><option value="number">Channel number</option><option value="guide">Guide data</option></select></div>
+    <h4>Channels DVR</h4>
+    <div class="setcol"><span class="k">The DVR this app works with: its IP or hostname, with port 8089 (e.g. 192.168.1.50:8089).</span>
+      <div style="display:flex;gap:6px;margin-top:8px"><input type="text" id="dvrAddr" style="flex:1" placeholder="192.168.1.50:8089"><button id="dvrConnect">Connect</button></div>
+      <p class="k" id="dvrInfo" style="margin:6px 0 0"></p></div>
     <h4>Automatic Updates<button type="button" class="helpq" data-help="automatic-updates" title="Help">?</button></h4>
     <div class="setcol"><b>Check the DVR for changes</b><br><span class="k">Files new channels by your rules (flagged for review), keeps event sources current, and saves your collections. It never overwrites a collection that was edited in Channels, and doesn't save while you have unsaved changes here.</span>
       <select id="updEvery"><option value="">Default</option><option value="0">Off</option><option value="15">Every 15 minutes</option><option value="30">Every 30 minutes</option><option value="60">Every hour</option><option value="180">Every 3 hours</option><option value="360">Every 6 hours</option><option value="720">Every 12 hours</option><option value="1440">Once a day</option></select></div>
@@ -361,6 +367,10 @@ kbd{font-size:11px;background:var(--panel2);border:1px solid var(--line);border-
     <label class="setrow"><input type="checkbox" id="compactCols"><span><b>Compact columns</b><br><span class="k">Narrower columns and rows, so more groups fit on screen.</span></span></label>
     <h4>Layout file</h4>
     <div class="setbtns"><button id="exportBtn">Export layout…</button><button id="importBtn">Import layout…</button></div>
+    <h4>About</h4>
+    <p class="k" id="aboutLine">Channels Lineup</p>
+    <div class="setbtns"><button id="diagBtn" title="A summary to paste into a bug report: versions, kinds of sources and counts, recent updates. No addresses or channel names.">Copy diagnostics…</button>
+      <a href="https://github.com/orangator96/channels-lineup/issues/new/choose" target="_blank" rel="noopener" style="align-self:center;font-size:12px">Report a problem ↗</a></div>
     <h4>Danger zone</h4>
     <div class="setbtns"><button class="danger" id="resetBtn">Reset layout…</button></div>
     <p class="k" id="setInfo"></p>
@@ -401,7 +411,8 @@ const newId = () => "g" + Math.random().toString(36).slice(2, 9);
 async function api(path, opts = {}) {
   const r = await fetch(path, { headers: { "Content-Type": "application/json" }, ...opts });
   const text = await r.text();
-  if (!r.ok) throw new Error(`${opts.method || "GET"} ${path} → ${r.status} ${text.slice(0, 200)}`);
+  if (!r.ok) { let why = null; try { why = JSON.parse(text).error; } catch {}
+    const e = new Error(`${opts.method || "GET"} ${path} → ${r.status} ${text.slice(0, 200)}`); e.why = why; throw e; }
   try { return text ? JSON.parse(text) : null; } catch { return text; }
 }
 
@@ -542,6 +553,9 @@ async function loadAll() {
   S.collections = Array.isArray(collections) ? collections : [];
   $("#dvrDot").className = "dot ok";
   $("#dvrStatus").textContent = `${cfg.dvr.replace(/^https?:\/\//, "")} · ${S.devices.length} source${S.devices.length === 1 ? "" : "s"}`; S.dvrAddr = cfg.dvr;
+  S.version = cfg.version; S.build = cfg.build || {}; S.python = cfg.python; S.dvrFrom = cfg.dvrFrom; S.dvrDefault = cfg.dvrDefault; S.dvrDefaultFrom = cfg.dvrDefaultFrom;
+  showDvrSetting();
+  $("#aboutLine").innerHTML = `Channels Lineup ${esc(versionText())} · <a href="#" id="aboutLink">About…</a>`;
   S.offline = new Map(Object.entries(snap.offline || {})); // a source that errors or comes back empty is offline, not emptied
   S.hiddenUids = new Set(snap.hiddenUids || []); S.hiddenKeys = new Set(snap.hiddenKeys || []); // hidden on the DVR = doesn't exist
   S.channels.clear();
@@ -1568,6 +1582,7 @@ const TOOL_ITEMS = () => [
     } },
   { label: "Mark everything as reviewed", run: () => { markAllReviewed([...S.channels.keys()].filter(u => needsReview(S.channels.get(u)))); persistLayout(); render(); toast("Everything marked reviewed", "ok"); } },
   { label: "Reload channels from DVR", run: () => boot() },
+  { label: "About Channels Lineup…", run: () => aboutDialog() },
   { label: "Re-read guide data", run: () => loadGuide(true) },
   { label: "Reset layout (everything → Unsorted)", danger: true, run: () => confirm2("Reset layout", "Moves every channel back to Unsorted and restores the default groups. Nothing changes on the DVR until you Save.", "Reset", async () => { S.dirty = true; await engineOp("reset"); render(); }) },
 ];
@@ -1587,6 +1602,15 @@ $("#settingsBtn").addEventListener("click", () => {
     : `Not stored on your DVR, so set this to match your Channels apps (Settings › Manage Sources › Stack Duplicates). Copies Channels stacks into one guide entry aren't treated as duplicates to review.`; $("#setInfo").textContent = `DVR: ${S.dvrAddr || "?"} · your layout is saved in channels_layout.json next to the script.`; $("#settings").classList.toggle("show"); });
 $("#closeSettings").addEventListener("click", () => $("#settings").classList.remove("show"));
 $("#exportBtn").addEventListener("click", () => tool("Export layout").run());
+$("#diagBtn").addEventListener("click", async () => {
+  const text = await (await fetch("/local/diagnostics")).text();
+  modal(`<h3>Diagnostics</h3><p>Paste this into a bug report. It has no addresses, source names or channel names; check it if you like.</p>
+    <textarea readonly style="width:100%;height:320px;font:12px ui-monospace,Menlo,monospace;background:var(--panel2);color:var(--text);border:1px solid var(--line);border-radius:8px;padding:8px">${esc(text)}</textarea>
+    <div class="row"><button data-cancel>Close</button><button class="primary" data-ok>Copy</button></div>`, async () => {
+      try { await navigator.clipboard.writeText(text); toast("Diagnostics copied", "ok"); }
+      catch { toast("Couldn't copy automatically: select the text and copy it.", "err"); }
+    }, true);
+});
 $("#importBtn").addEventListener("click", () => tool("Import layout").run());
 $("#resetBtn").addEventListener("click", () => tool("Reset layout").run());
 $("#stackMode").addEventListener("change", e => { S.layout.stackBy = e.target.value; persistLayout(); render(); toast(`Stacking by ${e.target.value === "guide" ? "guide data" : "channel number"}`, "ok"); });
@@ -1676,6 +1700,60 @@ document.addEventListener("keydown", e => {
   if (e.key === "/") { e.preventDefault(); $("#search").focus(); }
 });
 window.addEventListener("beforeunload", e => { if (S.dirty) { e.preventDefault(); e.returnValue = ""; } });
+
+/* ---------- Which DVR (Settings → Channels DVR; also offered when it can't be reached) ---------- */
+const bareAddr = a => String(a || "").replace(/^https?:\/\//, "");
+function showDvrSetting() {
+  if (document.activeElement !== $("#dvrAddr")) $("#dvrAddr").value = bareAddr(S.dvrAddr);
+  $("#dvrInfo").innerHTML = S.dvrFrom === "app" ? `Set here. <a href="#" id="dvrReset">Use ${esc(bareAddr(S.dvrDefault))} instead</a> (from ${({ "command line": "the command line", CHANNELS_DVR: "CHANNELS_DVR", default: "the default" })[S.dvrDefaultFrom] || "the command line or CHANNELS_DVR"}).`
+    : `From ${S.dvrFrom === "default" ? "the default" : S.dvrFrom === "CHANNELS_DVR" ? "the CHANNELS_DVR setting" : "the command line"}; an address entered here takes priority.`;
+}
+async function connectDvr(addr) {
+  let r;
+  try { r = await api("/local/dvr", { method: "POST", body: JSON.stringify({ dvr: addr || null }) }); } // test it first
+  catch (e) { return toast(e.why || e.message, "err"); }
+  const doSwitch = async () => {
+    try {
+      await api("/local/dvr", { method: "PUT", body: JSON.stringify({ dvr: addr || null }) });
+      toast(`Connected to ${bareAddr(r.dvr)} (${r.sources} sources)`, "ok");
+      $("#settings").classList.remove("show"); await boot(); refreshUpdate();
+    } catch (e) { toast(e.message, "err"); }
+  };
+  const was = bareAddr(S.dvrAddr);
+  if (S.channels.size && was && bareAddr(r.dvr) !== was)
+    confirm2("Switch to another DVR?", `Your groups list channels from ${esc(was)}. On another DVR, channels that aren't there show as missing until you remove them, and saving writes that DVR's collections.`, "Switch", doSwitch);
+  else doSwitch();
+}
+$("#dvrConnect").addEventListener("click", () => connectDvr($("#dvrAddr").value.trim()));
+$("#dvrAddr").addEventListener("keydown", e => { if (e.key === "Enter") connectDvr(e.target.value.trim()); });
+document.addEventListener("click", e => {
+  if (e.target.id === "dvrReset") { e.preventDefault(); connectDvr(null); }
+  if (e.target.id === "dvrFixBtn") connectDvr($("#dvrFix").value.trim());
+});
+
+/* ---------- About ---------- */
+const REPO = "https://github.com/orangator96/channels-lineup";
+function versionText() { const b = S.build || {}; return `${S.version || ""}${b.ref && b.ref !== "v" + S.version ? ` (${b.ref})` : ""}`; }
+function aboutDialog() {
+  const b = S.build || {}, row = (k, v) => v ? `<tr><td class="k" style="padding:3px 14px 3px 0;white-space:nowrap">${k}</td><td>${v}</td></tr>` : "";
+  const when = b.built ? new Date(b.built).toLocaleString([], { dateStyle: "medium", timeStyle: "short" }) : "";
+  modal(`<h3>Channels Lineup</h3>
+    <p style="margin-top:0">Groups and orders your Channels DVR channels into collections, and keeps them current.</p>
+    <table style="font-size:13px;margin:6px 0 10px">
+      ${row("Version", esc(S.version || "?"))}
+      ${row(/^v\d/.test(b.ref || "") ? "Release" : "Branch", b.ref ? `<a href="${REPO}/tree/${encodeURIComponent(b.ref)}" target="_blank" rel="noopener">${esc(b.ref)}</a>` : "")}
+      ${row("Commit", b.commit ? `<a href="${REPO}/commit/${esc(b.commit)}" target="_blank" rel="noopener"><code>${esc(b.commit.slice(0, 7))}</code></a>` : "")}
+      ${row("Built", esc(when))}
+      ${row("Running from", esc(b.from || "") + (S.python ? ` · Python ${esc(S.python)}` : ""))}
+    </table>
+    <p><b>Written by Claude</b>, Anthropic's AI, working with <a href="https://github.com/orangator96" target="_blank" rel="noopener">orangator96</a>, who came up with it, directed it, and tested it against a real DVR. Most of the code, tests and documentation were generated by Claude.</p>
+    <p class="k">MIT license · Not affiliated with Fancy Bits or Channels.</p>
+    <div class="setbtns" style="margin:8px 0">
+      <a href="${REPO}" target="_blank" rel="noopener">GitHub ↗</a> · <a href="#" data-help="top">User Guide</a> · <a href="${REPO}/releases" target="_blank" rel="noopener">Releases ↗</a> · <a href="${REPO}/issues/new/choose" target="_blank" rel="noopener">Report a problem ↗</a></div>
+    <div class="row"><button type="button" id="aboutDiag">Copy diagnostics…</button><button data-cancel style="display:none">Close</button><button class="primary" data-ok>Close</button></div>`, () => {});
+  $("#aboutDiag").onclick = () => { $("#modalBg").classList.remove("show"); $("#diagBtn").click(); };
+}
+document.addEventListener("click", e => { if (e.target.id === "aboutLink") { e.preventDefault(); aboutDialog(); } });
 
 /* ---------- Help: the User Guide (docs/USER_GUIDE.md, built into the server) ---------- */
 const helpLink = slug => `<button type="button" class="helpq" data-help="${slug}" title="Help">?</button>`;
@@ -1830,8 +1908,10 @@ async function boot() {
     }
     if (S.refSummary) note(S.refSummary);
   } catch (e) {
+    try { const cfg = await api("/local/config"); S.dvrAddr = cfg.dvr; S.dvrFrom = cfg.dvrFrom; S.dvrDefault = cfg.dvrDefault; S.version = cfg.version; S.build = cfg.build; showDvrSetting(); } catch {}
     $("#dvrDot").className = "dot bad"; $("#dvrStatus").textContent = "Can't reach DVR";
-    $("#board").innerHTML = `<div class="loading">Couldn't talk to your Channels DVR.<br><br><code>${esc(e.message)}</code><br><br>Check the address you passed to the script (e.g. <kbd>python3 channels_lineup.py 192.168.1.50</kbd>).</div>`;
+    $("#board").innerHTML = `<div class="loading">Couldn't talk to your Channels DVR.<br><br><code>${esc(e.message)}</code><br><br>Enter your DVR's address (IP or hostname, port 8089):<br><br>
+      <span style="display:inline-flex;gap:6px"><input type="text" id="dvrFix" value="${esc(bareAddr(S.dvrAddr || ""))}" placeholder="192.168.1.50:8089" style="width:240px"><button class="primary" id="dvrFixBtn">Connect</button></span></div>`;
   }
 }
 boot().then(() => refreshUpdate());
@@ -1957,6 +2037,15 @@ Choose the collection to write in the header (or make one with **New…**), chec
   group's ⋯ menu to recreate it or stop.
 - **Unsorted** is saved at the end of the main collection (turn that off in ⚙ Settings); **Excluded** never is.
 
+### Earlier versions
+
+Each time the app saves over a collection it keeps what was there before (the last 10 versions per collection).
+To go back, open **Collections…** (or **••• → Managed collections…**), then **Versions…** next to the collection,
+and choose **Restore**. What's on the DVR at that moment is kept as a version too, so a restore can itself be undone.
+
+A restored collection counts as *changed in Channels*. Automatic updates leave it alone, and the next **Save to DVR**
+asks before overwriting it.
+
 ## New and missing channels
 
 - **New channels** a source adds are put in Unsorted, or filed by your rules if **Auto-file new channels** is on in
@@ -2002,11 +2091,25 @@ If the app is open in a browser when an update changes something, the page reloa
 
 ## Settings
 
-**⚙ Settings** holds: the automatic update schedule and recent runs; **Auto-file new channels**; **Playlist groups
-become groups**; how stacked duplicates are recognized; whether Unsorted is saved; display options; and
-**Export / Import layout** (your groups and choices, as a file).
+**⚙ Settings** holds:
+
+- **Channels DVR:** the DVR's address (IP or hostname, port 8089). An address entered here wins over the one the
+  app was started with (`CHANNELS_DVR` or the command line) and takes effect at once. Switching to a different DVR
+  asks first: your groups list the old DVR's channels.
+- **Automatic Updates:** the schedule and recent runs.
+- **Auto-file new channels**, **Playlist groups become groups**, how stacked duplicates are recognized, and
+  whether Unsorted is saved.
+- Display options, and **Export / Import layout** (your groups and choices, as a file).
+- **About:** the version that's running. **About…** shows the release or branch, commit and build date, and the
+  credits. **Copy diagnostics…** gives a summary to paste into a bug report: versions, kinds of sources and their
+  channel counts, recent updates and problems. It contains no addresses, source names or channel names.
 
 ## Troubleshooting
+
+- **"Can't reach DVR":** enter the right address on that screen, or in ⚙ Settings → Channels DVR. In Docker,
+  use the DVR's LAN IP rather than `localhost`.
+- **Reporting a problem:** ⚙ Settings → About → **Copy diagnostics…**, then
+  [open an issue](https://github.com/orangator96/channels-lineup/issues/new/choose) and paste it.
 
 - **"Couldn't load channels from …":** that source's channels keep their places, marked missing, and updates
   wait until it loads again. Try **Reload channels** in the connection panel.
@@ -3714,8 +3817,8 @@ def _seed_rules():
         r["default"] = f"{r['kind']}:{r['type']}"
         r["seed"] = i
     # the seeded rules must file exactly like the tables they came from
-    src = {f"names:{t}": rx for t, rx in TYPE_RULES} | {f"playlist:{t}": rx for t, rx in GENRE_RULES} | \
-          {f"guide:{t}": rx for t, rx in GUIDE_RULES} | {"networks:Locals": NETWORK_RE}
+    src = dict({f"names:{t}": rx for t, rx in TYPE_RULES}, **{f"playlist:{t}": rx for t, rx in GENRE_RULES},
+               **{f"guide:{t}": rx for t, rx in GUIDE_RULES}, **{"networks:Locals": NETWORK_RE})
     for r in seeds:
         if r["default"] in src:
             assert compile_terms(r["mode"], r["terms"]).pattern == src[r["default"]].pattern, r["default"]
@@ -3951,6 +4054,74 @@ def default_rules_for(gid, L):
 _img_cache = {}
 
 
+def build_info():
+    """What exactly is running. Docker images carry it from the GitHub build (LINEUP_BUILD_*); a git checkout
+    is asked directly; otherwise just APP_VERSION."""
+    env = {k: os.environ.get("LINEUP_BUILD_" + k.upper()) for k in ("ref", "commit", "built")}
+    if env["commit"]:
+        return {"version": APP_VERSION, "ref": env["ref"], "commit": env["commit"], "built": env["built"], "from": "Docker image"}
+    if os.path.isdir(os.path.join(HERE, ".git")):
+        import subprocess
+        def git(*a):
+            try:
+                return subprocess.run(["git", "-C", HERE, *a], capture_output=True, text=True, timeout=5).stdout.strip() or None
+            except Exception:
+                return None
+        commit = git("rev-parse", "HEAD")
+        if commit:
+            dirty = bool(git("status", "--porcelain", "--untracked-files=no"))
+            return {"version": APP_VERSION, "ref": git("describe", "--tags", "--exact-match") or git("rev-parse", "--abbrev-ref", "HEAD"),
+                    "commit": commit, "built": git("log", "-1", "--format=%cI"), "from": "git checkout" + (" (with local changes)" if dirty else "")}
+    return {"version": APP_VERSION, "ref": None, "commit": None, "built": None, "from": "file"}
+
+
+def diagnostics(dvr):
+    """A summary for bug reports: versions, source types and counts, layout shape, recent updates, problems.
+    Leaves out addresses, source names and channel names, so it's safe to paste publicly."""
+    import platform
+    b = build_info()
+    out = [f"Channels Lineup {APP_VERSION}{' · ' + str(b['ref']) if b['ref'] else ''}{' @ ' + b['commit'][:7] if b['commit'] else ''} ({b['from']}) · Python {platform.python_version()} · {platform.system()} {platform.machine()}"
+           f"{' · Docker' if os.path.exists('/.dockerenv') else ''}"]
+    try:
+        snap = current_snapshot(dvr)
+        lay = read_layout() or {}
+        lu = Lineup(snap, json.loads(json.dumps(lay)) if lay.get("groups") else None).attach()
+        kind = lambda d: "antenna (HDHomeRun)" if is_hdhr(d) else "M3U playlist" if is_m3u(d) else (d.get("DeviceID") or "?").split("-")[0] + " (" + (d.get("Provider") or "other") + ")"
+        out.append("Sources (priority order):")
+        for i, d in enumerate(snap.devices):
+            n = sum(1 for c in snap.ch.values() if c["deviceId"] == d["DeviceID"])
+            flags = [f for f, on in (("offline", d["DeviceID"] in snap.offline), ("dynamic", d["DeviceID"] in (lay.get("dynamicSources") or {})),
+                                     ("excluded", d["DeviceID"] in (lay.get("excludedSources") or []))) if on]
+            out.append(f"  {i + 1}. {kind(d)}: {n} channels{' · ' + ', '.join(flags) if flags else ''}")
+        L = lu.L
+        rules = L.get("rules") or []
+        lu.mark_dups()
+        out.append(f"Channels: {len(snap.ch)} visible, {len(snap.hidden_uids)} hidden, {len(lu.missing)} missing · "
+                   f"{len({id(v) for v in lu.dup_set.values()})} duplicate sets · "
+                   f"{sum(1 for c in snap.ch.values() if c.get('stackOf'))} stacked copies")
+        out.append(f"Layout: {len(L['groups'])} groups · rules: {sum(1 for r in rules if r.get('default') and not r.get('edited'))} default, "
+                   f"{sum(1 for r in rules if r.get('edited'))} edited defaults, {sum(1 for r in rules if not r.get('default'))} your own · "
+                   f"{len(L.get('members', {}).get('__unsorted') or [])} in Unsorted · stack mode {L.get('stackBy') or (snap.stack_found or {}).get('value') or 'number'}"
+                   f" · auto-file new {'on' if L.get('autoNew') is not False else 'off'} · unsaved changes {'yes' if L.get('unsaved') else 'no'}")
+        out.append(f"Collections managed: {1 if L.get('collection') else 0} main, {sum(1 for g in L['groups'] if (g.get('saveTo') or 'main') != 'main')} separate"
+                   f"{' · ' + str(sum(1 for g in L['groups'] if g.get('collState') == 'deleted')) + ' deleted in Channels' if any(g.get('collState') == 'deleted' for g in L['groups']) else ''}")
+        g = snap.guide_info or {}
+        out.append(f"Guide data: {'loaded, ' + str(g.get('withListings')) + ' channels with listings' if snap.guide_loaded else 'not loaded yet'}"
+                   f"{' · notes: ' + '; '.join(map(str, g.get('notes')))[:300] if g.get('notes') else ''}")
+        if getattr(snap, "m3u_misses", None):
+            out.append(f"Playlists that couldn't be read: {len(snap.m3u_misses)}")
+        if Handler.img_error:
+            out.append(f"Logo problem: {str(Handler.img_error)[:200]}")
+    except Exception as e:
+        out.append(f"(couldn't read the DVR: {type(e).__name__}: {e})")
+    sch = Handler.scheduler.status() if getattr(Handler, "scheduler", None) else {}
+    out.append(f"Automatic updates: {'every %d min' % sch['every'] if sch.get('every') else 'off'} ({sch.get('everyFrom')})")
+    for r in (sch.get("history") or [])[:8]:
+        out.append(f"  {time.strftime('%Y-%m-%d %H:%M', time.localtime(r.get('finished') or 0))} {r.get('trigger')}: {r.get('status')}: {r.get('summary')}"
+                   + "".join(f"\n      not saved: {x}" for x in r.get("skipped") or []))
+    return "\n".join(out) + "\n"
+
+
 class Handler(BaseHTTPRequestHandler):
     dvr = "http://localhost:8089"
     img_error = ""
@@ -4115,7 +4286,31 @@ class Handler(BaseHTTPRequestHandler):
         if method == "GET" and path in ("/", "/index.html"):
             return self._send(200, PAGE, "text/html; charset=utf-8")
         if path == "/local/config" and method == "GET":
-            return self._send(200, json.dumps({"dvr": self.dvr, "imgError": Handler.img_error}))
+            return self._send(200, json.dumps({"dvr": self.dvr, "imgError": Handler.img_error, "version": APP_VERSION, "build": build_info(),
+                                            "dvrFrom": "app" if read_state().get("dvr") else Handler.dvr_default_from, "dvrDefault": Handler.dvr_default, "dvrDefaultFrom": Handler.dvr_default_from,
+                                            "python": sys.version.split()[0]}))
+        if path == "/local/dvr" and method in ("POST", "PUT"):  # Settings → Channels DVR: {dvr} (null = back to the default)
+            body = json.loads(self._body() or b"{}") or {}
+            want = body.get("dvr")
+            try:
+                addr = normalise_dvr(want) if want else Handler.dvr_default
+                with _urlopen(addr + "/devices", 6) as r:
+                    n = len(json.load(r))
+            except Exception as e:
+                return self._send(502, json.dumps({"error": f"No Channels DVR answered at {want or Handler.dvr_default}: {e}"}))
+            if method == "PUT":  # connect: remember it and switch everything over
+                st = read_state()
+                if want:
+                    st["dvr"] = want
+                else:
+                    st.pop("dvr", None)
+                write_state(st)
+                Handler.dvr = Handler.scheduler.dvr = addr
+                _snapshot["snap"] = None
+                _guide_cache["at"] = 0
+            return self._send(200, json.dumps({"ok": True, "dvr": addr, "sources": n}))
+        if path == "/local/diagnostics" and method == "GET":
+            return self._send(200, diagnostics(self.dvr), "text/plain; charset=utf-8")
         if path == "/local/layout":
             with _layout_lock:
                 if method == "GET":
@@ -4218,21 +4413,29 @@ class Handler(BaseHTTPRequestHandler):
 
 def main():
     ap = argparse.ArgumentParser(description="Channels Lineup: group and order Channels DVR channels into channel collections.")
-    ap.add_argument("dvr", nargs="?", default=os.environ.get("CHANNELS_DVR", "localhost:8089"),
-                    help="DVR address, e.g. 192.168.1.50 or 192.168.1.50:8089 (default localhost:8089)")
+    ap.add_argument("dvr", nargs="?", default=None,
+                    help="Channels DVR address, e.g. 192.168.1.50 or 192.168.1.50:8089 (default: $CHANNELS_DVR or localhost:8089; "
+                         "an address chosen in the app's Settings wins)")
     ap.add_argument("--port", type=int, default=int(os.environ.get("LINEUP_PORT") or os.environ.get("SORTER_PORT") or "8090"), help="Port for this page (default 8090)")
     ap.add_argument("--host", default=os.environ.get("LINEUP_HOST") or os.environ.get("SORTER_HOST") or "127.0.0.1",
                     help="Interface to listen on (default 127.0.0.1; use 0.0.0.0 to open from other devices, e.g. in Docker)")
     ap.add_argument("--no-browser", action="store_true", default=bool(os.environ.get("LINEUP_NO_BROWSER") or os.environ.get("SORTER_NO_BROWSER")),
                     help="Don't open a browser automatically")
     a = ap.parse_args()
+    a.dvr_given = a.dvr is not None
+    if a.dvr is None:
+        a.dvr = os.environ.get("CHANNELS_DVR") or "localhost:8089"
 
-    Handler.dvr = normalise_dvr(a.dvr)
+    Handler.dvr_default = normalise_dvr(a.dvr)
+    Handler.dvr_default_from = "command line" if a.dvr_given else "CHANNELS_DVR" if os.environ.get("CHANNELS_DVR") else "default"
+    saved = read_state().get("dvr")  # chosen in the app (Settings → Channels DVR): wins over the above
+    Handler.dvr = normalise_dvr(saved) if saved else Handler.dvr_default
     Handler.scheduler = Scheduler(Handler.dvr)
     try:
         with _urlopen(Handler.dvr + "/devices", 5) as r:
             n = len(json.load(r))
-        print(f"Connected to Channels DVR at {Handler.dvr} ({n} source{'s' if n != 1 else ''}).", flush=True)
+        print(f"Connected to Channels DVR at {Handler.dvr} ({n} source{'s' if n != 1 else ''})"
+              f"{' (address set in the app)' if saved else ''}.", flush=True)
     except Exception as e:
         print(f"Warning: couldn't reach Channels DVR at {Handler.dvr} ({e}).", file=sys.stderr)
         print("The page will still start; check the address if channels don't load.", file=sys.stderr)

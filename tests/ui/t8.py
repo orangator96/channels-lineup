@@ -1,0 +1,37 @@
+import json
+from playwright.sync_api import sync_playwright
+def grp(pg,name): return pg.locator(f'.col:has(.name:text-is("{name}")) .nm').all_inner_texts()
+with sync_playwright() as p:
+    b=p.chromium.launch(); pg=b.new_page(viewport={"width":1600,"height":900})
+    errs=[]; pg.on("pageerror",lambda e:errs.append(str(e)))
+    pg.goto("http://localhost:18090/"); pg.wait_for_selector(".ch"); pg.wait_for_timeout(700)
+    pg.click('[data-act="autofile"]'); pg.wait_for_selector('#modalBg.show'); pg.click('#modal [data-ok]'); pg.wait_for_timeout(1200)
+    print("News:", grp(pg,"News"))
+    # sort menu
+    pg.click('.col:has(.name:text-is("News")) .colmenu'); pg.click('#menu button:text-is("Sort: Name (Z–A)")'); pg.wait_for_timeout(100)
+    print("News Z-A:", grp(pg,"News"))
+    # numbering
+    pg.click("#numMode"); pg.wait_for_timeout(200)
+    col='.col:has(.name:text-is("News"))'
+    print("nums:", [i.input_value() for i in pg.locator(col+" .ord").all()])
+    inputs=pg.locator(col+" .ord")
+    inputs.nth(2).fill("5"); inputs.nth(0).fill("35"); inputs.nth(1).fill("abc")
+    pg.click("#applyNums"); pg.wait_for_timeout(200)
+    print("after my numbers:", grp(pg,"News"), "| toast:", pg.inner_text("#toast"))
+    pg.screenshot(path="/tmp/shot5.png", clip={"x":0,"y":140,"width":1600,"height":260})
+    pg.click("#numMode"); pg.wait_for_timeout(100)
+    # top/bottom
+    pg.click(col+' .ch:has(.nm:text-is("Quirky TV"))'); pg.click("#toBottom"); pg.wait_for_timeout(100)
+    print("Quirky to bottom:", grp(pg,"News"))
+    # sources exclusion
+    pg.click('#sourcesBtn'); pg.select_option('.srcrow[data-dev="M3U-Pluto"] .mode', "exclude"); pg.click("[data-ok]"); pg.wait_for_timeout(200)
+    print("News w/o Pluto:", grp(pg,"News"), "| toast:", pg.inner_text("#toast"))
+    pg.click("#saveBtn"); pg.click("[data-ok]"); pg.wait_for_timeout(500)
+    items=json.load(open("/tmp/last_put.json"))["items"]; print("pluto saved:", [k for k in items if k.startswith("pluto")], "| news order in save:", [k for k in items if k in ("cnn","msnbc","iptv-3","pluto1")])
+    pg.click('#sourcesBtn'); pg.select_option('.srcrow[data-dev="M3U-Pluto"] .mode', "include"); pg.click("[data-ok]"); pg.wait_for_timeout(200)
+    print("News restored:", grp(pg,"News"))
+    pg.screenshot(path="/tmp/shot2.png")
+    print("why ESPN:", pg.locator('.ch:has(.nm:text-is("ESPN"))').get_attribute("title"))
+    print("why WCBS:", pg.locator('.ch:has(.nm:text-is("WCBS"))').first.get_attribute("title"))
+    print("dup CNN:", pg.locator('.ch:has(.nm:text-is("CNN"))').first.get_attribute("title"))
+    print("errors:", errs); b.close()

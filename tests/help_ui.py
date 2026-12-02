@@ -3,7 +3,7 @@ import re
 from playwright.sync_api import sync_playwright
 ok = lambda c, m: print(("PASS " if c else "FAIL ") + m)
 src = open(__file__.replace("tests/help_ui.py", "src/ui.html")).read()
-slugs = sorted(set(re.findall(r'(?:data-help="|helpLink\(")([a-z0-9-]+)"', src)))
+slugs = sorted(set(re.findall(r'(?:data-help="|helpLink\(")([a-z0-9-]+)"', src)) - {"top"})
 with sync_playwright() as p:
     b = p.chromium.launch(); pg = b.new_page(viewport={"width": 1400, "height": 900}); errs = []; pg.on("pageerror", lambda e: errs.append(str(e)))
     pg.goto("http://localhost:18090/"); pg.wait_for_selector(".ch"); pg.wait_for_timeout(1000)

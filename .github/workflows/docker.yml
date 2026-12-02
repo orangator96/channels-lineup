@@ -1,21 +1,49 @@
-# Builds the image on every push to main (and on version tags) and publishes it to
-# ghcr.io/<owner>/<repo>. Portainer pulls it from there.
+# On every push: check the build, run the tests against the mock DVR, then build the image (amd64 + arm64)
+# and publish it to ghcr.io/<owner>/<repo>. Portainer pulls it from there.
+# A tag like v0.1.0 publishes that version too (and must match APP_VERSION in src/server_template.py).
 name: Build image
 on:
   push:
     branches: [main]
     tags: ["v*"]
+  pull_request:
   workflow_dispatch:
 permissions:
   contents: read
   packages: write
 jobs:
-  build:
+  test:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - name: Check the built script matches src/
-        run: python3 build.py --check
+      - uses: actions/setup-python@v5
+        with:
+          python-version: |
+            3.8
+            3.12
+      - name: channels_lineup.py is built from src/ and docs/
+        run: python3.12 build.py --check
+      - name: Runs on Python 3.8 (the oldest supported)
+        run: |
+          python3.8 -m py_compile channels_lineup.py
+          python3.8 -c "import importlib.util as u; s=u.spec_from_file_location('cl','channels_lineup.py'); m=u.module_from_spec(s); s.loader.exec_module(m); print(m.APP_VERSION, len(m.SEED_RULES), 'default rules')"
+      - name: Release tag matches the app's version
+        if: startsWith(github.ref, 'refs/tags/v')
+        run: |
+          v=$(python3.12 -c "import re;print(re.search(r'APP_VERSION = \"([^\"]+)\"', open('src/server_template.py').read()).group(1))")
+          [ "v$v" = "${GITHUB_REF_NAME}" ] || { echo "Tag ${GITHUB_REF_NAME} but APP_VERSION is $v"; exit 1; }
+      - name: Tests (mock DVR + browser)
+        run: |
+          python3.12 -m pip install -q playwright
+          python3.12 -m playwright install --with-deps chromium
+          sudo ln -sf "$(command -v python3.12)" /usr/local/bin/python3
+          tests/run_all.sh
+  image:
+    needs: test
+    if: github.event_name != 'pull_request'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
       - uses: docker/setup-qemu-action@v3
       - uses: docker/setup-buildx-action@v3
       - uses: docker/login-action@v3
@@ -30,7 +58,10 @@ jobs:
           tags: |
             type=raw,value=latest,enable={{is_default_branch}}
             type=semver,pattern={{version}}
+            type=semver,pattern={{major}}.{{minor}}
             type=sha,format=short
+      - id: built
+        run: echo "at=$(date -u +%Y-%m-%dT%H:%M:%SZ)" >> "$GITHUB_OUTPUT"
       - uses: docker/build-push-action@v6
         with:
           context: .
@@ -38,3 +69,7 @@ jobs:
           push: true
           tags: ${{ steps.meta.outputs.tags }}
           labels: ${{ steps.meta.outputs.labels }}
+          build-args: |
+            LINEUP_BUILD_REF=${{ github.ref_name }}
+            LINEUP_BUILD_COMMIT=${{ github.sha }}
+            LINEUP_BUILD_BUILT=${{ steps.built.outputs.at }}

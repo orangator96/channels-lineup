@@ -1,0 +1,31 @@
+name: Bug report
+description: Something doesn't work the way the User Guide says it should
+labels: [bug]
+body:
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened?
+      description: What you did, what you expected, and what happened instead.
+    validations:
+      required: true
+  - type: textarea
+    id: diagnostics
+    attributes:
+      label: Diagnostics
+      description: In the app, ⚙ Settings → About → Copy diagnostics, then paste here. It contains no addresses, source names or channel names.
+      render: text
+    validations:
+      required: true
+  - type: dropdown
+    id: how
+    attributes:
+      label: How do you run it?
+      options: [Docker / Portainer, Python script]
+    validations:
+      required: true
+  - type: textarea
+    id: more
+    attributes:
+      label: Anything else?
+      description: Screenshots help. Please blur anything you'd rather not share.

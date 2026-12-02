@@ -1,0 +1,28 @@
+import json, os
+from playwright.sync_api import sync_playwright
+def grp(pg,name): return [" ".join(x.split()) for x in pg.locator(f'.col:has(.name:text-is("{name}")) .ch').all_inner_texts()]
+with sync_playwright() as p:
+    b=p.chromium.launch(); pg=b.new_page(viewport={"width":1500,"height":850})
+    errs=[]; pg.on("pageerror",lambda e:errs.append(str(e)))
+    pg.goto("http://localhost:18090/"); pg.wait_for_selector(".ch"); pg.wait_for_timeout(700)
+    print("Unsorted has ghost:", [x for x in grp(pg,"Unsorted") if "ghost" in x])
+    pg.click('[data-act="autofile"]'); pg.wait_for_selector('#modalBg.show'); pg.click('#modal [data-ok]'); pg.wait_for_timeout(1200)
+    print("Music:", grp(pg,"Music"))
+    json.dump({"remove":["MTV"],"add":[]},open("/tmp/extra.json","w"))
+    pg.reload(); pg.wait_for_selector(".ch"); pg.wait_for_timeout(1300)
+    print("toast:", pg.inner_text("#toast"))
+    print("Music after MTV removed:", grp(pg,"Music"))
+    pg.click("#saveBtn"); pg.click("[data-ok]"); pg.wait_for_timeout(500)
+    items=json.load(open("/tmp/last_put.json"))["items"]; print("saved mtv:", "mtv" in items, "ghost:", "ghostchan" in items, "count:", len(items))
+    pg.reload(); pg.wait_for_selector(".ch"); pg.wait_for_timeout(1300)
+    print("2nd reload toast:", pg.inner_text("#toast")[:70], "| Music:", grp(pg,"Music"))
+    os.remove("/tmp/extra.json")
+    pg.reload(); pg.wait_for_selector(".ch"); pg.wait_for_timeout(1300)
+    print("MTV back:", grp(pg,"Music"), "| new chip:", ("need review" in pg.inner_text("#statusPick").lower()))
+    json.dump({"remove":["MTV"],"add":[]},open("/tmp/extra.json","w"))
+    pg.reload(); pg.wait_for_selector(".ch"); pg.wait_for_timeout(1300)
+    pg.click("#moreBtn"); pg.click("text=Remove missing channels…"); pg.click("[data-ok]"); pg.wait_for_timeout(300)
+    print("after remove: Music:", grp(pg,"Music"), "| ghost left:", pg.locator('.nm:text-is("ghostchan")').count())
+    pg.wait_for_timeout(600); pg.reload(); pg.wait_for_selector(".ch"); pg.wait_for_timeout(1300)
+    print("after reload, ghost back (still in DVR collection, expected until save):", pg.locator('.nm:text-is("ghostchan")').count())
+    print("errors:", errs); b.close()

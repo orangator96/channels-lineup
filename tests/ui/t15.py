@@ -1,0 +1,17 @@
+from playwright.sync_api import sync_playwright
+def names(pg): return pg.locator(".col-head .name").all_inner_texts()
+with sync_playwright() as p:
+    b=p.chromium.launch(); pg=b.new_page(viewport={"width":1400,"height":850})
+    errs=[]; pg.on("pageerror",lambda e:errs.append(str(e)))
+    pg.goto("http://localhost:18090/"); pg.wait_for_selector(".ch"); pg.wait_for_timeout(900)
+    pg.click('[data-act="addgroup"]'); pg.fill("#modal input[type=text]","Weather"); pg.select_option("#modal .gpos", label="After “News”"); pg.click("[data-ok]"); pg.wait_for_timeout(200)
+    print("after add:", names(pg)[:6])
+    pg.click('.col:has(.name:text-is("Movies")) .colmenu'); pg.click('#menu button:has-text("Add group after this")'); pg.fill("#modal input[type=text]","Westerns"); pg.click("[data-ok]"); pg.wait_for_timeout(200)
+    n=names(pg); print("after add-after-Movies:", n[n.index("Movies")-1:n.index("Movies")+2])
+    pg.click("#arrangeBtn"); pg.wait_for_selector("#modalBg.show")
+    pg.click('.garr[data-id]:has-text("Music") [data-mv="top"]'); pg.click('.garr:has-text("Religious") [data-mv="up"]')
+    src=pg.locator('.garr:has-text("Spanish")'); dst=pg.locator('.garr:has-text("News")'); src.drag_to(dst, target_position={"x":20,"y":4})
+    bb=pg.locator("#modal").bounding_box(); print("arrange dialog fits:", bb["y"]+bb["height"]<=850)
+    pg.click("[data-ok]"); pg.wait_for_timeout(200)
+    print("after arrange:", names(pg))
+    print("errors:", errs); b.close()

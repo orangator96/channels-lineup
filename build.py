@@ -17,7 +17,7 @@ import re
 slug = lambda h: re.sub(r"[^a-z0-9 -]", "", h.strip().lower()).replace(" ", "-")
 anchors = {slug(h) for h in re.findall(r"^#{1,4} (.+)$", guide, re.M)}
 links = set(re.findall(r'(?:data-help="|helpLink\(")([a-z0-9-]+)"', page))
-missing = sorted(links - anchors)
+missing = sorted(links - anchors - {"top"})  # "top" = the start of the guide
 if missing:
     sys.exit("Help links with no matching heading in docs/USER_GUIDE.md: " + ", ".join(missing))
 assert tpl.count("__GUIDE__") == 1

@@ -1,0 +1,20 @@
+import json, os
+from playwright.sync_api import sync_playwright
+def grp(pg,name): return pg.locator(f'.col:has(.name:text-is("{name}")) .nm').all_inner_texts()
+with sync_playwright() as p:
+    b=p.chromium.launch(); pg=b.new_page(viewport={"width":1500,"height":850})
+    errs=[]; pg.on("pageerror",lambda e:errs.append(str(e)))
+    pg.goto("http://localhost:18090/"); pg.wait_for_selector(".ch"); pg.wait_for_timeout(700)
+    pg.click('[data-act="autofile"]'); pg.wait_for_selector('#modalBg.show'); pg.click('#modal [data-ok]'); pg.wait_for_timeout(1200)
+    print("News before:", grp(pg,"News"))
+    open("/tmp/fail_TVE-Comcast","w").close()
+    pg.reload(); pg.wait_for_selector(".ch"); pg.wait_for_timeout(1200)
+    print("toast:", pg.inner_text("#toast"))
+    print("News while TVE down:", grp(pg,"News"), "| offline badges:", pg.locator('.ch .badge:text-is("offline")').count())
+    print("new chip:", ("need review" in pg.inner_text("#statusPick").lower()))
+    pg.click("#saveBtn"); pg.click("[data-ok]"); pg.wait_for_timeout(500)
+    print("saved has cnn/msnbc:", [k for k in json.load(open("/tmp/last_put.json"))["items"] if k in ("cnn","msnbc","espn")])
+    os.remove("/tmp/fail_TVE-Comcast")
+    pg.reload(); pg.wait_for_selector(".ch"); pg.wait_for_timeout(1200)
+    print("News after recovery:", grp(pg,"News"), "| offline:", pg.locator('.ch .badge:text-is("offline")').count(), "| new chip:", ("need review" in pg.inner_text("#statusPick").lower()), "| toast:", pg.inner_text("#toast")[:60])
+    print("errors:", errs); b.close()
