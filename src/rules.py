@@ -291,6 +291,9 @@ def seed_layout_rules(L):
                 L["rules"].append(dict({k: v for k, v in s.items() if k not in ("type",)}, id=_new_id(), group=gid, hash=_seed_hash(s)))
         if "antennaGroup" not in L:
             L["antennaGroup"] = gid_for("Locals")
+    L["rules"] = [r for r in L["rules"] if r.get("group") in by_id]  # a deleted group takes its rules with it
+    if L.get("antennaGroup") not in by_id:
+        L["antennaGroup"] = None
     for r in L["rules"]:
         s = SEED_BY_KEY.get(r.get("default") or "")
         if not s:

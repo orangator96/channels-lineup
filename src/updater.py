@@ -761,6 +761,55 @@ class Lineup:
             before = next((x for x in l if num_val(self.number_of(x)) > num_val(self.ch[uid]["number"])), None)
         self.move([uid], gid, before)
 
+    # --- editing rules
+    def set_group_rules(self, gid, rules, settings=None):
+        """Replace one group's rules (from the Rules… editor)."""
+        others = [r for r in self.L.get("rules") or [] if r.get("group") != gid]
+        mine = []
+        for r in rules or []:
+            r = {k: v for k, v in r.items() if not k.startswith("_") and k != "newerDefault"}
+            if r.get("kind") not in RULE_KINDS:
+                continue
+            r["group"] = gid
+            r.setdefault("id", _new_id())
+            s = SEED_BY_KEY.get(r.get("default") or "")
+            if s:
+                r["edited"] = [r.get("mode"), list(r.get("terms") or []), r.get("antenna", True), r.get("outright", False)] != \
+                    [s["mode"], s["terms"], s.get("antenna", True), s.get("outright", False)]
+            mine.append(r)
+        self.L["rules"] = others + mine
+        for k in ("antennaGroup", "playlistGroups"):
+            if settings and k in settings:
+                self.L[k] = settings[k]
+        seed_layout_rules(self.L)
+        self.rules = Rules(self.L, self.devices)
+
+    def rule_moves(self, old):
+        """Channels whose destination changed because the rules changed, as suggestions (same shape as propose)."""
+        self.mark_dups()
+        key = lambda r: json.dumps(r[0], sort_keys=True) if r else None
+        out = []
+        for gid in [UNSORTED] + [g["id"] for g in self.L["groups"]]:
+            for u in list(self.L["members"].get(gid) or []):
+                c = self.snap.ch.get(u)
+                if not c or self.dyn_cfg(c["deviceId"]) or self.src_off(c) or c.get("stackOf"):
+                    continue
+                lst = self.dup_set.get(u)
+                if lst and self.keeper_of(lst) is not c:
+                    continue  # a lower copy of a duplicate stays where it is
+                before, now = old.guess(c), self.rules.guess(c)
+                if not now or key(before) == key(now):
+                    continue
+                to = self.target_gid(now[0])
+                if to == gid:
+                    continue
+                out.append({"uid": u, "from": gid, "key": to or "new:" + now[0]["name"], "to": self.target_label(now[0]),
+                            "why": now[1], "do": {"target": now[0]}})
+        return out
+
+    def rule_matches(self, gid):
+        return [c["name"] for c in self.snap.ch.values() if (r := self.guess(c)) and self.target_gid(r[0]) == gid]
+
     # --- duplicates: which copy stays
     def keeper_of(self, lst):
         keep = set(self.L.get("dupKeep") or [])

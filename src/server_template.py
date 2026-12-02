@@ -299,7 +299,8 @@ class Handler(BaseHTTPRequestHandler):
             super().log_message(fmt, *args)
 
     # --- helpers ---------------------------------------------------------
-    LAYOUT_OPS = ("open", "file-new", "match", "reset", "propose", "apply", "keep", "file-selected", "sort", "plan", "save")
+    LAYOUT_OPS = ("open", "file-new", "match", "reset", "propose", "apply", "keep", "file-selected", "sort", "plan", "save",
+                  "rules", "rules-preview", "rule-defaults")
 
     def _guesses(self, snap):
         """Where your rules put each channel now (after new playlist or guide data)."""
@@ -354,6 +355,15 @@ class Handler(BaseHTTPRequestHandler):
                 elif op == "sort":  # {gids, by}
                     for gid in body.get("gids") or []:
                         lu.sort_list(gid, body.get("by") or "number")
+                elif op in ("rules", "rules-preview"):  # {gid, rules, settings}: a group's rules from the editor
+                    old = lu.rules
+                    lu.set_group_rules(body.get("gid"), body.get("rules") or [], body.get("settings"))
+                    items = lu.rule_moves(old)
+                    matches = lu.rule_matches(body.get("gid"))
+                    extra = {"items": items, "matches": len(matches), "sample": matches[:8]}
+                    write = op == "rules"
+                elif op == "rule-defaults":  # {gid}: the default rules this group started with
+                    extra, write = {"rules": default_rules_for(body.get("gid"), lu.L)}, False
                 elif op == "plan":  # what Save would write (for the confirmation and Preview)
                     plan, sections = lu.plan()
                     extra, write = {"plan": plan, "sections": sections}, False

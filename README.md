@@ -18,9 +18,10 @@ It keeps that collection current too. On a schedule (hourly by default) or when 
 **↻ Update Now**, it finds channels your sources have added, files them by the same rules, flags them for
 you to review, keeps live-event sources up to date and saves your collections.
 
-- **Automatic categories** from M3U `group-title` / `tvc-guide-*` tags, a borrowed category playlist (for
-  example a FastChannels feed), Gracenote guide data (what each channel actually airs over the next 24h), antenna
-  network affiliation and channel names. Hover over any channel to see why it went where it did.
+- **Rules you can edit.** Every group has rules that decide which channels go there: words in the name,
+  playlist groups, Gracenote guide categories (what a channel actually airs over the next 24h), antenna network
+  affiliation, or your own conditions ("name contains 4K", "source is Pluto and guide is mostly News"). The
+  built-in categories are just default rules you can change. Hover over any channel to see which rule put it there.
 - **Duplicates across sources** are found by Gracenote station ID, guide id or name. The copy from your
   highest-priority source is kept and the others are set aside. **Stacked** copies (Channels' "Stack
   Duplicates") are recognized too.
@@ -91,7 +92,7 @@ updates run only while the script is running.
 2. **Open the app.** Every channel from every source starts in **Unsorted**. On the first visit the app takes
    a snapshot of your channels; later changes are measured against it.
 3. **Click Auto-file in the Unsorted column.** You get a list of proposed moves ("CNN → News · name matches
-   CNN"). Untick anything you disagree with and apply.
+   CNN"), each with a switch. Switch off anything you disagree with and apply.
 4. **Fix and arrange.** Drag channels between groups, drag column headers to reorder groups (or use
    **Arrange groups**), and use a column's **⋯** menu to sort, rename or recolor it.
 5. **Pick a collection to write to.** Try a test collection first: **New…**, name it, **Preview**, **Save to
@@ -99,6 +100,34 @@ updates run only while the script is running.
    collection and save.
 6. **Leave it running.** From then on, new channels are filed and saved for you; they're flagged so you can
    check them (**Status ▾ → Needs review**).
+
+## Rules
+
+Each group's **⋯ → Rules…** shows what sends channels there, and you can change all of it:
+
+- **Word lists:** words in the channel's name or call sign, its playlist group or genre, its Gracenote guide
+  categories, the DVR's own channel categories, broadcast networks (for antenna channels) or guide language.
+  Match a word whole, as the start of a word, anywhere, or exactly. Type a word and press Enter; click × to remove one.
+  A term written `/like this/` is a regular expression.
+- **Rules with conditions** (all or any of them): name or call sign contains, source is, playlist group
+  contains, guide airs at least N% of a category, DVR category contains, Gracenote ID is, channel number
+  between, antenna channel, affiliate contains, HD. For example a "4K" group: *name contains 4K*; a "Pluto News"
+  group: *source is Pluto* and *guide airs at least 50% News*.
+- **Antenna channels that nothing else matches go here** (normally Local Stations).
+
+**Which rule wins:** your own rules first (in board order), then the default rules, in this order: rules with
+conditions, then for antenna channels the network and name rules and guide data, then playlist groups, guide
+data, DVR categories, and finally channel names. A playlist group no rule recognizes becomes a group of its own
+(turn that off in ⚙ Settings).
+
+**Defaults are just rules.** Every group starts with the rules its category had built in. Edit them freely: an
+edited default is marked *default, edited*. A default you haven't edited follows improvements in later versions.
+**Restore defaults** in the dialog puts a group's original rules back, and keeps the rules you added. Deleting a
+group deletes its rules.
+
+**Nothing moves silently.** As you edit, the dialog shows how many channels the rules match and how many
+would move. When you save, you get the usual list of moves with a switch for each: switch off anything that
+should stay put (it's remembered). New channels are filed by your rules automatically and flagged for review.
 
 ## Automatic updates
 
@@ -150,8 +179,9 @@ If the app is open in a browser when an update changes something, the page reloa
   This is easier than dragging in long lists.
 
 **Re-filing:**
-- **Re-file this group…** (column ⋯) and **••• → Re-file every channel…** show proposed moves to tick or untick.
-- A suggestion you untick comes back unticked next time.
+- **Re-file this group…** (column ⋯) and **••• → Re-file every channel…** show proposed moves, each with a switch.
+- A suggestion you switch off comes back switched off next time.
+- **Rules…** (column ⋯) edits what sends channels to the group; see [Rules](#rules).
 
 **Duplicates:**
 - Click a **dup** pill to compare the copies side by side: why they match, and each copy's logo, number,
@@ -221,11 +251,14 @@ change anything else on the DVR. Run it on your home network only, and don't for
 
 ## Development
 
-- The page is in `src/ui.html`, the server in `src/server_template.py` and the update job in `src/updater.py`.
+- The page is in `src/ui.html`, the server in `src/server_template.py`, the engine (channels, layout, saving,
+  scheduled update) in `src/updater.py` and the rules in `src/rules.py`.
 - `python3 build.py` combines them into the single file `channels_lineup.py`. Commit the result; CI checks
   that it's current.
-- The update job reads its filing rules out of the page's code, so both always file a channel the same way.
-- `src/mock_dvr.py` is a fake DVR for testing: `python3 src/mock_dvr.py & python3 channels_lineup.py 127.0.0.1:18089`.
+- All the decisions (filing rules, duplicates, new and missing channels, saving) are made on the server
+  (`src/updater.py`, `src/rules.py`); the page shows them and does the editing, and the scheduled update runs the
+  same code.
+- `src/mock_dvr.py` is a fake DVR for testing: `python3 src/mock_dvr.py & python3 channels_lineup.py 127.0.0.1:18089`. `tests/` has end-to-end checks (Playwright).
 - How it works, the DVR API calls it uses and the roadmap are in [`DESIGN.md`](DESIGN.md).
 
 Every push to `main` builds and publishes the image, `ghcr.io/orangator96/channels-lineup`.

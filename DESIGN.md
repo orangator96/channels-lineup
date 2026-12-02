@@ -271,7 +271,7 @@ filed automatically from Unsorted; `fileLowerCopies` only ever moves the arrivin
   back to the direct URL; transparent padding is zoomed away; dark logos get `invert + hue-rotate` instead of a
   light box. Status/load messages live in the panel behind the header connection indicator.
 
-## Rules (2026-12-02, branch `rules`)
+## Rules (2026-12-02)
 
 The built-in categories are just default rules, stored in the layout like any rule you add.
 `layout.rules` is one ordered list; each rule belongs to a group:
@@ -306,7 +306,10 @@ The decisions live only on the server (`src/updater.py`); the page shows them an
   `file_selected`, `sort_list`, `plan`/`write` (save). The page calls `/local/engine/<op>`: it flushes its
   pending layout write first, the server reads the layout file, changes it, writes it back (rev + 1) and
   returns it; the page adopts it. The scheduled update runs the same `open` → `file_new` → plan/write.
-- Rule tables (`TYPE_RULES`, `GENRE_RULES`, `GUIDE_RULES`, `NETWORK_RE`…) exist only in Python.
+- The built-in tables (`TYPE_RULES`, `GENRE_RULES`, `GUIDE_RULES`, `NETWORK_RE`…) are only the seed for the
+  default rules (`src/rules.py`); filing reads `layout.rules`. Ops: `rules` / `rules-preview` {gid, rules, settings}
+  (preview doesn't write; both return the moves the change implies) and `rule-defaults` {gid}.
+- A deleted group's rules go with it, so a category whose group you deleted no longer recreates that group.
 
 ## Scheduled update (added 2026-12-02)
 

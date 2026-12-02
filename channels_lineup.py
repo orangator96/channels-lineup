@@ -118,6 +118,23 @@ button.danger{color:var(--bad);border-color:#5a2a2a}
 .toast{top:auto !important;bottom:18px;left:18px !important;transform:none !important}
 .toolbar label{display:flex;align-items:center;gap:6px;color:var(--dim);font-size:13px}
 .chips{display:flex;gap:6px;flex-wrap:wrap}
+/* Rules… editor */
+.rule{border:1px solid var(--line);border-radius:10px;padding:10px 12px;margin:10px 0;background:var(--panel)}
+.rule .rhead{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-bottom:8px}
+.rule .rhead b{font-size:13px} .rule .rhead .sp{flex:1}
+.rule .tag{font-size:11px;color:var(--dim);border:1px solid var(--line);border-radius:999px;padding:1px 7px}
+.rule .tag.ed{color:var(--warn);border-color:rgba(245,165,36,.5)}
+.rule .del{background:none;border:0;color:var(--dim);cursor:pointer;font-size:15px;padding:0 4px} .rule .del:hover{color:var(--bad,#ef5b5b)}
+.terms{display:flex;gap:5px;flex-wrap:wrap;align-items:center}
+.term{font-size:12px;padding:2px 4px 2px 9px;border-radius:999px;border:1px solid var(--line);background:var(--panel2);display:inline-flex;align-items:center;gap:2px}
+.term.re{font-family:ui-monospace,Menlo,monospace;font-size:11px;color:#b9d0ff}
+.term button{background:none;border:0;color:var(--dim);cursor:pointer;padding:0 3px;font-size:13px;line-height:1}
+.terms input{width:150px!important;padding:3px 8px!important;font-size:12px}
+.cond{display:flex;gap:6px;align-items:center;margin:5px 0;flex-wrap:wrap}
+.cond select,.cond input{width:auto!important;font-size:12px;padding:4px 7px!important}
+.cond input.num{width:70px!important}
+.rule .opt{display:flex;align-items:center;font-size:12px;color:var(--dim);margin-top:8px}
+#rPrev{font-size:12px;color:var(--dim);flex:1;align-self:center}
 .chip{font-size:12px;padding:3px 9px;border-radius:999px;border:1px solid var(--line);background:var(--panel);cursor:pointer;color:var(--dim)}
 .chip.on{color:var(--text);border-color:var(--accent);background:#1b2740}
 .dirty{color:var(--warn);font-size:12px}
@@ -314,6 +331,7 @@ kbd{font-size:11px;background:var(--panel2);border:1px solid var(--line);border-
   <div class="body">
     <label class="setrow"><input type="checkbox" id="includeUnsorted" checked><span><b>Save Unsorted at the end</b><br><span class="k">Channels you haven't filed still appear, after your groups.</span></span></label>
     <label class="setrow"><input type="checkbox" id="autoNew" checked><span><b>Auto-file new channels</b><br><span class="k">When a source adds channels, file them by the rules. They stay flagged for review.</span></span></label>
+    <label class="setrow"><input type="checkbox" id="playlistGroups" checked><span><b>Playlist groups become groups</b><br><span class="k">A playlist group no rule recognizes (e.g. “Anime”) gets a group of its own. Off: those channels are filed by guide data and name instead. Each group's rules are in its ⋯ menu → Rules….</span></span></label>
     <div class="setrow" style="cursor:default"><span style="flex:1"><b>Channels stacks duplicates by</b><br><span class="k" id="stackInfo">Match the "Stack Duplicates" setting in your Channels apps. Copies that Channels stacks into one guide entry aren't treated as duplicates to review.</span></span>
       <select id="stackMode"><option value="number">Channel number</option><option value="guide">Guide data</option></select></div>
     <h4>Automatic Updates</h4>
@@ -1111,6 +1129,7 @@ function openColMenu(gid, anchor) {
         { label: "Stop saving it separately", run: () => { delete g.collState; delete g.collSlug; g.saveTo = "main"; touch(); } }] : []),
       "-",
       { label: g.collapsed ? "Expand" : "Collapse", run: () => { g.collapsed = !g.collapsed; persistLayout(); render(); } },
+      { label: "Rules…", run: () => rulesDialog(g) },
       { label: "Re-file this group…", run: () => refileGroup(g) },
       { label: "Add group after this…", run: () => addGroupDialog(g.id) },
       { label: "Rename…", run: () => renameGroup(g) },
@@ -1246,6 +1265,7 @@ $("#filterActions").addEventListener("click", e => { const a = e.target.closest(
   if (a === "forget") tool("Remove missing channels").run();
   if (a === "reviewed") { const u = [...S.channels.values()].filter(c => visible(c) && needsReview(c)).map(c => c.uid); markAllReviewed(u); persistLayout(); render(); toast(`Marked ${u.length} reviewed`, "ok"); } });
 $("#autoNew").addEventListener("change", e => { S.layout.autoNew = e.target.checked; persistLayout(); });
+$("#playlistGroups").addEventListener("change", async e => { S.layout.playlistGroups = e.target.checked; await engineOp("match"); render(); }); // re-read guesses
 
 $("#includeUnsorted").addEventListener("change", e => { S.layout.includeUnsorted = e.target.checked; touch(); });
 $("#sourceChips").addEventListener("click", e => { const c = e.target.closest(".chip"); if (!c) return; const d = c.dataset.dev; S.sources.has(d) ? S.sources.delete(d) : S.sources.add(d); renderChips(); render(); });
@@ -1345,6 +1365,111 @@ function proposalDialog(title, intro, items, doneMsg) {
   $("#pAll").onclick = () => { $("#modal").querySelectorAll("input[data-i]").forEach(b => b.checked = true); count(); };
   $("#pNone").onclick = () => { $("#modal").querySelectorAll("input[data-i]").forEach(b => b.checked = false); count(); };
   $("#modal").onchange = count; count();
+}
+// ---- Rules… : what sends channels to a group. The built-in categories are just default rules (src/rules.py);
+// the server evaluates them. Your own rules are checked first, then the defaults.
+const RULE_KIND_LABEL = {
+  names: ["Channel name or call sign", "Words in the channel's name or call sign."],
+  playlist: ["Playlist group or genre", "The M3U group-title / tvc-guide-genres of channels from playlists."],
+  guide: ["Guide category", "Gracenote categories of what the channel airs over the next 24 hours."],
+  categories: ["DVR channel category", "Categories the DVR itself lists for the channel."],
+  networks: ["Broadcast network (antenna)", "Antenna channels affiliated with these networks, by the DVR's affiliate data or the name."],
+  language: ["Guide language", "Channels whose guide is mostly in this language (e.g. es)."],
+};
+const MODE_LABEL = { word: "whole word", prefix: "word starting with", contains: "contains", exact: "is exactly" };
+const COND_FIELDS = [
+  ["name", "Name or call sign contains"], ["source", "Source is"], ["playlist", "Playlist group contains"],
+  ["guide", "Guide airs at least…"], ["category", "DVR category contains"], ["station", "Gracenote ID is"],
+  ["number", "Channel number between"], ["antenna", "Antenna channel"], ["affiliate", "Affiliate contains"], ["hd", "HD"],
+];
+function rulesDialog(g) {
+  const R = { gid: g.id, rules: structuredClone((S.layout.rules || []).filter(r => r.group === g.id)), antenna: S.layout.antennaGroup === g.id };
+  const termHtml = t => { const re = t.length > 2 && t.startsWith("/") && t.endsWith("/");
+    return `<span class="term${re ? " re" : ""}" title="${re ? "pattern" : ""}">${esc(re ? t.slice(1, -1) : t)}<button type="button" data-delterm="${esc(t)}" title="Remove">×</button></span>`; };
+  const condHtml = (cd, i) => {
+    const f = cd.field || "name";
+    const fsel = `<select data-cf="${i}">${COND_FIELDS.map(([k, l]) => `<option value="${k}"${k === f ? " selected" : ""}>${esc(l)}</option>`).join("")}</select>`;
+    let val;
+    if (f === "source") val = `<select data-cv="${i}">${S.devices.map(d => `<option value="${esc(d.DeviceID)}"${d.DeviceID === cd.value ? " selected" : ""}>${esc(d.FriendlyName || d.DeviceID)}</option>`).join("")}</select>`;
+    else if (f === "antenna" || f === "hd") val = `<select data-cv="${i}"><option value="yes">yes</option><option value="no"${String(cd.value) === "no" ? " selected" : ""}>no</option></select>`;
+    else if (f === "number") val = `<input type="text" class="num" data-cv="${i}" value="${esc(cd.value ?? "")}" placeholder="from"> and <input type="text" class="num" data-cv2="${i}" value="${esc(cd.value2 ?? "")}" placeholder="to">`;
+    else if (f === "guide") val = `<input type="text" class="num" data-cv2="${i}" value="${esc(cd.value2 ?? 50)}">% of <input type="text" data-cv="${i}" value="${esc(cd.value ?? "")}" placeholder="category, e.g. Sports">`;
+    else val = `<input type="text" data-cv="${i}" value="${esc(cd.value ?? "")}" placeholder="${f === "station" ? "IDs, comma-separated" : "text"}">`;
+    return `<div class="cond">${fsel}${val}<button type="button" class="del" data-delcond="${i}" title="Remove condition">×</button></div>`;
+  };
+  const ruleHtml = (r, ri) => {
+    if (r.kind === "custom") return `<div class="rule" data-ri="${ri}"><div class="rhead"><b>Your rule</b>
+        <select data-when="${ri}"><option value="all">all of these</option><option value="any"${r.when === "any" ? " selected" : ""}>any of these</option></select>
+        <span class="sp"></span><button type="button" class="del" data-delrule="${ri}" title="Delete rule">🗑</button></div>
+      ${(r.conds || []).map((cd, i) => condHtml(cd, `${ri}.${i}`)).join("")}
+      <button type="button" data-addcond="${ri}">+ Condition</button></div>`;
+    const [title, help] = RULE_KIND_LABEL[r.kind] || [r.kind, ""];
+    const tag = r.default ? `<span class="tag${r.edited ? " ed" : ""}">${r.edited ? "default, edited" : "default"}</span>` : "";
+    const modeSel = `<select data-mode="${ri}">${Object.entries(MODE_LABEL).map(([k, l]) => `<option value="${k}"${k === (r.mode || "word") ? " selected" : ""}>${l}</option>`).join("")}</select>`;
+    return `<div class="rule" data-ri="${ri}"><div class="rhead"><b>${esc(title)}</b>${modeSel}${tag}<span class="sp"></span>
+        <button type="button" class="del" data-delrule="${ri}" title="Delete rule">🗑</button></div>
+      <div class="k" style="margin:-4px 0 6px">${esc(help)}</div>
+      <div class="terms">${(r.terms || []).map(termHtml).join("")}<input type="text" data-addterm="${ri}" placeholder="add…  (Enter)"></div>
+      ${r.kind === "names" ? `<label class="opt"><input type="checkbox" data-flag="antenna" data-fr="${ri}"${r.antenna === false ? "" : " checked"}>Also use for antenna channels</label>` : ""}
+      ${r.kind === "guide" ? `<label class="opt"><input type="checkbox" data-flag="outright" data-fr="${ri}"${r.outright ? " checked" : ""}>Wins outright when it's at least half the day</label>` : ""}
+      ${r.newerDefault ? `<div class="k" style="color:var(--warn);margin-top:6px">The default for this rule has changed since you edited it. Restore defaults to take the new one.</div>` : ""}</div>`;
+  };
+  const body = () => `<div class="k" style="margin-bottom:6px">A channel goes to <b>${esc(g.name)}</b> when one of these rules matches it. Your own rules are checked before the defaults; among groups, the first match wins.</div>
+    ${R.rules.map(ruleHtml).join("") || `<p class="k">No rules yet: only channels you move here yourself end up here.</p>`}
+    <div class="setbtns" style="margin:10px 0"><button type="button" id="rAddCustom">+ Rule with conditions</button>
+      <select id="rAddList"><option value="">+ Word list…</option>${Object.entries(RULE_KIND_LABEL).map(([k, [l]]) => `<option value="${k}">${esc(l)}</option>`).join("")}</select></div>
+    <label class="opt" style="display:flex;align-items:center;font-size:13px"><input type="checkbox" id="rAntenna"${R.antenna ? " checked" : ""}>Antenna channels that nothing else matches go here</label>`;
+  modal(`<h3>Rules for “${esc(g.name)}”</h3><div class="scroll" id="rBody" style="padding-top:6px">${body()}</div>
+    <div class="row"><span id="rPrev">…</span>${g.defaultType ? `<button type="button" id="rRestore" title="Put back the rules this group started with (your own rules stay)">Restore defaults</button>` : ""}<button data-cancel>Cancel</button><button class="primary" data-ok>Save rules</button></div>`,
+    () => saveRules(g, R), true);
+  const redraw = () => { const sc = $("#rBody").scrollTop; $("#rBody").innerHTML = body(); $("#rBody").scrollTop = sc; preview(); };
+  const at = k => { const [ri, ci] = String(k).split(".").map(Number); return [R.rules[ri], ci]; };
+  let pt = null;
+  const preview = () => { clearTimeout(pt); pt = setTimeout(async () => {
+    try { await flushLayout();
+      const r = await api("/local/engine/rules-preview", { method: "POST", body: JSON.stringify({ gid: g.id, rules: R.rules, settings: { antennaGroup: R.antenna ? g.id : (S.layout.antennaGroup === g.id ? null : S.layout.antennaGroup) } }) });
+      $("#rPrev") && ($("#rPrev").textContent = `Matches ${r.matches} channel${r.matches === 1 ? "" : "s"}${r.items.length ? ` · ${r.items.length} would move` : " · nothing would move"}`);
+      $("#rPrev") && ($("#rPrev").title = r.sample.join(", "));
+    } catch (e) { $("#rPrev") && ($("#rPrev").textContent = "Preview failed: " + e.message); } }, 250); };
+  const addTerm = inp => { const [r] = at(inp.dataset.addterm), v = inp.value.trim(); if (!v) return;
+    r.terms = [...(r.terms || []), ...v.split(/\s*,\s*/).filter(Boolean)]; redraw(); $(`[data-addterm="${inp.dataset.addterm}"]`)?.focus(); };
+  $("#modal").addEventListener("keydown", e => { if (e.target.dataset?.addterm != null && e.key === "Enter") { e.preventDefault(); e.stopPropagation(); addTerm(e.target); } }, true);
+  $("#modal").onclick = e => {
+    const t = e.target;
+    if (t.dataset.delterm != null) { const ri = +t.closest(".rule").dataset.ri; R.rules[ri].terms = R.rules[ri].terms.filter(x => x !== t.dataset.delterm); redraw(); }
+    else if (t.dataset.delrule != null) { R.rules.splice(+t.dataset.delrule, 1); redraw(); }
+    else if (t.dataset.delcond != null) { const [r, ci] = at(t.dataset.delcond); r.conds.splice(ci, 1); redraw(); }
+    else if (t.dataset.addcond != null) { R.rules[+t.dataset.addcond].conds.push({ field: "name", value: "" }); redraw(); }
+    else if (t.id === "rAddCustom") { R.rules.unshift({ kind: "custom", when: "all", conds: [{ field: "name", value: "" }] }); redraw(); }
+    else if (t.id === "rRestore") (async () => {
+      const r = await api("/local/engine/rule-defaults", { method: "POST", body: JSON.stringify({ gid: g.id }) });
+      R.rules = [...R.rules.filter(x => !x.default), ...r.rules]; redraw(); toast("Default rules restored. Save to keep them.", "ok"); })();
+  };
+  $("#modal").onchange = e => {
+    const t = e.target;
+    if (t.dataset.mode != null) R.rules[+t.dataset.mode].mode = t.value;
+    else if (t.dataset.when != null) R.rules[+t.dataset.when].when = t.value;
+    else if (t.dataset.flag) R.rules[+t.dataset.fr][t.dataset.flag] = t.checked;
+    else if (t.dataset.cf != null) { const [r, ci] = at(t.dataset.cf); r.conds[ci] = { field: t.value, value: t.value === "source" ? S.devices[0]?.DeviceID : t.value === "antenna" || t.value === "hd" ? "yes" : "" }; redraw(); return; }
+    else if (t.dataset.cv != null) { const [r, ci] = at(t.dataset.cv); r.conds[ci].value = t.value; }
+    else if (t.dataset.cv2 != null) { const [r, ci] = at(t.dataset.cv2); r.conds[ci].value2 = t.value; }
+    else if (t.id === "rAddList" && t.value) { R.rules.push({ kind: t.value, mode: t.value === "names" ? "word" : t.value === "language" ? "exact" : "contains", terms: [] }); redraw(); return; }
+    else if (t.id === "rAntenna") R.antenna = t.checked;
+    else if (t.dataset.addterm != null) return addTerm(t);
+    preview();
+  };
+  $("#modal").oninput = e => { const t = e.target; if (t.dataset.cv != null || t.dataset.cv2 != null) { const [r, ci] = at(t.dataset.cv ?? t.dataset.cv2); r.conds[ci][t.dataset.cv != null ? "value" : "value2"] = t.value; preview(); } };
+  preview();
+}
+async function saveRules(g, R) {
+  const settings = { antennaGroup: R.antenna ? g.id : (S.layout.antennaGroup === g.id ? null : S.layout.antennaGroup) };
+  try {
+    const r = await engineOp("rules", { gid: g.id, rules: R.rules, settings });
+    S.dirty = true; persistLayout(); render();
+    const items = (r.items || []).map(it => ({ ...it, c: S.channels.get(it.uid) })).filter(it => it.c);
+    if (!items.length) return toast(`Rules for “${g.name}” saved. No channels need to move.`, "ok");
+    proposalDialog(`Rules changed for “${g.name}”`, `${items.length} channel${items.length === 1 ? "" : "s"} would go somewhere else under the new rules.`, items, n => `Moved ${n} channel${n === 1 ? "" : "s"}`);
+  } catch (e) { toast("Couldn't save rules: " + e.message, "err"); }
 }
 async function refileGroup(g) {
   if (guidePromise) await guidePromise;
@@ -1579,6 +1704,7 @@ async function boot() {
     S.dirty = !!S.layout.unsaved; // unsaved changes survive a reload
     $("#includeUnsorted").checked = S.layout.includeUnsorted !== false;
     $("#autoNew").checked = S.layout.autoNew !== false;
+    $("#playlistGroups").checked = S.layout.playlistGroups !== false;
     S.status = "";
     const matchedFor = S.layout.collection;
     fillCollSel(); if (S.layout.collection !== matchedFor) await engineOp("match");
@@ -2624,6 +2750,55 @@ class Lineup:
             before = next((x for x in l if num_val(self.number_of(x)) > num_val(self.ch[uid]["number"])), None)
         self.move([uid], gid, before)
 
+    # --- editing rules
+    def set_group_rules(self, gid, rules, settings=None):
+        """Replace one group's rules (from the Rules… editor)."""
+        others = [r for r in self.L.get("rules") or [] if r.get("group") != gid]
+        mine = []
+        for r in rules or []:
+            r = {k: v for k, v in r.items() if not k.startswith("_") and k != "newerDefault"}
+            if r.get("kind") not in RULE_KINDS:
+                continue
+            r["group"] = gid
+            r.setdefault("id", _new_id())
+            s = SEED_BY_KEY.get(r.get("default") or "")
+            if s:
+                r["edited"] = [r.get("mode"), list(r.get("terms") or []), r.get("antenna", True), r.get("outright", False)] != \
+                    [s["mode"], s["terms"], s.get("antenna", True), s.get("outright", False)]
+            mine.append(r)
+        self.L["rules"] = others + mine
+        for k in ("antennaGroup", "playlistGroups"):
+            if settings and k in settings:
+                self.L[k] = settings[k]
+        seed_layout_rules(self.L)
+        self.rules = Rules(self.L, self.devices)
+
+    def rule_moves(self, old):
+        """Channels whose destination changed because the rules changed, as suggestions (same shape as propose)."""
+        self.mark_dups()
+        key = lambda r: json.dumps(r[0], sort_keys=True) if r else None
+        out = []
+        for gid in [UNSORTED] + [g["id"] for g in self.L["groups"]]:
+            for u in list(self.L["members"].get(gid) or []):
+                c = self.snap.ch.get(u)
+                if not c or self.dyn_cfg(c["deviceId"]) or self.src_off(c) or c.get("stackOf"):
+                    continue
+                lst = self.dup_set.get(u)
+                if lst and self.keeper_of(lst) is not c:
+                    continue  # a lower copy of a duplicate stays where it is
+                before, now = old.guess(c), self.rules.guess(c)
+                if not now or key(before) == key(now):
+                    continue
+                to = self.target_gid(now[0])
+                if to == gid:
+                    continue
+                out.append({"uid": u, "from": gid, "key": to or "new:" + now[0]["name"], "to": self.target_label(now[0]),
+                            "why": now[1], "do": {"target": now[0]}})
+        return out
+
+    def rule_matches(self, gid):
+        return [c["name"] for c in self.snap.ch.values() if (r := self.guess(c)) and self.target_gid(r[0]) == gid]
+
     # --- duplicates: which copy stays
     def keeper_of(self, lst):
         keep = set(self.L.get("dupKeep") or [])
@@ -3437,6 +3612,9 @@ def seed_layout_rules(L):
                 L["rules"].append(dict({k: v for k, v in s.items() if k not in ("type",)}, id=_new_id(), group=gid, hash=_seed_hash(s)))
         if "antennaGroup" not in L:
             L["antennaGroup"] = gid_for("Locals")
+    L["rules"] = [r for r in L["rules"] if r.get("group") in by_id]  # a deleted group takes its rules with it
+    if L.get("antennaGroup") not in by_id:
+        L["antennaGroup"] = None
     for r in L["rules"]:
         s = SEED_BY_KEY.get(r.get("default") or "")
         if not s:
@@ -3472,7 +3650,8 @@ class Handler(BaseHTTPRequestHandler):
             super().log_message(fmt, *args)
 
     # --- helpers ---------------------------------------------------------
-    LAYOUT_OPS = ("open", "file-new", "match", "reset", "propose", "apply", "keep", "file-selected", "sort", "plan", "save")
+    LAYOUT_OPS = ("open", "file-new", "match", "reset", "propose", "apply", "keep", "file-selected", "sort", "plan", "save",
+                  "rules", "rules-preview", "rule-defaults")
 
     def _guesses(self, snap):
         """Where your rules put each channel now (after new playlist or guide data)."""
@@ -3527,6 +3706,15 @@ class Handler(BaseHTTPRequestHandler):
                 elif op == "sort":  # {gids, by}
                     for gid in body.get("gids") or []:
                         lu.sort_list(gid, body.get("by") or "number")
+                elif op in ("rules", "rules-preview"):  # {gid, rules, settings}: a group's rules from the editor
+                    old = lu.rules
+                    lu.set_group_rules(body.get("gid"), body.get("rules") or [], body.get("settings"))
+                    items = lu.rule_moves(old)
+                    matches = lu.rule_matches(body.get("gid"))
+                    extra = {"items": items, "matches": len(matches), "sample": matches[:8]}
+                    write = op == "rules"
+                elif op == "rule-defaults":  # {gid}: the default rules this group started with
+                    extra, write = {"rules": default_rules_for(body.get("gid"), lu.L)}, False
                 elif op == "plan":  # what Save would write (for the confirmation and Preview)
                     plan, sections = lu.plan()
                     extra, write = {"plan": plan, "sections": sections}, False
