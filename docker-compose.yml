@@ -1,0 +1,17 @@
+# Portainer: Stacks → Add stack → Web editor → paste this → set CHANNELS_DVR → Deploy.
+# Then open http://<server-ip>:8090
+# Update: Stacks → channels-sorter → Editor → "Update the stack" with "Re-pull image" on.
+services:
+  channels-sorter:
+    image: ghcr.io/orangator96/channels-lineup:latest
+    container_name: channels-sorter
+    restart: unless-stopped
+    environment:
+      CHANNELS_DVR: "192.168.1.50:8089"   # ← your Channels DVR (IP or hostname, port 8089)
+      TZ: "America/New_York"
+    ports:
+      - "8090:8090"
+    volumes:
+      - channels-sorter-data:/data        # your groups (channels_layout.json) live here
+volumes:
+  channels-sorter-data:

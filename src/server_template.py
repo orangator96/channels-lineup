@@ -1,0 +1,451 @@
+#!/usr/bin/env python3
+"""
+Channels Collection Sorter
+--------------------------
+A small local web app for arranging your Channels DVR channels into groups
+(News, Sports, Movies, ...) and writing them, in that order, into a Channel
+Collection.
+
+Usage:
+    python3 channels_sorter.py [DVR_ADDRESS] [--port 8090]
+
+    DVR_ADDRESS  defaults to localhost:8089. Examples: 192.168.1.50
+                 192.168.1.50:8089   http://media-server:8089
+
+Then open http://localhost:8090 in your browser.
+
+Only the Python 3 standard library is needed. The script serves the page and
+forwards the page's API calls to your DVR (which avoids browser CORS limits).
+Your groupings are saved next to this script in channels_layout.json.
+Nothing changes on the DVR until you click "Save to DVR".
+"""
+import argparse
+import json
+import os
+import re
+import sys
+import threading
+import time
+import urllib.error
+import xml.etree.ElementTree as ET
+import urllib.parse
+import urllib.request
+import webbrowser
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+# Where your groups and settings are kept. In Docker, point SORTER_DATA_DIR at a mounted volume.
+DATA_DIR = os.environ.get("SORTER_DATA_DIR") or HERE
+os.makedirs(DATA_DIR, exist_ok=True)
+LAYOUT_FILE = os.path.join(DATA_DIR, "channels_layout.json")
+PROXY_PREFIXES = ("/devices", "/dvr/collections/channels")
+
+PAGE = r"""__PAGE__"""
+
+# ---------------------------------------------------------------- M3U support
+ATTR_RE = re.compile(r'([A-Za-z0-9_-]+)="([^"]*)"')
+
+
+def parse_m3u(text):
+    """Return [{name, attrs}] for every #EXTINF entry."""
+    out = []
+    for line in text.splitlines():
+        line = line.strip()
+        if not line.upper().startswith("#EXTINF"):
+            continue
+        attrs = {k.lower(): v for k, v in ATTR_RE.findall(line)}
+        rest = ATTR_RE.sub("", line)
+        name = rest.split(",", 1)[1].strip() if "," in rest else ""
+        out.append({
+            "name": name or attrs.get("tvg-name", ""),
+            "id": attrs.get("channel-id") or attrs.get("tvg-id") or "",
+            "tvgId": attrs.get("tvg-id", ""),
+            "number": attrs.get("channel-number") or attrs.get("tvg-chno") or "",
+            "tvgName": attrs.get("tvg-name", ""),
+            "station": attrs.get("tvc-guide-stationid", ""),
+            "description": attrs.get("tvg-description") or attrs.get("tvc-guide-description") or "",
+            "group": attrs.get("group-title", ""),
+            "genres": ",".join(filter(None, [attrs.get("tvc-guide-genres", ""), attrs.get("tvc-guide-categories", ""),
+                                             attrs.get("tvc-guide-tags", "")])),
+        })
+    return out
+
+
+def _walk_strings(obj, key=""):
+    if isinstance(obj, dict):
+        for k, v in obj.items():
+            yield from _walk_strings(v, k)
+    elif isinstance(obj, list):
+        for v in obj:
+            yield from _walk_strings(v, key)
+    elif isinstance(obj, str):
+        yield key, obj
+
+
+_ssl_ctx = None
+
+
+def ssl_context():
+    """A verifying SSL context that also works with python.org builds on macOS.
+
+    Those builds ship without a certificate list until "Install Certificates.command" is run,
+    so https requests fail with CERTIFICATE_VERIFY_FAILED. If Python's own store can't verify
+    anything, load the trusted roots macOS itself uses (via the `security` tool). Verification
+    stays on either way.
+    """
+    global _ssl_ctx
+    if _ssl_ctx is not None:
+        return _ssl_ctx
+    import ssl
+    ctx = ssl.create_default_context()
+    if not ctx.get_ca_certs() and sys.platform == "darwin":
+        try:
+            import subprocess
+            pem = ""
+            for kc in ("/System/Library/Keychains/SystemRootCertificates.keychain", "/Library/Keychains/System.keychain"):
+                r = subprocess.run(["security", "find-certificate", "-a", "-p", kc], capture_output=True, text=True, timeout=20)
+                pem += r.stdout
+            if "BEGIN CERTIFICATE" in pem:
+                ctx = ssl.create_default_context(cadata=pem)
+        except Exception:
+            pass
+    if not ctx.get_ca_certs():
+        try:
+            import certifi  # if installed
+            ctx = ssl.create_default_context(cafile=certifi.where())
+        except Exception:
+            pass
+    _ssl_ctx = ctx
+    return ctx
+
+
+def _urlopen(req, timeout):
+    if isinstance(req, str):
+        req = urllib.request.Request(req)
+    if req.full_url.startswith("https:"):
+        return urllib.request.urlopen(req, timeout=timeout, context=ssl_context())
+    return urllib.request.urlopen(req, timeout=timeout)
+
+
+def _http_get(url, timeout=30):
+    req = urllib.request.Request(url, headers={"User-Agent": "ChannelsSorter/1.0", "Accept": "*/*"})
+    with _urlopen(req, timeout) as r:
+        return r.read().decode("utf-8", "replace")
+
+
+def m3u_for_device(dvr, device_id):
+    """Find the playlist behind an M3U source and parse it.
+
+    Tries, in order: the source's saved config on the DVR (pasted text or URL),
+    then the DVR's own M3U export of that source. Returns (entries, origin, notes).
+    """
+    notes = []
+    name = device_id[4:] if device_id.upper().startswith("M3U-") else device_id
+    configs = []
+    try:
+        configs.append(json.loads(_http_get(f"{dvr}/providers/m3u/sources/{urllib.parse.quote(name)}", 10)))
+    except Exception as e:
+        notes.append(f"source config: {e}")
+        try:
+            allsrc = json.loads(_http_get(f"{dvr}/providers/m3u/sources", 10))
+            items = allsrc.values() if isinstance(allsrc, dict) else allsrc
+            for it in items or []:
+                if isinstance(it, dict) and name.lower() in json.dumps(it).lower():
+                    configs.append(it)
+        except Exception as e2:
+            notes.append(f"source list: {e2}")
+    for cfg in configs:
+        strings = list(_walk_strings(cfg))
+        for k, v in strings:                       # pasted playlist text
+            if "#EXTINF" in v:
+                entries = parse_m3u(v)
+                if entries:
+                    return entries, "pasted playlist in DVR source settings", notes
+        for k, v in strings:                       # playlist URL
+            if re.match(r"https?://", v) and (k.lower() in ("url", "source", "m3u", "playlist", "m3uurl")
+                                              or re.search(r"\.m3u8?($|\?)|m3u|playlist", v, re.I)):
+                try:
+                    entries = parse_m3u(_http_get(v))
+                    if entries:
+                        return entries, "source playlist URL", notes
+                except Exception as e:
+                    notes.append(f"playlist URL: {e}")
+        if not strings:
+            notes.append("source config was empty")
+    try:                                           # DVR's own export
+        entries = parse_m3u(_http_get(f"{dvr}/devices/{urllib.parse.quote(device_id)}/channels.m3u"))
+        if entries:
+            return entries, "DVR export", notes
+    except Exception as e:
+        notes.append(f"DVR export: {e}")
+    return [], None, notes
+
+
+def normalise_dvr(addr: str) -> str:
+    addr = addr.strip().rstrip("/")
+    if not addr.startswith(("http://", "https://")):
+        addr = "http://" + addr
+    host = addr.split("://", 1)[1]
+    if ":" not in host.split("/")[0]:
+        addr += ":8089"
+    return addr
+
+
+# ------------------------------------------------- Guide (Gracenote) profiling
+_guide_cache = {"at": 0, "data": None}
+_guide_lock = threading.Lock()
+
+
+def _xmltv_time(t):
+    # "20250116123000 -0500" -> epoch seconds (offset ignored is fine for durations)
+    try:
+        return time.mktime(time.strptime(t[:14], "%Y%m%d%H%M%S"))
+    except Exception:
+        return None
+
+
+def _profiles_from_xmltv(text):
+    root = ET.fromstring(text)
+    chans = {}
+    for ch in root.iter("channel"):
+        cid = ch.get("id", "")
+        keys = {cid} | {(d.text or "").strip() for d in ch.findall("display-name")}
+        chans[cid] = {"keys": sorted(k for k in keys if k), "total": 0, "cats": {}, "langs": {}}
+    for pr in root.iter("programme"):
+        c = chans.get(pr.get("channel", ""))
+        if c is None:
+            continue
+        a, b = _xmltv_time(pr.get("start", "")), _xmltv_time(pr.get("stop", ""))
+        dur = (b - a) if a and b and b > a else 1800
+        c["total"] += dur
+        for cat in {(x.text or "").strip() for x in pr.findall("category")}:
+            if cat:
+                c["cats"][cat] = c["cats"].get(cat, 0) + dur
+        t = pr.find("title")
+        lang = (t.get("lang") if t is not None else None) or ""
+        if lang:
+            c["langs"][lang[:2]] = c["langs"].get(lang[:2], 0) + dur
+    return [c for c in chans.values() if c["total"]]
+
+
+def _profiles_from_json(data):
+    out = []
+
+    def visit(node):
+        if isinstance(node, dict):
+            airings = node.get("Airings") or node.get("airings")
+            if isinstance(airings, list):
+                ch = node.get("Channel") or node.get("channel") or {}
+                keys = {str(ch.get(k)) for k in ("Number", "Station", "ChannelID", "ID", "Name", "CallSign", "Callsign")
+                        if isinstance(ch, dict) and ch.get(k) not in (None, "")}
+                prof = {"keys": sorted(keys), "total": 0, "cats": {}, "langs": {}}
+                for a in airings:
+                    if not isinstance(a, dict):
+                        continue
+                    dur = a.get("Duration") or 1800
+                    try:
+                        dur = float(dur)
+                    except Exception:
+                        dur = 1800
+                    prof["total"] += dur
+                    if not keys and a.get("Channel"):
+                        prof["keys"] = [str(a.get("Channel"))]
+                    for cat in set((a.get("Categories") or []) + (a.get("Genres") or [])):
+                        prof["cats"][cat] = prof["cats"].get(cat, 0) + dur
+                if prof["total"] and prof["keys"]:
+                    out.append(prof)
+                return
+            for v in node.values():
+                visit(v)
+        elif isinstance(node, list):
+            for v in node:
+                visit(v)
+
+    visit(data)
+    return out
+
+
+def guide_profiles(dvr, hours=24):
+    """What each channel airs over the next `hours`, as seconds per category/genre."""
+    with _guide_lock:
+        if _guide_cache["data"] and time.time() - _guide_cache["at"] < 3600:
+            return _guide_cache["data"]
+        notes, profiles, origin = [], [], None
+        try:
+            profiles = _profiles_from_xmltv(_http_get(f"{dvr}/devices/ANY/guide/xmltv?duration={hours * 3600}", 120))
+            origin = "xmltv"
+        except Exception as e:
+            notes.append(f"xmltv: {e}")
+        if not profiles:
+            try:
+                profiles = _profiles_from_json(json.loads(_http_get(f"{dvr}/devices/ANY/guide?duration={hours * 3600}", 120)))
+                origin = "json"
+            except Exception as e:
+                notes.append(f"json: {e}")
+        data = {"profiles": profiles, "origin": origin, "hours": hours, "notes": notes}
+        if profiles:
+            _guide_cache.update(at=time.time(), data=data)
+        return data
+
+
+_img_cache = {}
+
+
+class Handler(BaseHTTPRequestHandler):
+    dvr = "http://localhost:8089"
+    img_error = ""
+    server_version = "ChannelsSorter/1.0"
+
+    def log_message(self, fmt, *args):
+        if os.environ.get("SORTER_VERBOSE"):
+            super().log_message(fmt, *args)
+
+    # --- helpers ---------------------------------------------------------
+    def _send(self, code, body=b"", ctype="application/json"):
+        if isinstance(body, str):
+            body = body.encode()
+        self.send_response(code)
+        self.send_header("Content-Type", ctype)
+        self.send_header("Content-Length", str(len(body)))
+        self.send_header("Cache-Control", "no-store")
+        self.end_headers()
+        self.wfile.write(body)
+
+    def _body(self):
+        n = int(self.headers.get("Content-Length") or 0)
+        return self.rfile.read(n) if n else None
+
+    def _proxy(self, method):
+        url = self.dvr + self.path
+        data = self._body()
+        req = urllib.request.Request(url, data=data, method=method)
+        if data is not None:
+            req.add_header("Content-Type", "application/json")
+        req.add_header("Accept", "application/json")
+        try:
+            with _urlopen(req, 30) as r:
+                self._send(r.status, r.read(), r.headers.get("Content-Type", "application/json"))
+        except urllib.error.HTTPError as e:
+            self._send(e.code, e.read() or json.dumps({"error": str(e)}))
+        except Exception as e:  # DVR unreachable, timeout, etc.
+            self._send(502, json.dumps({"error": f"Could not reach DVR at {self.dvr}: {e}"}))
+
+    def _route(self, method):
+        path = self.path.split("?", 1)[0]
+        if method == "GET" and path in ("/", "/index.html"):
+            return self._send(200, PAGE, "text/html; charset=utf-8")
+        if path == "/local/config" and method == "GET":
+            return self._send(200, json.dumps({"dvr": self.dvr, "imgError": Handler.img_error}))
+        if path == "/local/layout":
+            if method == "GET":
+                if os.path.exists(LAYOUT_FILE):
+                    with open(LAYOUT_FILE, "rb") as f:
+                        return self._send(200, f.read())
+                return self._send(200, "null")
+            if method == "PUT":
+                data = self._body() or b"null"
+                json.loads(data)  # validate
+                tmp = LAYOUT_FILE + ".tmp"
+                with open(tmp, "wb") as f:
+                    f.write(data)
+                os.replace(tmp, LAYOUT_FILE)
+                return self._send(200, '{"ok":true}')
+        if path.startswith("/local/m3u/") and method == "GET":
+            dev = urllib.parse.unquote(path[len("/local/m3u/"):])
+            entries, origin, notes = m3u_for_device(self.dvr, dev)
+            return self._send(200, json.dumps({"entries": entries, "origin": origin, "notes": notes}))
+        if path == "/local/guide-profile" and method == "GET":
+            if "refresh" in self.path:
+                _guide_cache["at"] = 0
+            return self._send(200, json.dumps(guide_profiles(self.dvr)))
+        if path == "/local/img" and method == "GET":  # same-origin copy of a channel logo, so the page can tell dark logos from light ones
+            url = (urllib.parse.parse_qs(urllib.parse.urlsplit(self.path).query).get("u") or [""])[0]
+            if not re.match(r"https?://", url):
+                return self._send(400, "{}")
+            hit = _img_cache.get(url)
+            if hit is None:
+                hit = (b"", "")
+                for attempt in range(2):  # retry once; failures are never cached
+                    try:
+                        req = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0 (ChannelsSorter)"})
+                        with _urlopen(req, 15) as r:
+                            hit = (r.read(2_000_000), r.headers.get("Content-Type", "image/png"))
+                        break
+                    except Exception as e:
+                        Handler.img_error = f"{type(e).__name__}: {e}"[:300]
+                        time.sleep(0.3)
+                if hit[0]:
+                    if len(_img_cache) > 3000:
+                        _img_cache.clear()
+                    _img_cache[url] = hit
+            if not hit[0]:
+                return self._send(404, "{}")
+            self.send_response(200); self.send_header("Content-Type", hit[1]); self.send_header("Content-Length", str(len(hit[0])))
+            self.send_header("Cache-Control", "max-age=86400"); self.end_headers(); self.wfile.write(hit[0]); return
+        if path == "/local/fetch-m3u" and method == "GET":
+            q = urllib.parse.parse_qs(urllib.parse.urlsplit(self.path).query)
+            url = (q.get("url") or [""])[0]
+            if not re.match(r"https?://", url):
+                return self._send(400, '{"error":"url must start with http:// or https://"}')
+            try:
+                return self._send(200, json.dumps({"entries": parse_m3u(_http_get(url, 60)), "origin": url}))
+            except Exception as e:
+                return self._send(502, json.dumps({"error": f"Couldn't fetch {url}: {e}"}))
+        if path == "/local/parse-m3u" and method == "POST":
+            text = (self._body() or b"").decode("utf-8", "replace")
+            return self._send(200, json.dumps({"entries": parse_m3u(text), "origin": "uploaded file"}))
+        if path == "/settings":  # read-only: used for the DVR's source priority
+            return self._proxy("GET") if method == "GET" else self._send(405, '{"error":"read only"}')
+        if path.startswith(PROXY_PREFIXES):
+            return self._proxy(method)
+        self._send(404, '{"error":"not found"}')
+
+    def do_GET(self):
+        self._route("GET")
+
+    def do_PUT(self):
+        self._route("PUT")
+
+    def do_POST(self):
+        self._route("POST")
+
+    def do_DELETE(self):
+        self._route("DELETE")
+
+
+def main():
+    ap = argparse.ArgumentParser(description="Group and order Channels DVR channels into a Channel Collection.")
+    ap.add_argument("dvr", nargs="?", default=os.environ.get("CHANNELS_DVR", "localhost:8089"),
+                    help="DVR address, e.g. 192.168.1.50 or 192.168.1.50:8089 (default localhost:8089)")
+    ap.add_argument("--port", type=int, default=int(os.environ.get("SORTER_PORT", "8090")), help="Port for this page (default 8090)")
+    ap.add_argument("--host", default=os.environ.get("SORTER_HOST", "127.0.0.1"),
+                    help="Interface to listen on (default 127.0.0.1; use 0.0.0.0 to open from other devices, e.g. in Docker)")
+    ap.add_argument("--no-browser", action="store_true", default=bool(os.environ.get("SORTER_NO_BROWSER")),
+                    help="Don't open a browser automatically")
+    a = ap.parse_args()
+
+    Handler.dvr = normalise_dvr(a.dvr)
+    try:
+        with _urlopen(Handler.dvr + "/devices", 5) as r:
+            n = len(json.load(r))
+        print(f"Connected to Channels DVR at {Handler.dvr} ({n} source{'s' if n != 1 else ''}).", flush=True)
+    except Exception as e:
+        print(f"Warning: couldn't reach Channels DVR at {Handler.dvr} ({e}).", file=sys.stderr)
+        print("The page will still start; check the address if channels don't load.", file=sys.stderr)
+
+    srv = ThreadingHTTPServer((a.host, a.port), Handler)
+    url = f"http://localhost:{a.port}/"
+    print(f"Channels Collection Sorter running at {url}  (listening on {a.host}; layout in {LAYOUT_FILE})  (Ctrl+C to stop)", flush=True)
+    if not a.no_browser:
+        try:
+            webbrowser.open(url)
+        except Exception:
+            pass
+    try:
+        srv.serve_forever()
+    except KeyboardInterrupt:
+        print("\nStopped.")
+
+
+if __name__ == "__main__":
+    main()
