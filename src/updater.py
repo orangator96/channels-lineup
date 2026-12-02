@@ -327,6 +327,7 @@ class Snapshot:
                     "m3uGroup": _jstr(next((chn[k] for k in ("GroupTitle", "Group", "group", "group-title") if chn.get(k) is not None), "")),
                     "m3uGenres": "", "m3uDesc": "", "tvgId": "", "guide": None, "guideType": None,
                 }
+                self.ch[uid]["normName"] = norm_name(self.ch[uid]["name"])  # what duplicate matching compares
         self.load_m3u()
         if L.get("refM3U"):
             self.load_ref(L["refM3U"])
@@ -490,6 +491,100 @@ def current_snapshot(dvr, reload=False):
 
 
 
+def better_key(c, prio):
+    """Which copy of a channel is best: highest-priority source (the DVR's source order), then favorite, HD, lower number."""
+    return (prio.get(c["deviceId"], 9999), -int(bool(c["favorite"])), -int(bool(c["hd"])), num_val(c["number"]))
+
+
+def analyze_dups(ch, prio, L, stack_found=None):
+    """Stacks and duplicate sets over the live channels.
+    Stacks: copies on different sources that Channels merges into one guide entry ("Stack Duplicates"): by
+    channel number (same number, not two different Gracenote stations) or by guide data (same Gracenote ID).
+    The best copy represents the stack; the others follow it and are never offered as duplicates.
+    Duplicates: union-find over shared keys (Gracenote station, tvg-id, normalized name), strongest first;
+    two sets with different station IDs are never merged (two CBS affiliates are different channels).
+    Returns {"stackOf": {uid: rep}, "stackN": {uid: n}, "sets": [{"uids": [best first...], "keeper": uid}]}."""
+    L = L or {}
+    excl, dyn = set(L.get("excludedSources") or []), L.get("dynamicSources") or {}
+    mode = L.get("stackBy") or stack_found or "number"
+    live = [c for c in ch.values() if c["deviceId"] not in excl and c["deviceId"] not in dyn]
+    bk = lambda c: better_key(c, prio)
+    stack_of, stack_n, groups = {}, {}, {}
+    for c in live:
+        st = _jstr(c["raw"].get("Station")) if c["raw"].get("Station") else ""
+        key = ("g:" + st if st else None) if mode == "guide" else ("n:" + _jstr(c["number"]) if _jstr(c["number"]) else None)
+        if key:
+            groups.setdefault(key, []).append(c)
+    for lst in groups.values():
+        if len({c["deviceId"] for c in lst}) < 2:
+            continue
+        if mode == "number" and len({c["raw"].get("Station") for c in lst if c["raw"].get("Station")}) > 1:
+            continue  # same number, different stations
+        lst.sort(key=bk)
+        for c in lst:
+            stack_n[c["uid"]] = len(lst)
+            if c is not lst[0]:
+                stack_of[c["uid"]] = lst[0]["uid"]
+    not_dup = set(L.get("notDup") or [])
+    live = [c for c in live if c["uid"] not in not_dup and c["uid"] not in stack_of]
+    parent = {c["uid"]: c["uid"] for c in live}
+    stations = {c["uid"]: ({_jstr(c["raw"]["Station"])} if c["raw"].get("Station") else set()) for c in live}
+
+    def find(u):
+        while parent[u] != u:
+            parent[u] = parent[parent[u]]
+            u = parent[u]
+        return u
+
+    def union(a, b):
+        ra, rb = find(a), find(b)
+        if ra == rb:
+            return True
+        sa, sb = stations[ra], stations[rb]
+        if sa and sb and not (sa & sb):
+            return False  # conflicting station IDs
+        parent[rb] = ra
+        sa |= sb
+        return True
+
+    def keys(c):
+        out = []
+        if c["raw"].get("Station"):
+            out.append("st:" + _jstr(c["raw"]["Station"]))
+        if c.get("tvgId"):
+            out.append("tv:" + c["tvgId"].lower())
+        if norm_name(c["name"]):
+            out.append("nm:" + norm_name(c["name"]))
+        return out
+    by_key = {}
+    for prefix in ("st:", "tv:", "nm:"):  # strongest evidence first, so station matches form before names bridge them
+        for c in live:
+            for k in keys(c):
+                if not k.startswith(prefix):
+                    continue
+                prev = by_key.setdefault(k, [])
+                # no station ID, and the name matches several different stations: ambiguous, don't guess
+                distinct = {",".join(sorted(stations[find(o)])) for o in prev} - {""}
+                if prefix != "st:" and not c["raw"].get("Station") and len(distinct) > 1:
+                    prev.append(c["uid"]); continue
+                for o in prev:
+                    if union(c["uid"], o):
+                        break  # join the first compatible match only
+                prev.append(c["uid"])
+    sets = {}
+    for c in live:
+        sets.setdefault(find(c["uid"]), []).append(c)
+    keep = set(L.get("dupKeep") or [])
+    out = []
+    for lst in sets.values():
+        if len({c["deviceId"] for c in lst}) < 2:
+            continue  # only across different sources
+        lst.sort(key=bk)
+        uids = [c["uid"] for c in lst]
+        out.append({"uids": uids, "keeper": next((u for u in uids if u in keep), uids[0])})
+    return {"stackOf": stack_of, "stackN": stack_n, "sets": out}
+
+
 class Updater:
     """One update run against the DVR. Mirrors the page's data model (see DESIGN.md)."""
 
@@ -606,85 +701,15 @@ class Updater:
         elif by in keys:
             l.sort(key=keys[by])
 
-    # --- duplicates and stacks (ports of markStacks / markDuplicates)
+    # --- duplicates and stacks
     def better_key(self, c):
-        return (self.prio.get(c["deviceId"], 9999), -int(bool(c["favorite"])), -int(bool(c["hd"])), num_val(c["number"]))
+        return better_key(c, self.prio)
 
     def mark_dups(self):
-        L = self.L
-        mode = L.get("stackBy") or self.stack_found or "number"
-        live = [c for c in self.ch.values() if not self.src_off(c) and not self.dyn_cfg(c["deviceId"])]
-        groups = {}
+        r = analyze_dups(self.ch, self.prio, self.L, self.stack_found)
         for c in self.ch.values():
-            c["stackOf"] = None
-        for c in live:
-            st = _jstr(c["raw"].get("Station")) if c["raw"].get("Station") else ""
-            key = ("g:" + st if st else None) if mode == "guide" else ("n:" + _jstr(c["number"]) if _jstr(c["number"]) else None)
-            if key:
-                groups.setdefault(key, []).append(c)
-        for lst in groups.values():
-            if len({c["deviceId"] for c in lst}) < 2:
-                continue
-            if mode == "number" and len({c["raw"].get("Station") for c in lst if c["raw"].get("Station")}) > 1:
-                continue
-            lst.sort(key=self.better_key)
-            for c in lst[1:]:
-                c["stackOf"] = lst[0]["uid"]
-        not_dup = set(L.get("notDup") or [])
-        live = [c for c in live if c["uid"] not in not_dup and not c["stackOf"]]
-        parent = {c["uid"]: c["uid"] for c in live}
-        stations = {c["uid"]: ({_jstr(c["raw"]["Station"])} if c["raw"].get("Station") else set()) for c in live}
-
-        def find(u):
-            while parent[u] != u:
-                parent[u] = parent[parent[u]]
-                u = parent[u]
-            return u
-
-        def union(a, b):
-            ra, rb = find(a), find(b)
-            if ra == rb:
-                return True
-            sa, sb = stations[ra], stations[rb]
-            if sa and sb and not (sa & sb):
-                return False
-            parent[rb] = ra
-            sa |= sb
-            return True
-
-        def keys(c):
-            out = []
-            if c["raw"].get("Station"):
-                out.append("st:" + _jstr(c["raw"]["Station"]))
-            if c.get("tvgId"):
-                out.append("tv:" + c["tvgId"].lower())
-            if norm_name(c["name"]):
-                out.append("nm:" + norm_name(c["name"]))
-            return out
-        by_key = {}
-        for prefix in ("st:", "tv:", "nm:"):
-            for c in live:
-                for k in keys(c):
-                    if not k.startswith(prefix):
-                        continue
-                    prev = by_key.setdefault(k, [])
-                    distinct = {",".join(sorted(stations[find(o)])) for o in prev} - {""}
-                    if prefix != "st:" and not c["raw"].get("Station") and len(distinct) > 1:
-                        prev.append(c["uid"]); continue
-                    for o in prev:
-                        if union(c["uid"], o):
-                            break
-                    prev.append(c["uid"])
-        sets = {}
-        for c in live:
-            sets.setdefault(find(c["uid"]), []).append(c)
-        self.dup_set = {}
-        for lst in sets.values():
-            if len({c["deviceId"] for c in lst}) < 2:
-                continue
-            lst.sort(key=self.better_key)
-            for c in lst:
-                self.dup_set[c["uid"]] = lst
+            c["stackOf"] = r["stackOf"].get(c["uid"])
+        self.dup_set = {u: [self.ch[x] for x in st["uids"]] for st in r["sets"] for u in st["uids"]}
 
     def file_lower_copies(self, uids):
         self.mark_dups()

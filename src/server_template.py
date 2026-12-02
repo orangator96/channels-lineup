@@ -316,6 +316,9 @@ class Handler(BaseHTTPRequestHandler):
             entries = parse_m3u((self._body() or b"").decode("utf-8", "replace"))
             matched, with_group = snap.import_m3u(entries)
             return self._send(200, json.dumps({"entries": len(entries), "matched": matched, "withGroup": with_group, "channels": snap.derived_json()}))
+        if op == "analyze" and method == "POST":  # stacks and duplicate sets, for the given settings
+            L = json.loads(self._body() or b"{}") or {}
+            return self._send(200, json.dumps(analyze_dups(snap.ch, snap.prio, L, (snap.stack_found or {}).get("value"))))
         return self._send(404, '{"error":"unknown engine call"}')
 
     def _send(self, code, body=b"", ctype="application/json"):

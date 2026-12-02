@@ -368,68 +368,30 @@ async function api(path, opts = {}) {
 // Matched by Gracenote station ID, XMLTV guide id (tvg-id), or name ignoring "HD", "East/West", punctuation.
 // layout.notDup: uids the user said aren't duplicates · layout.dupKeep: copies the user chose to keep
 // layout.dupMoved: {uid: keeperUid} copies moved to Excluded because a better copy exists
-const normName = n => String(n || "").toLowerCase().replace(/\((east|west|pacific|hd)\)|\b(hd|hdtv|east|west)\b/g, "").replace(/[^a-z0-9]+/g, "");
 const prioOf = c => S.priority?.get(c.deviceId) ?? 9999;
-const betterCopy = (a, b) => ((a.hidden ? 1 : 0) - (b.hidden ? 1 : 0)) || prioOf(a) - prioOf(b) || (b.favorite - a.favorite) || ((b.hd ? 1 : 0) - (a.hd ? 1 : 0)) || numVal(a.number) - numVal(b.number);
 const stackMode = () => S.layout?.stackBy || S.stackFound?.value || "number";
-// Stacks: copies on different sources that Channels merges into one guide entry ("Stack Duplicates").
-// By channel number: same number (and not two different Gracenote stations). By guide data: same Gracenote ID.
-// The best copy is the stack's representative; the others follow it (they move with it, are saved with it,
-// and are never offered as duplicates to exclude, since Channels already shows them as one channel).
-function markStacks() {
-  const mode = stackMode(), groups = new Map();
-  for (const c of S.channels.values()) { c.stackOf = null; c.stackN = 0; }
-  for (const c of S.channels.values()) {
-    if (c.missing || srcOff(c) || isDyn(c)) continue;
-    const st = c.raw?.Station ? String(c.raw.Station) : "";
-    const key = mode === "guide" ? (st ? "g:" + st : null) : (String(c.number) ? "n:" + c.number : null);
-    if (!key) continue; if (!groups.has(key)) groups.set(key, []); groups.get(key).push(c);
-  }
-  for (const list of groups.values()) {
-    if (new Set(list.map(c => c.deviceId)).size < 2) continue;
-    if (mode === "number" && new Set(list.map(c => c.raw?.Station).filter(Boolean)).size > 1) continue; // same number, different stations
-    list.sort(betterCopy);
-    for (const c of list) { c.stackN = list.length; if (c !== list[0]) c.stackOf = list[0].uid; }
-  }
+// Stacks and duplicate sets are worked out on the server (analyze_dups in src/updater.py) whenever their inputs
+// change; markDuplicates() just copies the latest answer onto the channel objects, so it stays instant.
+//   stack: copies Channels shows as one guide entry ("Stack Duplicates"); c.stackOf = the copy that represents it
+//   duplicate set: copies of the same channel on different sources, best first (source priority, favorite, HD)
+S.analysis = null; S.analysisKey = null;
+const analysisInputs = () => { const L = S.layout || {};
+  return JSON.stringify({ notDup: L.notDup || [], excludedSources: L.excludedSources || [], dynamicSources: Object.fromEntries(Object.keys(L.dynamicSources || {}).map(k => [k, 1])), stackBy: L.stackBy || null, channels: S.channelsRev || 0 }); };
+async function refreshAnalysis() {
+  const key = analysisInputs(); S.analysisKey = key;
+  const a = await api("/local/engine/analyze", { method: "POST", body: key });
+  if (S.analysisKey === key) { S.analysis = a; markDuplicates(); }
 }
-const stackFollowers = uid => [...S.channels.values()].filter(c => c.stackOf === uid).map(c => c.uid);
 function markDuplicates() {
-  markStacks();
-  const notDup = new Set(S.layout?.notDup || []);
-  const live = [...S.channels.values()].filter(c => !c.missing && !srcOff(c) && !isDyn(c) && !notDup.has(c.uid) && !c.stackOf);
-  // union-find over shared keys; each set remembers its Gracenote station IDs, and two sets with
-  // different station IDs are never merged (different stations, e.g. two CBS affiliates, even if names match)
-  const parent = new Map(live.map(c => [c.uid, c.uid]));
-  const stations = new Map(live.map(c => [c.uid, new Set(c.raw?.Station ? [String(c.raw.Station)] : [])]));
-  const find = u => { while (parent.get(u) !== u) { parent.set(u, parent.get(parent.get(u))); u = parent.get(u); } return u; };
-  const tryUnion = (a, b) => {
-    const ra = find(a), rb = find(b); if (ra === rb) return true;
-    const sa = stations.get(ra), sb = stations.get(rb);
-    if (sa.size && sb.size && ![...sa].some(x => sb.has(x))) return false; // conflicting station IDs
-    parent.set(rb, ra); for (const x of sb) sa.add(x); return true;
-  };
-  const byKey = new Map();
-  const keysOf = c => [c.raw?.Station ? "st:" + c.raw.Station : null, c.tvgId ? "tv:" + c.tvgId.toLowerCase() : null, normName(c.name) ? "nm:" + normName(c.name) : null].filter(Boolean);
-  // strongest evidence first, so station matches form before name matches try to bridge them
-  for (const prefix of ["st:", "tv:", "nm:"]) for (const c of live) for (const k of keysOf(c)) {
-    if (!k.startsWith(prefix)) continue;
-    const prev = byKey.get(k) || [];
-    // a channel with no station ID whose name matches several different stations is ambiguous: don't guess
-    const distinct = new Set(prev.map(o => [...stations.get(find(o))].sort().join(",")).filter(Boolean));
-    if (prefix !== "st:" && !c.raw?.Station && distinct.size > 1) { prev.push(c.uid); byKey.set(k, prev); continue; }
-    for (const o of prev) if (tryUnion(c.uid, o)) break; // join the first compatible match only
-    prev.push(c.uid); byKey.set(k, prev);
-  }
-  const sets = new Map();
-  for (const c of live) { const r = find(c.uid); if (!sets.has(r)) sets.set(r, []); sets.get(r).push(c); }
+  const a = S.analysis || { stackOf: {}, stackN: {}, sets: [] };
+  for (const c of S.channels.values()) { c.stackOf = a.stackOf[c.uid] || null; c.stackN = a.stackN[c.uid] || 0; c.dup = false; c.dupOf = ""; }
   S.dupSetOf = new Map();
-  for (const c of S.channels.values()) { c.dup = false; c.dupOf = ""; }
-  for (const list of sets.values()) {
-    if (new Set(list.map(c => c.deviceId)).size < 2) continue; // only across different sources
-    list.sort(betterCopy);
+  for (const st of a.sets) {
+    const list = st.uids.map(u => S.channels.get(u)).filter(Boolean);
     for (const c of list) { c.dup = true; c.dupOf = [...new Set(list.filter(x => x !== c).map(x => x.source))].join(", "); S.dupSetOf.set(c.uid, list); }
   }
 }
+const stackFollowers = uid => [...S.channels.values()].filter(c => c.stackOf === uid).map(c => c.uid);
 function keeperOf(list, byPriority = false) {
   const keep = new Set(S.layout.dupKeep || []);
   const chosen = list.find(c => keep.has(c.uid)); if (chosen) return chosen;
@@ -497,7 +459,7 @@ function dupEvidence(list) {
   for (const [k, cs] of tv) if (cs.length > 1) ev.push({ strength: "good", text: `Same guide ID (tvg-id “${k}”): ${cs.map(c => c.source).join(", ")}.` });
   const noId = list.filter(c => !c.raw?.Station);
   if (noId.length) {
-    const nm = new Map(); for (const c of list) { const k = normName(c.name); nm.set(k, [...(nm.get(k) || []), c]); }
+    const nm = new Map(); for (const c of list) { const k = c.normName; nm.set(k, [...(nm.get(k) || []), c]); }
     for (const [k, cs] of nm) if (cs.length > 1 && cs.some(c => !c.raw?.Station))
       ev.push({ strength: "weak", text: `Same name (“${cs.map(c => c.name).join("” / “")}”, compared ignoring HD, East/West and punctuation). ${noId.map(c => c.source).join(", ")} ${noId.length === 1 ? "has" : "have"} no Gracenote ID to confirm it.` });
   }
@@ -573,6 +535,7 @@ async function loadAll() {
   S.hiddenUids = new Set(snap.hiddenUids || []); S.hiddenKeys = new Set(snap.hiddenKeys || []); // hidden on the DVR = doesn't exist
   S.channels.clear();
   for (const c of snap.channels || []) S.channels.set(c.uid, { ...c, hidden: false });
+  S.channelsRev = (S.channelsRev || 0) + 1;
   $("#dataConn").innerHTML = `<b>Connected</b> to ${esc(cfg.dvr)}: ${S.devices.length} sources, ${S.channels.size} channels`;
   S.m3uSummary = snap.m3uSummary || ""; S.refSummary = snap.refSummary || "";
   if (snap.refError) toast("Category playlist failed: " + snap.refError, "err");
@@ -580,6 +543,7 @@ async function loadAll() {
 // Playlist / guide results recomputed on the server: copy them onto our channel objects
 function mergeDerived(byUid) {
   for (const [u, d] of Object.entries(byUid || {})) { const c = S.channels.get(u); if (c) Object.assign(c, d); }
+  S.channelsRev = (S.channelsRev || 0) + 1; // e.g. a playlist's tvg-ids can change duplicate matches
 }
 // Profile every channel from the DVR's Gracenote guide data (what it airs over the next 24h)
 let guidePromise = null;
@@ -1162,6 +1126,7 @@ function colHTML(gid, name, color, special, sub) {
     <div class="list${vis.length ? "" : " empty"}" data-gid="${gid}">${vis.map(chHTML).join("")}</div></section>`;
 }
 function render() {
+  if (S.layout && S.analysisKey !== analysisInputs()) refreshAnalysis().then(render).catch(e => console.warn("analyze", e));
   markDuplicates();
   const b = $("#board"); const scroll = [...b.querySelectorAll(".list")].map(l => [l.dataset.gid, l.scrollTop]); const bx = b.scrollLeft;
   const fileable = (S.layout.members[UNSORTED] || []).filter(u => { const c = S.channels.get(u); return c && !c.hidden && !c.missing && !srcOff(c) && !isDyn(c); }).length;
@@ -1880,14 +1845,15 @@ setInterval(() => refreshUpdate(true), 30000);
 async function boot() {
   clearNotes();
   try {
-    await loadAll(); await loadLayout();
+    await loadAll(); await loadLayout(); await refreshAnalysis();
     S.dirty = !!S.layout.unsaved; // unsaved changes survive a reload
     $("#includeUnsorted").checked = S.layout.includeUnsorted !== false;
     $("#autoNew").checked = S.layout.autoNew !== false;
     S.status = "";
     fillCollSel(); renderChips(); render();
     const removed = S.removed || [];
-    loadGuide().then(() => {
+    loadGuide().then(async () => {
+      await refreshAnalysis();
       const { arrived, placed } = placeNewArrivals();
       const msgs = [];
       if (arrived) msgs.push(`${arrived} new channel${arrived === 1 ? "" : "s"} found` + (placed ? ` — ${placed} filed into groups` : "") + (arrived - placed ? `, ${arrived - placed} in Unsorted` : "") + ". Review, then Save.");
@@ -2491,6 +2457,7 @@ class Snapshot:
                     "m3uGroup": _jstr(next((chn[k] for k in ("GroupTitle", "Group", "group", "group-title") if chn.get(k) is not None), "")),
                     "m3uGenres": "", "m3uDesc": "", "tvgId": "", "guide": None, "guideType": None,
                 }
+                self.ch[uid]["normName"] = norm_name(self.ch[uid]["name"])  # what duplicate matching compares
         self.load_m3u()
         if L.get("refM3U"):
             self.load_ref(L["refM3U"])
@@ -2654,6 +2621,100 @@ def current_snapshot(dvr, reload=False):
 
 
 
+def better_key(c, prio):
+    """Which copy of a channel is best: highest-priority source (the DVR's source order), then favorite, HD, lower number."""
+    return (prio.get(c["deviceId"], 9999), -int(bool(c["favorite"])), -int(bool(c["hd"])), num_val(c["number"]))
+
+
+def analyze_dups(ch, prio, L, stack_found=None):
+    """Stacks and duplicate sets over the live channels.
+    Stacks: copies on different sources that Channels merges into one guide entry ("Stack Duplicates"): by
+    channel number (same number, not two different Gracenote stations) or by guide data (same Gracenote ID).
+    The best copy represents the stack; the others follow it and are never offered as duplicates.
+    Duplicates: union-find over shared keys (Gracenote station, tvg-id, normalized name), strongest first;
+    two sets with different station IDs are never merged (two CBS affiliates are different channels).
+    Returns {"stackOf": {uid: rep}, "stackN": {uid: n}, "sets": [{"uids": [best first...], "keeper": uid}]}."""
+    L = L or {}
+    excl, dyn = set(L.get("excludedSources") or []), L.get("dynamicSources") or {}
+    mode = L.get("stackBy") or stack_found or "number"
+    live = [c for c in ch.values() if c["deviceId"] not in excl and c["deviceId"] not in dyn]
+    bk = lambda c: better_key(c, prio)
+    stack_of, stack_n, groups = {}, {}, {}
+    for c in live:
+        st = _jstr(c["raw"].get("Station")) if c["raw"].get("Station") else ""
+        key = ("g:" + st if st else None) if mode == "guide" else ("n:" + _jstr(c["number"]) if _jstr(c["number"]) else None)
+        if key:
+            groups.setdefault(key, []).append(c)
+    for lst in groups.values():
+        if len({c["deviceId"] for c in lst}) < 2:
+            continue
+        if mode == "number" and len({c["raw"].get("Station") for c in lst if c["raw"].get("Station")}) > 1:
+            continue  # same number, different stations
+        lst.sort(key=bk)
+        for c in lst:
+            stack_n[c["uid"]] = len(lst)
+            if c is not lst[0]:
+                stack_of[c["uid"]] = lst[0]["uid"]
+    not_dup = set(L.get("notDup") or [])
+    live = [c for c in live if c["uid"] not in not_dup and c["uid"] not in stack_of]
+    parent = {c["uid"]: c["uid"] for c in live}
+    stations = {c["uid"]: ({_jstr(c["raw"]["Station"])} if c["raw"].get("Station") else set()) for c in live}
+
+    def find(u):
+        while parent[u] != u:
+            parent[u] = parent[parent[u]]
+            u = parent[u]
+        return u
+
+    def union(a, b):
+        ra, rb = find(a), find(b)
+        if ra == rb:
+            return True
+        sa, sb = stations[ra], stations[rb]
+        if sa and sb and not (sa & sb):
+            return False  # conflicting station IDs
+        parent[rb] = ra
+        sa |= sb
+        return True
+
+    def keys(c):
+        out = []
+        if c["raw"].get("Station"):
+            out.append("st:" + _jstr(c["raw"]["Station"]))
+        if c.get("tvgId"):
+            out.append("tv:" + c["tvgId"].lower())
+        if norm_name(c["name"]):
+            out.append("nm:" + norm_name(c["name"]))
+        return out
+    by_key = {}
+    for prefix in ("st:", "tv:", "nm:"):  # strongest evidence first, so station matches form before names bridge them
+        for c in live:
+            for k in keys(c):
+                if not k.startswith(prefix):
+                    continue
+                prev = by_key.setdefault(k, [])
+                # no station ID, and the name matches several different stations: ambiguous, don't guess
+                distinct = {",".join(sorted(stations[find(o)])) for o in prev} - {""}
+                if prefix != "st:" and not c["raw"].get("Station") and len(distinct) > 1:
+                    prev.append(c["uid"]); continue
+                for o in prev:
+                    if union(c["uid"], o):
+                        break  # join the first compatible match only
+                prev.append(c["uid"])
+    sets = {}
+    for c in live:
+        sets.setdefault(find(c["uid"]), []).append(c)
+    keep = set(L.get("dupKeep") or [])
+    out = []
+    for lst in sets.values():
+        if len({c["deviceId"] for c in lst}) < 2:
+            continue  # only across different sources
+        lst.sort(key=bk)
+        uids = [c["uid"] for c in lst]
+        out.append({"uids": uids, "keeper": next((u for u in uids if u in keep), uids[0])})
+    return {"stackOf": stack_of, "stackN": stack_n, "sets": out}
+
+
 class Updater:
     """One update run against the DVR. Mirrors the page's data model (see DESIGN.md)."""
 
@@ -2770,85 +2831,15 @@ class Updater:
         elif by in keys:
             l.sort(key=keys[by])
 
-    # --- duplicates and stacks (ports of markStacks / markDuplicates)
+    # --- duplicates and stacks
     def better_key(self, c):
-        return (self.prio.get(c["deviceId"], 9999), -int(bool(c["favorite"])), -int(bool(c["hd"])), num_val(c["number"]))
+        return better_key(c, self.prio)
 
     def mark_dups(self):
-        L = self.L
-        mode = L.get("stackBy") or self.stack_found or "number"
-        live = [c for c in self.ch.values() if not self.src_off(c) and not self.dyn_cfg(c["deviceId"])]
-        groups = {}
+        r = analyze_dups(self.ch, self.prio, self.L, self.stack_found)
         for c in self.ch.values():
-            c["stackOf"] = None
-        for c in live:
-            st = _jstr(c["raw"].get("Station")) if c["raw"].get("Station") else ""
-            key = ("g:" + st if st else None) if mode == "guide" else ("n:" + _jstr(c["number"]) if _jstr(c["number"]) else None)
-            if key:
-                groups.setdefault(key, []).append(c)
-        for lst in groups.values():
-            if len({c["deviceId"] for c in lst}) < 2:
-                continue
-            if mode == "number" and len({c["raw"].get("Station") for c in lst if c["raw"].get("Station")}) > 1:
-                continue
-            lst.sort(key=self.better_key)
-            for c in lst[1:]:
-                c["stackOf"] = lst[0]["uid"]
-        not_dup = set(L.get("notDup") or [])
-        live = [c for c in live if c["uid"] not in not_dup and not c["stackOf"]]
-        parent = {c["uid"]: c["uid"] for c in live}
-        stations = {c["uid"]: ({_jstr(c["raw"]["Station"])} if c["raw"].get("Station") else set()) for c in live}
-
-        def find(u):
-            while parent[u] != u:
-                parent[u] = parent[parent[u]]
-                u = parent[u]
-            return u
-
-        def union(a, b):
-            ra, rb = find(a), find(b)
-            if ra == rb:
-                return True
-            sa, sb = stations[ra], stations[rb]
-            if sa and sb and not (sa & sb):
-                return False
-            parent[rb] = ra
-            sa |= sb
-            return True
-
-        def keys(c):
-            out = []
-            if c["raw"].get("Station"):
-                out.append("st:" + _jstr(c["raw"]["Station"]))
-            if c.get("tvgId"):
-                out.append("tv:" + c["tvgId"].lower())
-            if norm_name(c["name"]):
-                out.append("nm:" + norm_name(c["name"]))
-            return out
-        by_key = {}
-        for prefix in ("st:", "tv:", "nm:"):
-            for c in live:
-                for k in keys(c):
-                    if not k.startswith(prefix):
-                        continue
-                    prev = by_key.setdefault(k, [])
-                    distinct = {",".join(sorted(stations[find(o)])) for o in prev} - {""}
-                    if prefix != "st:" and not c["raw"].get("Station") and len(distinct) > 1:
-                        prev.append(c["uid"]); continue
-                    for o in prev:
-                        if union(c["uid"], o):
-                            break
-                    prev.append(c["uid"])
-        sets = {}
-        for c in live:
-            sets.setdefault(find(c["uid"]), []).append(c)
-        self.dup_set = {}
-        for lst in sets.values():
-            if len({c["deviceId"] for c in lst}) < 2:
-                continue
-            lst.sort(key=self.better_key)
-            for c in lst:
-                self.dup_set[c["uid"]] = lst
+            c["stackOf"] = r["stackOf"].get(c["uid"])
+        self.dup_set = {u: [self.ch[x] for x in st["uids"]] for st in r["sets"] for u in st["uids"]}
 
     def file_lower_copies(self, uids):
         self.mark_dups()
@@ -3184,6 +3175,9 @@ class Handler(BaseHTTPRequestHandler):
             entries = parse_m3u((self._body() or b"").decode("utf-8", "replace"))
             matched, with_group = snap.import_m3u(entries)
             return self._send(200, json.dumps({"entries": len(entries), "matched": matched, "withGroup": with_group, "channels": snap.derived_json()}))
+        if op == "analyze" and method == "POST":  # stacks and duplicate sets, for the given settings
+            L = json.loads(self._body() or b"{}") or {}
+            return self._send(200, json.dumps(analyze_dups(snap.ch, snap.prio, L, (snap.stack_found or {}).get("value"))))
         return self._send(404, '{"error":"unknown engine call"}')
 
     def _send(self, code, body=b"", ctype="application/json"):
