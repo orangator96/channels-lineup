@@ -271,6 +271,15 @@ filed automatically from Unsorted; `fileLowerCopies` only ever moves the arrivin
   back to the direct URL; transparent padding is zoomed away; dark logos get `invert + hue-rotate` instead of a
   light box. Status/load messages live in the panel behind the header connection indicator.
 
+## Docs and in-app help (2026-12-02)
+
+- `README.md`: what it is, installing (Portainer / Docker / script), configuration, updating, development.
+- `docs/USER_GUIDE.md`: using it. `build.py` embeds it in `channels_lineup.py`; the server returns it at
+  `/local/help` and the page renders it in the Help panel (**?** in the toolbar), above any open dialog.
+- Context links (`data-help="slug"` / `helpLink("slug")`) point at guide headings (GitHub-style slugs). The build
+  fails if one names a heading that doesn't exist; `tests/help_ui.py` opens each.
+- Rule: a change to a feature updates its User Guide section in the same commit.
+
 ## Rules (2026-12-02)
 
 The built-in categories are just default rules, stored in the layout like any rule you add.

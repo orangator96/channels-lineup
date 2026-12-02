@@ -233,6 +233,18 @@ input[type=checkbox]:focus-visible{outline:2px solid var(--accent);outline-offse
 .menu .danger{color:var(--bad)}
 .drawer{position:fixed;top:0;right:0;bottom:0;width:360px;background:var(--panel);border-left:1px solid var(--line);transform:translateX(100%);transition:transform .2s;z-index:25;display:flex;flex-direction:column}
 .drawer.show{transform:none}
+/* Help: docs/USER_GUIDE.md, above dialogs so it can be read while one is open */
+#help{width:min(520px,92vw);z-index:45;box-shadow:-12px 0 40px rgba(0,0,0,.35)}
+#help .body{font-size:13px;line-height:1.55;padding:4px 20px 30px}
+#help .body h1{font-size:18px;margin:14px 0 6px} #help .body h2{display:block;font-size:15px;margin:22px 0 6px;padding:12px 0 0;border:0;border-top:1px solid var(--line)}
+#help .body h3{font-size:13px;margin:16px 0 4px} #help .body p{margin:8px 0} #help .body ul,#help .body ol{margin:6px 0;padding-left:20px}
+#help .body li{margin:3px 0} #help .body code{background:var(--panel2);border-radius:4px;padding:1px 5px;font-size:12px}
+#help .body table{border-collapse:collapse;margin:8px 0;font-size:12px} #help .body td,#help .body th{border:1px solid var(--line);padding:5px 7px;vertical-align:top;text-align:left}
+#help .body a{color:#8fb4ff} #help .body .flash{animation:flash 1.6s}
+@keyframes flash{0%{background:rgba(110,160,255,.28)}100%{background:transparent}}
+#helpToc{margin:0 16px 4px;width:calc(100% - 32px)}
+.helpq{display:inline-flex;align-items:center;justify-content:center;width:18px;height:18px;border-radius:50%;border:1px solid var(--line);background:none;color:var(--dim);
+  font-size:11px;font-weight:700;cursor:pointer;padding:0;vertical-align:2px;margin-left:6px} .helpq:hover{color:var(--text);border-color:var(--accent)}
 .drawer h2{font-size:15px;margin:0;padding:14px 16px;border-bottom:1px solid var(--line);display:flex;align-items:center}
 .drawer .body{overflow:auto;padding:8px 16px;flex:1}
 .pv-group{font-size:11px;text-transform:uppercase;letter-spacing:.06em;color:var(--dim);margin:12px 0 4px}
@@ -290,6 +302,7 @@ kbd{font-size:11px;background:var(--panel2);border:1px solid var(--line);border-
     </div>
     <div class="tgroup">
       <button id="settingsBtn" title="Settings">⚙</button>
+      <button id="helpBtn" title="Help: the User Guide">?</button>
       <button class="ghost" id="moreBtn" title="More tools">•••</button>
     </div>
   </div>
@@ -326,15 +339,20 @@ kbd{font-size:11px;background:var(--panel2);border:1px solid var(--line);border-
   <div class="body" id="preview"></div>
 </div>
 
+<div class="drawer" id="help">
+  <h2><span style="flex:1">Help</span><button class="ghost" id="closeHelp">✕</button></h2>
+  <select id="helpToc"></select>
+  <div class="body" id="helpBody">Loading…</div>
+</div>
 <div class="drawer" id="settings">
-  <h2><span style="flex:1">Settings</span><button class="ghost" id="closeSettings">✕</button></h2>
+  <h2><span style="flex:1">Settings<button type="button" class="helpq" data-help="settings" title="Help">?</button></span><button class="ghost" id="closeSettings">✕</button></h2>
   <div class="body">
     <label class="setrow"><input type="checkbox" id="includeUnsorted" checked><span><b>Save Unsorted at the end</b><br><span class="k">Channels you haven't filed still appear, after your groups.</span></span></label>
     <label class="setrow"><input type="checkbox" id="autoNew" checked><span><b>Auto-file new channels</b><br><span class="k">When a source adds channels, file them by the rules. They stay flagged for review.</span></span></label>
     <label class="setrow"><input type="checkbox" id="playlistGroups" checked><span><b>Playlist groups become groups</b><br><span class="k">A playlist group no rule recognizes (e.g. “Anime”) gets a group of its own. Off: those channels are filed by guide data and name instead. Each group's rules are in its ⋯ menu → Rules….</span></span></label>
     <div class="setrow" style="cursor:default"><span style="flex:1"><b>Channels stacks duplicates by</b><br><span class="k" id="stackInfo">Match the "Stack Duplicates" setting in your Channels apps. Copies that Channels stacks into one guide entry aren't treated as duplicates to review.</span></span>
       <select id="stackMode"><option value="number">Channel number</option><option value="guide">Guide data</option></select></div>
-    <h4>Automatic Updates</h4>
+    <h4>Automatic Updates<button type="button" class="helpq" data-help="automatic-updates" title="Help">?</button></h4>
     <div class="setcol"><b>Check the DVR for changes</b><br><span class="k">Files new channels by your rules (flagged for review), keeps event sources current, and saves your collections. It never overwrites a collection that was edited in Channels, and doesn't save while you have unsaved changes here.</span>
       <select id="updEvery"><option value="">Default</option><option value="0">Off</option><option value="15">Every 15 minutes</option><option value="30">Every 30 minutes</option><option value="60">Every hour</option><option value="180">Every 3 hours</option><option value="360">Every 6 hours</option><option value="720">Every 12 hours</option><option value="1440">Once a day</option></select></div>
     <p class="k" id="updInfo"></p>
@@ -499,7 +517,7 @@ function openDupDialog(uid) {
   const actions = `<tr><td></td>${list.map(c => `<td style="padding:8px 8px 2px;vertical-align:top">
       <button class="${c === keeper ? "" : "primary"}" data-keep="${esc(c.uid)}" style="width:100%;margin-bottom:6px">${c === keeper ? (decided ? "Kept ✓" : (groupOf(c.uid) !== EXCLUDED ? "Confirm keeping this" : "Keep this one")) : "Keep this one"}</button>
       <button class="ghost" data-notdup="${esc(c.uid)}" style="width:100%;font-size:12px">Not a duplicate</button></td>`).join("")}</tr>`;
-  modal(`<h3>Duplicate check: ${esc(S.channels.get(uid).name)}</h3>
+  modal(`<h3>Duplicate check: ${esc(S.channels.get(uid).name)}${helpLink("duplicates-and-stacks")}</h3>
     <p style="margin:4px 0 8px"><b style="color:${label[1]}">${label[0]}.</b></p>
     <ul style="margin:0 0 10px;padding-left:18px">${ev.map(e => `<li style="margin:3px 0">${esc(e.text)}</li>`).join("")}</ul>
     <div class="scroll" style="border:1px solid var(--line);border-radius:8px"><table style="border-collapse:collapse;width:100%;font-size:13px">
@@ -1193,7 +1211,7 @@ $("#sourcesBtn").addEventListener("click", () => {
       <div class="dynopts" style="${mode === "dynamic" ? "" : "display:none"}">
         into <select class="dgroup">${groupOpts(dyn[id]?.group)}</select> sorted by <select class="dsort">${sortOpts(dyn[id]?.sort)}</select>
       </div></div>`; }).join("");
-  modal(`<h3>Sources in Your Collections</h3>
+  modal(`<h3>Sources in Your Collections${helpLink("sources")}</h3>
     <p><b>Include</b>: normal. <b>Include as dynamic</b>: for channels that come and go (live events). They always go to one group, sorted automatically, with no NEW badges, and are dropped quietly when they end. A new dynamic group is saved to its own separate collection (change that in the group's ⋯ menu). <b>Exclude</b>: left out entirely (positions kept).</p>
     ${S.devices.length > 8 ? `<input type="search" class="srcfilter" placeholder="Filter ${S.devices.length} sources…">` : ""}
     <div class="scroll">${rows}</div>
@@ -1351,7 +1369,7 @@ function proposalDialog(title, intro, items, doneMsg) {
       <div class="who"><b>${esc(it.c.number)} ${esc(it.c.name)} <span class="k" style="font-weight:400">${esc(it.c.source)}</span></b>
       <span class="sub">${esc(groupLabel(it.from))} → <b style="color:var(--text)">${esc(it.to)}</b> · ${esc(it.why || "")}${was ? ` · <span style="color:var(--warn)">you declined this before</span>` : ""}</span></div></label>`; }).join("");
   const nDec = items.filter(it => dec[it.c.uid] === it.key).length;
-  modal(`<h3>${esc(title)}</h3><p>${intro} Switch off anything that should stay where it is.${nDec ? ` ${nDec} suggestion${nDec === 1 ? " you declined before is" : "s you declined before are"} off.` : ""}</p>
+  modal(`<h3>${esc(title)}${helpLink(/^Rules/.test(title) ? "rules" : "filing-and-re-filing")}</h3><p>${intro} Switch off anything that should stay where it is.${nDec ? ` ${nDec} suggestion${nDec === 1 ? " you declined before is" : "s you declined before are"} off.` : ""}</p>
     <div class="setbtns" style="margin:0 0 8px"><button type="button" id="pAll">All on</button><button type="button" id="pNone">All off</button><span class="k" id="pCount" style="align-self:center"></span></div>
     <div class="scroll">${rows}</div><div class="row"><button data-cancel>Cancel</button><button class="primary" data-ok>Apply</button></div>`, () => {
     const boxes = [...$("#modal").querySelectorAll("input[data-i]")], strip = ({ c, ...it }) => it;
@@ -1419,7 +1437,7 @@ function rulesDialog(g) {
     <div class="setbtns" style="margin:10px 0"><button type="button" id="rAddCustom">+ Rule with conditions</button>
       <select id="rAddList"><option value="">+ Word list…</option>${Object.entries(RULE_KIND_LABEL).map(([k, [l]]) => `<option value="${k}">${esc(l)}</option>`).join("")}</select></div>
     <label class="opt" style="display:flex;align-items:center;font-size:13px"><input type="checkbox" id="rAntenna"${R.antenna ? " checked" : ""}>Antenna channels that nothing else matches go here</label>`;
-  modal(`<h3>Rules for “${esc(g.name)}”</h3><div class="scroll" id="rBody" style="padding-top:6px">${body()}</div>
+  modal(`<h3>Rules for “${esc(g.name)}”${helpLink("rules")}</h3><div class="scroll" id="rBody" style="padding-top:6px">${body()}</div>
     <div class="row"><span id="rPrev">…</span>${g.defaultType ? `<button type="button" id="rRestore" title="Put back the rules this group started with (your own rules stay)">Restore defaults</button>` : ""}<button data-cancel>Cancel</button><button class="primary" data-ok>Save rules</button></div>`,
     () => saveRules(g, R), true);
   const redraw = () => { const sc = $("#rBody").scrollTop; $("#rBody").innerHTML = body(); $("#rBody").scrollTop = sc; preview(); };
@@ -1506,7 +1524,7 @@ const TOOL_ITEMS = () => [
           : p?.create ? "will be created on next save" : p?.adopt ? "existing collection with this name will be used on next save" : p?.edited ? `<span style="color:var(--warn)">edited in Channels since last save</span>` : "OK";
         rows.push(`<li><b>${esc(g.collName || g.name)}</b>: group “${esc(g.name)}”, ${saveToOf(g) === "both" ? "also in the main lineup" : saveToOf(g) === "own" ? "separate only" : "main only"}, ${(p?.items.length ?? 0)} channels · ${status}</li>`);
       }
-      modal(`<h3>Managed Collections</h3><p>Collections this sorter writes when you save. It never deletes a collection; remove one in Channels if you don't want it.</p><div class="scroll"><ul style="padding-left:18px">${rows.join("")}</ul></div><div class="row"><button data-cancel>Close</button><button class="primary" data-ok>OK</button></div>`, () => {}, true);
+      modal(`<h3>Managed Collections${helpLink("saving-to-the-dvr")}</h3><p>Collections this sorter writes when you save. It never deletes a collection; remove one in Channels if you don't want it.</p><div class="scroll"><ul style="padding-left:18px">${rows.join("")}</ul></div><div class="row"><button data-cancel>Close</button><button class="primary" data-ok>OK</button></div>`, () => {}, true);
     } },
   { label: "Re-file every channel…", run: () => refileAll() },
   { label: "Import M3U file (to read its groups)…", run: () => $("#m3uIn").click() },
@@ -1634,6 +1652,62 @@ document.addEventListener("keydown", e => {
 });
 window.addEventListener("beforeunload", e => { if (S.dirty) { e.preventDefault(); e.returnValue = ""; } });
 
+/* ---------- Help: the User Guide (docs/USER_GUIDE.md, built into the server) ---------- */
+const helpLink = slug => `<button type="button" class="helpq" data-help="${slug}" title="Help">?</button>`;
+const slugOf = h => h.trim().toLowerCase().replace(/[^a-z0-9 -]/g, "").replace(/ /g, "-");
+function mdInline(t) {
+  return esc(t).replace(/`([^`]+)`/g, "<code>$1</code>").replace(/\*\*([^*]+)\*\*/g, "<b>$1</b>").replace(/(^|[^*])\*([^*\s][^*]*)\*/g, "$1<i>$2</i>")
+    .replace(/\[([^\]]+)\]\(([^)]+)\)/g, (m, txt, href) => {
+      const a = href.replace(/&amp;/g, "&"), hash = a.includes("#") ? a.slice(a.indexOf("#") + 1) : "";
+      if (a.startsWith("#") || /USER_GUIDE\.md/.test(a)) return `<a href="#" data-help="${esc(hash || "top")}">${txt}</a>`;
+      const url = /^https?:/.test(a) ? a : "https://github.com/orangator96/channels-lineup/blob/main/" + a.replace(/^\.\.\//, "");
+      return `<a href="${esc(url)}" target="_blank" rel="noopener">${txt}</a>`;
+    });
+}
+// A small Markdown renderer for the guide: headings, paragraphs, lists, tables, inline code/bold/italic/links.
+function mdToHtml(md) {
+  const L = md.replace(/\r/g, "").split("\n"), out = [], toc = [];
+  let i = 0;
+  const para = [];
+  const flush = () => { if (para.length) { out.push(`<p>${mdInline(para.join(" "))}</p>`); para.length = 0; } };
+  while (i < L.length) {
+    const l = L[i];
+    let m;
+    if (!l.trim()) { flush(); i++; continue; }
+    if ((m = l.match(/^(#{1,4}) (.+)$/))) { flush(); const lv = m[1].length, id = slugOf(m[2]); if (lv === 2) toc.push([id, m[2]]);
+      out.push(`<h${lv} id="help-${id}">${mdInline(m[2])}</h${lv}>`); i++; continue; }
+    if (/^\|/.test(l)) { flush(); const rows = []; while (i < L.length && /^\|/.test(L[i])) rows.push(L[i++]);
+      const cells = r => r.replace(/^\||\|$/g, "").split("|").map(c => mdInline(c.trim()));
+      out.push(`<table><tr>${cells(rows[0]).map(c => `<th>${c}</th>`).join("")}</tr>${rows.slice(2).map(r => `<tr>${cells(r).map(c => `<td>${c}</td>`).join("")}</tr>`).join("")}</table>`); continue; }
+    if ((m = l.match(/^(\s*)([-*]|\d+\.) (.*)$/))) { flush(); const ordered = /\d/.test(m[2]), items = [];
+      while (i < L.length && (m = L[i].match(/^(\s*)([-*]|\d+\.) (.*)$/))) { let text = m[3]; i++;
+        while (i < L.length && L[i].trim() && /^\s{2,}\S/.test(L[i]) && !/^\s*([-*]|\d+\.) /.test(L[i])) text += " " + L[i++].trim();
+        items.push(`<li>${mdInline(text)}</li>`); }
+      out.push(`<${ordered ? "ol" : "ul"}>${items.join("")}</${ordered ? "ol" : "ul"}>`); continue; }
+    para.push(l.trim()); i++;
+  }
+  flush();
+  return { html: out.join("\n"), toc };
+}
+let helpLoaded = null;
+async function openHelp(slug = "") {
+  $("#help").classList.add("show");
+  if (!helpLoaded) helpLoaded = fetch("/local/help").then(r => r.text()).then(md => {
+    const { html, toc } = mdToHtml(md);
+    $("#helpBody").innerHTML = html;
+    $("#helpToc").innerHTML = `<option value="">Contents…</option>` + toc.map(([id, t]) => `<option value="${id}">${esc(t)}</option>`).join("");
+  });
+  await helpLoaded;
+  const el = slug && slug !== "top" ? document.getElementById("help-" + slug) : null;
+  if (el) { el.scrollIntoView({ block: "start" }); el.classList.remove("flash"); void el.offsetWidth; el.classList.add("flash"); }
+  else if (slug === "top") $("#helpBody").scrollTop = 0;
+}
+$("#helpBtn").addEventListener("click", () => $("#help").classList.contains("show") ? $("#help").classList.remove("show") : openHelp());
+$("#closeHelp").addEventListener("click", () => $("#help").classList.remove("show"));
+$("#helpToc").addEventListener("change", e => { if (e.target.value) openHelp(e.target.value); e.target.value = ""; });
+document.addEventListener("click", e => { const h = e.target.closest("[data-help]"); if (!h) return; e.preventDefault(); e.stopPropagation(); openHelp(h.dataset.help); }, true);
+document.addEventListener("keydown", e => { if (e.key === "Escape" && $("#help").classList.contains("show") && !$("#modalBg").classList.contains("show")) $("#help").classList.remove("show"); });
+
 /* ---------- Scheduled / manual update (runs on the server, see "Automatic Updates" in Settings) ---------- */
 const fmtTime = t => { if (!t) return ""; const d = new Date(t * 1000), today = d.toDateString() === new Date().toDateString();
   return d.toLocaleString([], today ? { hour: "numeric", minute: "2-digit" } : { weekday: "short", hour: "numeric", minute: "2-digit" }); };
@@ -1739,6 +1813,186 @@ boot().then(() => refreshUpdate());
 </script>
 </body>
 </html>
+"""
+# docs/USER_GUIDE.md, shown in the app's Help panel (built in by build.py so the two always match)
+GUIDE = r"""# Channels Lineup: User Guide
+
+This is the guide to using Channels Lineup once it's running. Installing it is covered in the
+[README](../README.md). The same guide is in the app: click **?** in the header, or a **?** next to a feature.
+
+## Getting started
+
+1. **Back up your collections** (optional, but it takes one second):
+   `curl -s http://<dvr>:8089/dvr/collections/channels > collections-backup.json`
+2. **Open the app.** Every channel from every source starts in **Unsorted**. On the first visit the app takes
+   a snapshot of your channels; later changes are measured against it.
+3. **Click Auto-file in the Unsorted column.** You get a list of proposed moves ("CNN → News · name matches
+   CNN"), each with a switch. Switch off anything you disagree with and apply.
+4. **Fix and arrange.** Drag channels between groups, drag column headers to reorder groups (or use
+   **Arrange groups**), and use a column's **⋯** menu to sort or rename it.
+5. **Pick a collection to write to.** Try a test collection first: **New…**, name it, **Preview**, **Save to
+   DVR**, then check it in the DVR's web admin (Live TV → Collections). When it looks right, choose your real
+   collection and save.
+6. **Leave it running.** From then on, new channels are filed and saved for you; they're flagged so you can
+   check them (**Status ▾ → Needs review**).
+
+## The screen
+
+| Area | What's there |
+|---|---|
+| Header | Connection status (click for what was loaded: guide data, playlists, logos, problems) · **↻ Update Now** · the collection to save into · **New…** · **Sources…** · **Collections…** · **Preview** · **Save to DVR** |
+| Toolbar | Filters: search (`/`), **Show** sources, **Status** (Needs review, New, Duplicates, Missing, Stacked). Then board tools: Jump to group, Arrange groups, **# Number Rows**, ⚙ Settings, ••• more |
+| Board | One column per group, in saved order; **Unsorted** first, **Excluded** last (never saved) |
+
+**Hidden channels** (hidden on the DVR) are ignored entirely: not shown, not saved, never duplicates.
+
+## Moving and arranging channels
+
+- Click to select, ⌘/Ctrl-click or Shift-click for several, then drag, or use the bar at the bottom.
+- Right-click a channel for its actions.
+- **# Number Rows** lets you type positions (10, 20, 30; decimals go between) and then **Sort by My Numbers**.
+  This is easier than dragging in long lists.
+- Drag a column header to move a group, or use **Arrange Groups** to reorder them in a compact list.
+- A column's **⋯** menu sorts the group (by number, name, source and more), renames it, removes its missing
+  channels, or deletes it (its channels go back to Unsorted).
+
+## Filing and re-filing
+
+Filing means putting channels in groups by the [rules](#rules). The app always shows you the moves first,
+each with a switch; nothing moves until you apply.
+
+- **Auto-file** (top of the Unsorted column) files everything in Unsorted.
+- **Re-file this group…** (column ⋯) and **••• → Re-file every channel…** show proposed moves, each with a switch.
+- A suggestion you switch off comes back switched off next time.
+- **File these for me** (in the bar at the bottom, with channels selected) runs the rules on just those channels.
+- Hover over a channel to see which rule put it where it is.
+
+## Rules
+
+Each group's **⋯ → Rules…** shows what sends channels there, and you can change all of it:
+
+- **Word lists:** words in the channel's name or call sign, its playlist group or genre, its Gracenote guide
+  categories, the DVR's own channel categories, broadcast networks (for antenna channels) or guide language.
+  Match a word whole, as the start of a word, anywhere, or exactly. Type a word and press Enter; click × to remove one.
+  A term written `/like this/` is a regular expression.
+- **Rules with conditions** (all or any of them): name or call sign contains, source is, playlist group
+  contains, guide airs at least N% of a category, DVR category contains, Gracenote ID is, channel number
+  between, antenna channel, affiliate contains, HD. For example a "4K" group: *name contains 4K*; a "Pluto News"
+  group: *source is Pluto* and *guide airs at least 50% News*.
+- **Antenna channels that nothing else matches go here** (normally Local Stations).
+
+**Which rule wins:** your own rules first (in board order), then the default rules, in this order: rules with
+conditions, then for antenna channels the network and name rules and guide data, then playlist groups, guide
+data, DVR categories, and finally channel names. A playlist group no rule recognizes becomes a group of its own
+(turn that off in ⚙ Settings).
+
+**Defaults are just rules.** Every group starts with the rules its category had built in. Edit them freely: an
+edited default is marked *default, edited*. A default you haven't edited follows improvements in later versions.
+**Restore defaults** in the dialog puts a group's original rules back, and keeps the rules you added. Deleting a
+group deletes its rules.
+
+**Nothing moves silently.** As you edit, the dialog shows how many channels the rules match and how many
+would move. When you save, you get the usual list of moves with a switch for each: switch off anything that
+should stay put (it's remembered). New channels are filed by your rules automatically and flagged for review.
+
+## Duplicates and stacks
+
+The same channel often comes from several sources (antenna, TV Everywhere, a playlist). The app finds copies by
+Gracenote station ID, guide id and name. Channels with different station IDs are never duplicates, so two CBS
+affiliates stay separate. The copy from your highest-priority source (the order on the DVR's sources page) is
+kept and the others go to **Excluded**.
+
+- Click a **dup** pill to compare the copies side by side: why they match, and each copy's logo, number,
+  Gracenote ID, guide content and source priority.
+- Choose **Keep this one** or **Not a duplicate**.
+- **••• → Resolve duplicates by source priority…** decides them all, using the source order from your DVR's
+  settings.
+- Orange means undecided, green means decided, and a blue **×2** means Channels stacks the copies anyway.
+- **Stacks:** when Channels' "Stack Duplicates" setting already merges copies into one guide entry, the app
+  treats them as one channel (the blue ×2) and moves them together.
+
+## Sources
+
+- Set each source to **Include**, **Include as dynamic** (event channels) or **Exclude**, and give it a short label.
+- **Show ▾** in the toolbar is only a view filter; it doesn't change what's saved.
+- **Include as dynamic** is for event sources whose channels come and go (live games, events): they get their
+  own group, kept sorted, and ended events are dropped instead of being marked missing.
+- **Exclude** leaves a source out of everything the app saves.
+
+## Saving to the DVR
+
+Choose the collection to write in the header (or make one with **New…**), check it with **Preview**, then
+**Save to DVR**. The confirmation lists every collection that will be written.
+
+- **Where a group is saved** (column ⋯): main collection only (default), its own collection only, or both.
+**Collections…** lists every collection the app writes and its state.
+- The app replaces only a collection's channel list, never its name or other settings, and never deletes a collection.
+- If a collection was changed in Channels since the app last saved it, the confirmation says so before you overwrite it.
+- If a collection the app manages is deleted in Channels, the app stops saving to it and flags the group; use the
+  group's ⋯ menu to recreate it or stop.
+- **Unsorted** is saved at the end of the main collection (turn that off in ⚙ Settings); **Excluded** never is.
+
+## New and missing channels
+
+- **New channels** a source adds are put in Unsorted, or filed by your rules if **Auto-file new channels** is on in
+  ⚙ Settings. Either way they're flagged **new**; find them with **Status ▾ → New** or **Needs review**.
+- **Missing channels** (no longer on the DVR) stay where they were, marked *missing*, and keep being saved, the
+  way Channels does it. Remove them with **Remove missing** when you're sure they're gone.
+- If a whole source fails to load, its channels are kept as they were, not marked missing.
+
+## Automatic updates
+
+An update does what the app does when you open it and channels have changed, then saves:
+
+- **New channels** are filed by your rules, inserted in channel-number order when the group is sorted that
+  way, and flagged **new** for review. A new copy of a channel you already have from a higher-priority source
+  goes to **Excluded**. Channels no rule can place go to **Unsorted**, which is saved at the end of the
+  collection, so they still appear in the guide.
+- **Event (dynamic) sources:** new events are added to their group in sort order; ended events are dropped.
+- **Removed channels** are left in place, to be marked missing the next time you open the app. They're
+  never dropped by an update.
+- **Saving:** each collection the app manages is rewritten only if its contents would change.
+
+It skips saving, and says why in **⚙ Settings → Automatic Updates**, when:
+
+| Situation | What happens |
+|---|---|
+| A source didn't load (DVR busy, tuner offline) | The whole run is skipped and tried again next time |
+| You have unsaved changes open in the app | New channels are filed, but nothing is written to the DVR until you click **Save to DVR** |
+| A collection was edited in Channels since the app last saved it | That collection is left alone |
+| A collection was deleted in Channels | It isn't recreated; the group is flagged in the app |
+| You haven't opened the app or saved from it yet | Nothing happens until you have |
+
+**When it runs:** every hour by default. Channels re-reads M3U playlists once a day unless a source is set
+to refresh more often, and guide data once a day. An hourly check therefore picks up new channels soon after
+the DVR does. A check that finds nothing writes nothing.
+- **Change the schedule** in **⚙ Settings → Automatic Updates**: Off, 15 minutes up to once a day.
+- **Set the default** with `LINEUP_UPDATE_EVERY`. What you choose in the app wins; pick **Default** there to go
+  back to the environment value.
+- **↻ Update Now** in the header runs one immediately.
+- The header shows when the last update ran and when the next is due. Settings lists recent runs: what was
+  added and where it went, what was saved, and what wasn't and why.
+
+If the app is open in a browser when an update changes something, the page reloads itself to show it.
+
+## Settings
+
+**⚙ Settings** holds: the automatic update schedule and recent runs; **Auto-file new channels**; **Playlist groups
+become groups**; how stacked duplicates are recognized; whether Unsorted is saved; display options; and
+**Export / Import layout** (your groups and choices, as a file).
+
+## Troubleshooting
+
+- **"Couldn't load channels from …":** that source's channels keep their places, marked missing, and updates
+  wait until it loads again. Try **Reload channels** in the connection panel.
+- **An update says a collection "was changed in Channels":** open the app and **Save to DVR**. The
+  confirmation shows what differs, and saving makes the app the owner again.
+- **An update says you have unsaved changes:** open the app and save (or undo) your changes.
+- **Couldn't read an M3U source's playlist:** **Sources… → Advanced → Read a playlist file…**.
+- **Few channels categorized from guide data:** the DVR's guide export can be cut short on very large lineups;
+  playlist groups and names still work.
+- **Something looks wrong after saving:** fix it in the app and save again, or restore the collection from your
+  backup with `curl -X PUT -H 'Content-Type: application/json' --data @collection.json http://<dvr>:8089/dvr/collections/channels/<slug>`.
 """
 
 # ---------------------------------------------------------------- M3U support
@@ -3791,6 +4045,8 @@ class Handler(BaseHTTPRequestHandler):
                     if "rev" in lay and (lay.get("rev") or 0) != cur:  # changed by the scheduled update since the page loaded it
                         return self._send(409, json.dumps({"error": "layout changed by the scheduled update", "rev": cur}))
                     return self._send(200, json.dumps({"ok": True, "rev": write_layout(lay)}))
+        if path == "/local/help" and method == "GET":
+            return self._send(200, GUIDE, "text/markdown; charset=utf-8")
         if path.startswith("/local/engine/"):
             return self._engine(path[len("/local/engine/"):], method)
         if path.startswith("/local/m3u/") and method == "GET":

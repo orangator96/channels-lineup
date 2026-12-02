@@ -195,6 +195,18 @@ input[type=checkbox]:focus-visible{outline:2px solid var(--accent);outline-offse
 .menu .danger{color:var(--bad)}
 .drawer{position:fixed;top:0;right:0;bottom:0;width:360px;background:var(--panel);border-left:1px solid var(--line);transform:translateX(100%);transition:transform .2s;z-index:25;display:flex;flex-direction:column}
 .drawer.show{transform:none}
+/* Help: docs/USER_GUIDE.md, above dialogs so it can be read while one is open */
+#help{width:min(520px,92vw);z-index:45;box-shadow:-12px 0 40px rgba(0,0,0,.35)}
+#help .body{font-size:13px;line-height:1.55;padding:4px 20px 30px}
+#help .body h1{font-size:18px;margin:14px 0 6px} #help .body h2{display:block;font-size:15px;margin:22px 0 6px;padding:12px 0 0;border:0;border-top:1px solid var(--line)}
+#help .body h3{font-size:13px;margin:16px 0 4px} #help .body p{margin:8px 0} #help .body ul,#help .body ol{margin:6px 0;padding-left:20px}
+#help .body li{margin:3px 0} #help .body code{background:var(--panel2);border-radius:4px;padding:1px 5px;font-size:12px}
+#help .body table{border-collapse:collapse;margin:8px 0;font-size:12px} #help .body td,#help .body th{border:1px solid var(--line);padding:5px 7px;vertical-align:top;text-align:left}
+#help .body a{color:#8fb4ff} #help .body .flash{animation:flash 1.6s}
+@keyframes flash{0%{background:rgba(110,160,255,.28)}100%{background:transparent}}
+#helpToc{margin:0 16px 4px;width:calc(100% - 32px)}
+.helpq{display:inline-flex;align-items:center;justify-content:center;width:18px;height:18px;border-radius:50%;border:1px solid var(--line);background:none;color:var(--dim);
+  font-size:11px;font-weight:700;cursor:pointer;padding:0;vertical-align:2px;margin-left:6px} .helpq:hover{color:var(--text);border-color:var(--accent)}
 .drawer h2{font-size:15px;margin:0;padding:14px 16px;border-bottom:1px solid var(--line);display:flex;align-items:center}
 .drawer .body{overflow:auto;padding:8px 16px;flex:1}
 .pv-group{font-size:11px;text-transform:uppercase;letter-spacing:.06em;color:var(--dim);margin:12px 0 4px}
@@ -252,6 +264,7 @@ kbd{font-size:11px;background:var(--panel2);border:1px solid var(--line);border-
     </div>
     <div class="tgroup">
       <button id="settingsBtn" title="Settings">⚙</button>
+      <button id="helpBtn" title="Help: the User Guide">?</button>
       <button class="ghost" id="moreBtn" title="More tools">•••</button>
     </div>
   </div>
@@ -288,15 +301,20 @@ kbd{font-size:11px;background:var(--panel2);border:1px solid var(--line);border-
   <div class="body" id="preview"></div>
 </div>
 
+<div class="drawer" id="help">
+  <h2><span style="flex:1">Help</span><button class="ghost" id="closeHelp">✕</button></h2>
+  <select id="helpToc"></select>
+  <div class="body" id="helpBody">Loading…</div>
+</div>
 <div class="drawer" id="settings">
-  <h2><span style="flex:1">Settings</span><button class="ghost" id="closeSettings">✕</button></h2>
+  <h2><span style="flex:1">Settings<button type="button" class="helpq" data-help="settings" title="Help">?</button></span><button class="ghost" id="closeSettings">✕</button></h2>
   <div class="body">
     <label class="setrow"><input type="checkbox" id="includeUnsorted" checked><span><b>Save Unsorted at the end</b><br><span class="k">Channels you haven't filed still appear, after your groups.</span></span></label>
     <label class="setrow"><input type="checkbox" id="autoNew" checked><span><b>Auto-file new channels</b><br><span class="k">When a source adds channels, file them by the rules. They stay flagged for review.</span></span></label>
     <label class="setrow"><input type="checkbox" id="playlistGroups" checked><span><b>Playlist groups become groups</b><br><span class="k">A playlist group no rule recognizes (e.g. “Anime”) gets a group of its own. Off: those channels are filed by guide data and name instead. Each group's rules are in its ⋯ menu → Rules….</span></span></label>
     <div class="setrow" style="cursor:default"><span style="flex:1"><b>Channels stacks duplicates by</b><br><span class="k" id="stackInfo">Match the "Stack Duplicates" setting in your Channels apps. Copies that Channels stacks into one guide entry aren't treated as duplicates to review.</span></span>
       <select id="stackMode"><option value="number">Channel number</option><option value="guide">Guide data</option></select></div>
-    <h4>Automatic Updates</h4>
+    <h4>Automatic Updates<button type="button" class="helpq" data-help="automatic-updates" title="Help">?</button></h4>
     <div class="setcol"><b>Check the DVR for changes</b><br><span class="k">Files new channels by your rules (flagged for review), keeps event sources current, and saves your collections. It never overwrites a collection that was edited in Channels, and doesn't save while you have unsaved changes here.</span>
       <select id="updEvery"><option value="">Default</option><option value="0">Off</option><option value="15">Every 15 minutes</option><option value="30">Every 30 minutes</option><option value="60">Every hour</option><option value="180">Every 3 hours</option><option value="360">Every 6 hours</option><option value="720">Every 12 hours</option><option value="1440">Once a day</option></select></div>
     <p class="k" id="updInfo"></p>
@@ -461,7 +479,7 @@ function openDupDialog(uid) {
   const actions = `<tr><td></td>${list.map(c => `<td style="padding:8px 8px 2px;vertical-align:top">
       <button class="${c === keeper ? "" : "primary"}" data-keep="${esc(c.uid)}" style="width:100%;margin-bottom:6px">${c === keeper ? (decided ? "Kept ✓" : (groupOf(c.uid) !== EXCLUDED ? "Confirm keeping this" : "Keep this one")) : "Keep this one"}</button>
       <button class="ghost" data-notdup="${esc(c.uid)}" style="width:100%;font-size:12px">Not a duplicate</button></td>`).join("")}</tr>`;
-  modal(`<h3>Duplicate check: ${esc(S.channels.get(uid).name)}</h3>
+  modal(`<h3>Duplicate check: ${esc(S.channels.get(uid).name)}${helpLink("duplicates-and-stacks")}</h3>
     <p style="margin:4px 0 8px"><b style="color:${label[1]}">${label[0]}.</b></p>
     <ul style="margin:0 0 10px;padding-left:18px">${ev.map(e => `<li style="margin:3px 0">${esc(e.text)}</li>`).join("")}</ul>
     <div class="scroll" style="border:1px solid var(--line);border-radius:8px"><table style="border-collapse:collapse;width:100%;font-size:13px">
@@ -1155,7 +1173,7 @@ $("#sourcesBtn").addEventListener("click", () => {
       <div class="dynopts" style="${mode === "dynamic" ? "" : "display:none"}">
         into <select class="dgroup">${groupOpts(dyn[id]?.group)}</select> sorted by <select class="dsort">${sortOpts(dyn[id]?.sort)}</select>
       </div></div>`; }).join("");
-  modal(`<h3>Sources in Your Collections</h3>
+  modal(`<h3>Sources in Your Collections${helpLink("sources")}</h3>
     <p><b>Include</b>: normal. <b>Include as dynamic</b>: for channels that come and go (live events). They always go to one group, sorted automatically, with no NEW badges, and are dropped quietly when they end. A new dynamic group is saved to its own separate collection (change that in the group's ⋯ menu). <b>Exclude</b>: left out entirely (positions kept).</p>
     ${S.devices.length > 8 ? `<input type="search" class="srcfilter" placeholder="Filter ${S.devices.length} sources…">` : ""}
     <div class="scroll">${rows}</div>
@@ -1313,7 +1331,7 @@ function proposalDialog(title, intro, items, doneMsg) {
       <div class="who"><b>${esc(it.c.number)} ${esc(it.c.name)} <span class="k" style="font-weight:400">${esc(it.c.source)}</span></b>
       <span class="sub">${esc(groupLabel(it.from))} → <b style="color:var(--text)">${esc(it.to)}</b> · ${esc(it.why || "")}${was ? ` · <span style="color:var(--warn)">you declined this before</span>` : ""}</span></div></label>`; }).join("");
   const nDec = items.filter(it => dec[it.c.uid] === it.key).length;
-  modal(`<h3>${esc(title)}</h3><p>${intro} Switch off anything that should stay where it is.${nDec ? ` ${nDec} suggestion${nDec === 1 ? " you declined before is" : "s you declined before are"} off.` : ""}</p>
+  modal(`<h3>${esc(title)}${helpLink(/^Rules/.test(title) ? "rules" : "filing-and-re-filing")}</h3><p>${intro} Switch off anything that should stay where it is.${nDec ? ` ${nDec} suggestion${nDec === 1 ? " you declined before is" : "s you declined before are"} off.` : ""}</p>
     <div class="setbtns" style="margin:0 0 8px"><button type="button" id="pAll">All on</button><button type="button" id="pNone">All off</button><span class="k" id="pCount" style="align-self:center"></span></div>
     <div class="scroll">${rows}</div><div class="row"><button data-cancel>Cancel</button><button class="primary" data-ok>Apply</button></div>`, () => {
     const boxes = [...$("#modal").querySelectorAll("input[data-i]")], strip = ({ c, ...it }) => it;
@@ -1381,7 +1399,7 @@ function rulesDialog(g) {
     <div class="setbtns" style="margin:10px 0"><button type="button" id="rAddCustom">+ Rule with conditions</button>
       <select id="rAddList"><option value="">+ Word list…</option>${Object.entries(RULE_KIND_LABEL).map(([k, [l]]) => `<option value="${k}">${esc(l)}</option>`).join("")}</select></div>
     <label class="opt" style="display:flex;align-items:center;font-size:13px"><input type="checkbox" id="rAntenna"${R.antenna ? " checked" : ""}>Antenna channels that nothing else matches go here</label>`;
-  modal(`<h3>Rules for “${esc(g.name)}”</h3><div class="scroll" id="rBody" style="padding-top:6px">${body()}</div>
+  modal(`<h3>Rules for “${esc(g.name)}”${helpLink("rules")}</h3><div class="scroll" id="rBody" style="padding-top:6px">${body()}</div>
     <div class="row"><span id="rPrev">…</span>${g.defaultType ? `<button type="button" id="rRestore" title="Put back the rules this group started with (your own rules stay)">Restore defaults</button>` : ""}<button data-cancel>Cancel</button><button class="primary" data-ok>Save rules</button></div>`,
     () => saveRules(g, R), true);
   const redraw = () => { const sc = $("#rBody").scrollTop; $("#rBody").innerHTML = body(); $("#rBody").scrollTop = sc; preview(); };
@@ -1468,7 +1486,7 @@ const TOOL_ITEMS = () => [
           : p?.create ? "will be created on next save" : p?.adopt ? "existing collection with this name will be used on next save" : p?.edited ? `<span style="color:var(--warn)">edited in Channels since last save</span>` : "OK";
         rows.push(`<li><b>${esc(g.collName || g.name)}</b>: group “${esc(g.name)}”, ${saveToOf(g) === "both" ? "also in the main lineup" : saveToOf(g) === "own" ? "separate only" : "main only"}, ${(p?.items.length ?? 0)} channels · ${status}</li>`);
       }
-      modal(`<h3>Managed Collections</h3><p>Collections this sorter writes when you save. It never deletes a collection; remove one in Channels if you don't want it.</p><div class="scroll"><ul style="padding-left:18px">${rows.join("")}</ul></div><div class="row"><button data-cancel>Close</button><button class="primary" data-ok>OK</button></div>`, () => {}, true);
+      modal(`<h3>Managed Collections${helpLink("saving-to-the-dvr")}</h3><p>Collections this sorter writes when you save. It never deletes a collection; remove one in Channels if you don't want it.</p><div class="scroll"><ul style="padding-left:18px">${rows.join("")}</ul></div><div class="row"><button data-cancel>Close</button><button class="primary" data-ok>OK</button></div>`, () => {}, true);
     } },
   { label: "Re-file every channel…", run: () => refileAll() },
   { label: "Import M3U file (to read its groups)…", run: () => $("#m3uIn").click() },
@@ -1595,6 +1613,62 @@ document.addEventListener("keydown", e => {
   if (e.key === "/") { e.preventDefault(); $("#search").focus(); }
 });
 window.addEventListener("beforeunload", e => { if (S.dirty) { e.preventDefault(); e.returnValue = ""; } });
+
+/* ---------- Help: the User Guide (docs/USER_GUIDE.md, built into the server) ---------- */
+const helpLink = slug => `<button type="button" class="helpq" data-help="${slug}" title="Help">?</button>`;
+const slugOf = h => h.trim().toLowerCase().replace(/[^a-z0-9 -]/g, "").replace(/ /g, "-");
+function mdInline(t) {
+  return esc(t).replace(/`([^`]+)`/g, "<code>$1</code>").replace(/\*\*([^*]+)\*\*/g, "<b>$1</b>").replace(/(^|[^*])\*([^*\s][^*]*)\*/g, "$1<i>$2</i>")
+    .replace(/\[([^\]]+)\]\(([^)]+)\)/g, (m, txt, href) => {
+      const a = href.replace(/&amp;/g, "&"), hash = a.includes("#") ? a.slice(a.indexOf("#") + 1) : "";
+      if (a.startsWith("#") || /USER_GUIDE\.md/.test(a)) return `<a href="#" data-help="${esc(hash || "top")}">${txt}</a>`;
+      const url = /^https?:/.test(a) ? a : "https://github.com/orangator96/channels-lineup/blob/main/" + a.replace(/^\.\.\//, "");
+      return `<a href="${esc(url)}" target="_blank" rel="noopener">${txt}</a>`;
+    });
+}
+// A small Markdown renderer for the guide: headings, paragraphs, lists, tables, inline code/bold/italic/links.
+function mdToHtml(md) {
+  const L = md.replace(/\r/g, "").split("\n"), out = [], toc = [];
+  let i = 0;
+  const para = [];
+  const flush = () => { if (para.length) { out.push(`<p>${mdInline(para.join(" "))}</p>`); para.length = 0; } };
+  while (i < L.length) {
+    const l = L[i];
+    let m;
+    if (!l.trim()) { flush(); i++; continue; }
+    if ((m = l.match(/^(#{1,4}) (.+)$/))) { flush(); const lv = m[1].length, id = slugOf(m[2]); if (lv === 2) toc.push([id, m[2]]);
+      out.push(`<h${lv} id="help-${id}">${mdInline(m[2])}</h${lv}>`); i++; continue; }
+    if (/^\|/.test(l)) { flush(); const rows = []; while (i < L.length && /^\|/.test(L[i])) rows.push(L[i++]);
+      const cells = r => r.replace(/^\||\|$/g, "").split("|").map(c => mdInline(c.trim()));
+      out.push(`<table><tr>${cells(rows[0]).map(c => `<th>${c}</th>`).join("")}</tr>${rows.slice(2).map(r => `<tr>${cells(r).map(c => `<td>${c}</td>`).join("")}</tr>`).join("")}</table>`); continue; }
+    if ((m = l.match(/^(\s*)([-*]|\d+\.) (.*)$/))) { flush(); const ordered = /\d/.test(m[2]), items = [];
+      while (i < L.length && (m = L[i].match(/^(\s*)([-*]|\d+\.) (.*)$/))) { let text = m[3]; i++;
+        while (i < L.length && L[i].trim() && /^\s{2,}\S/.test(L[i]) && !/^\s*([-*]|\d+\.) /.test(L[i])) text += " " + L[i++].trim();
+        items.push(`<li>${mdInline(text)}</li>`); }
+      out.push(`<${ordered ? "ol" : "ul"}>${items.join("")}</${ordered ? "ol" : "ul"}>`); continue; }
+    para.push(l.trim()); i++;
+  }
+  flush();
+  return { html: out.join("\n"), toc };
+}
+let helpLoaded = null;
+async function openHelp(slug = "") {
+  $("#help").classList.add("show");
+  if (!helpLoaded) helpLoaded = fetch("/local/help").then(r => r.text()).then(md => {
+    const { html, toc } = mdToHtml(md);
+    $("#helpBody").innerHTML = html;
+    $("#helpToc").innerHTML = `<option value="">Contents…</option>` + toc.map(([id, t]) => `<option value="${id}">${esc(t)}</option>`).join("");
+  });
+  await helpLoaded;
+  const el = slug && slug !== "top" ? document.getElementById("help-" + slug) : null;
+  if (el) { el.scrollIntoView({ block: "start" }); el.classList.remove("flash"); void el.offsetWidth; el.classList.add("flash"); }
+  else if (slug === "top") $("#helpBody").scrollTop = 0;
+}
+$("#helpBtn").addEventListener("click", () => $("#help").classList.contains("show") ? $("#help").classList.remove("show") : openHelp());
+$("#closeHelp").addEventListener("click", () => $("#help").classList.remove("show"));
+$("#helpToc").addEventListener("change", e => { if (e.target.value) openHelp(e.target.value); e.target.value = ""; });
+document.addEventListener("click", e => { const h = e.target.closest("[data-help]"); if (!h) return; e.preventDefault(); e.stopPropagation(); openHelp(h.dataset.help); }, true);
+document.addEventListener("keydown", e => { if (e.key === "Escape" && $("#help").classList.contains("show") && !$("#modalBg").classList.contains("show")) $("#help").classList.remove("show"); });
 
 /* ---------- Scheduled / manual update (runs on the server, see "Automatic Updates" in Settings) ---------- */
 const fmtTime = t => { if (!t) return ""; const d = new Date(t * 1000), today = d.toDateString() === new Date().toDateString();

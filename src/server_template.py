@@ -37,6 +37,8 @@ LAYOUT_FILE = os.path.join(DATA_DIR, "channels_layout.json")
 PROXY_PREFIXES = ("/devices", "/dvr/collections/channels")
 
 PAGE = r"""__PAGE__"""
+# docs/USER_GUIDE.md, shown in the app's Help panel (built in by build.py so the two always match)
+GUIDE = r"""__GUIDE__"""
 
 # ---------------------------------------------------------------- M3U support
 ATTR_RE = re.compile(r'([A-Za-z0-9_-]+)="([^"]*)"')
@@ -440,6 +442,8 @@ class Handler(BaseHTTPRequestHandler):
                     if "rev" in lay and (lay.get("rev") or 0) != cur:  # changed by the scheduled update since the page loaded it
                         return self._send(409, json.dumps({"error": "layout changed by the scheduled update", "rev": cur}))
                     return self._send(200, json.dumps({"ok": True, "rev": write_layout(lay)}))
+        if path == "/local/help" and method == "GET":
+            return self._send(200, GUIDE, "text/markdown; charset=utf-8")
         if path.startswith("/local/engine/"):
             return self._engine(path[len("/local/engine/"):], method)
         if path.startswith("/local/m3u/") and method == "GET":
