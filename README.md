@@ -33,6 +33,12 @@ you to review, keeps live-event sources up to date and saves your collections.
   collection, never overwrites one that was edited in Channels, and keeps a channel that disappears in place
   (marked missing) instead of dropping it.
 
+![The board: one column per group, channels in order, each with its source](docs/images/board.png)
+
+| Rules for each group | New channels filed for you | Help built in |
+|---|---|---|
+| ![Rules dialog](docs/images/rules.png) | ![Auto-file suggestions](docs/images/autofile.png) | ![User Guide in the app](docs/images/help.png) |
+
 **Using it:** see the **[User Guide](docs/USER_GUIDE.md)**, which is also built into the app (click **?**).
 
 ## Deploy with Portainer

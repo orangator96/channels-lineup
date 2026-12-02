@@ -3155,10 +3155,13 @@ class Lineup:
     def insert_by_number(self, uid, gid):
         """Move into a group; if the group is in channel-number order, at its place in that order."""
         l = self.members(gid)
-        nums = [num_val(self.number_of(x)) for x in l]
+        nv = self.__dict__.setdefault("_nv", {})  # channel numbers as numbers, worked out once per operation
+        num = lambda x: nv[x] if x in nv else nv.setdefault(x, num_val(self.number_of(x)))
+        nums = [num(x) for x in l]
         before = None
         if all(nums[i - 1] <= nums[i] for i in range(1, len(nums))):
-            before = next((x for x in l if num_val(self.number_of(x)) > num_val(self.ch[uid]["number"])), None)
+            mine = num(uid)
+            before = next((x for x, v in zip(l, nums) if v > mine), None)
         self.move([uid], gid, before)
 
     # --- editing rules
