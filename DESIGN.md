@@ -271,6 +271,29 @@ filed automatically from Unsorted; `fileLowerCopies` only ever moves the arrivin
   back to the direct URL; transparent padding is zoomed away; dark logos get `invert + hue-rotate` instead of a
   light box. Status/load messages live in the panel behind the header connection indicator.
 
+## Rules (2026-12-02, branch `rules`)
+
+The built-in categories are just default rules, stored in the layout like any rule you add.
+`layout.rules` is one ordered list; each rule belongs to a group:
+
+| kind | matches | stage |
+|---|---|---|
+| `custom` | `when: all/any` of conditions: name/call sign contains, source is, playlist group/genre contains, guide category share ≥ %, Gracenote ID is, number between, antenna yes/no, affiliate contains, HD | 1: first, before everything |
+| `networks` | antenna channel's affiliate (then its name) is a broadcast network | 2: antenna |
+| `names` | channel name / call sign (word, prefix, contains or exact terms) | antenna stage (unless `antenna: false`) and the last stage |
+| `playlist` | M3U group-title / tvc-guide-genres | 3: non-antenna with a playlist group |
+| `guide` | Gracenote guide categories (share of the next 24h; `outright` rules win at ≥ 50%) | antenna (≥ 55%) and 4 |
+| `language` | guide language (es ≥ 50%) | 4 |
+| `categories` | the DVR's own channel categories | 5 |
+
+Within a kind, list order decides (first match). Seeded rules keep the built-in tables' order exactly (the
+compiled regexes are asserted identical), so filing is unchanged until you edit. `layout.antennaGroup` takes
+antenna channels nothing else matched; `layout.playlistGroups` (default on) makes an unmapped playlist group
+its own group. Seeded rules carry `default: "<kind>:<type>"`; an unedited one follows later improvements to the
+defaults automatically, an edited one is yours (the editor notes a newer default exists); a group's ⋯ → Rules…
+can restore its defaults. Deleting a group deletes its rules. Terms are plain text (escaped) or `/regex/`.
+Editing rules shows the usual switch list of moves for channels whose destination changed.
+
 ## Server engine (2026-12-02)
 
 The decisions live only on the server (`src/updater.py`); the page shows them and does plain editing
