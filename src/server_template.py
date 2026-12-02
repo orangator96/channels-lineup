@@ -7,11 +7,11 @@ channel collections such as "All Channels" in that order, including new channels
 that show up later.
 
 Usage:
-    python3 channels_lineup.py [DVR_ADDRESS] [--port 8090]
+    python3 channels_lineup.py [DVR_ADDRESS] [--port 8189]
 
     DVR_ADDRESS  defaults to localhost:8089, e.g. 192.168.1.50:8089 or http://dvr.local:8089
 
-Then open http://localhost:8090. Only the Python 3 standard library is needed.
+Then open http://localhost:8189. Only the Python 3 standard library is needed.
 See README.md for Docker, settings and how the scheduled update works.
 """
 import argparse
@@ -689,7 +689,7 @@ def main():
     ap.add_argument("dvr", nargs="?", default=None,
                     help="Channels DVR address, e.g. 192.168.1.50 or 192.168.1.50:8089 (default: $CHANNELS_DVR or localhost:8089; "
                          "an address chosen in the app's Settings wins)")
-    ap.add_argument("--port", type=int, default=int(env("PORT") or "8090"), help="Port for this page (default 8090)")
+    ap.add_argument("--port", type=int, default=int(env("PORT") or "8189"), help="Port for this page (default 8189)")
     ap.add_argument("--host", default=env("HOST") or "127.0.0.1",
                     help="Interface to listen on (default 127.0.0.1; use 0.0.0.0 to open from other devices, e.g. in Docker)")
     ap.add_argument("--no-browser", action="store_true", default=bool(env("NO_BROWSER")),

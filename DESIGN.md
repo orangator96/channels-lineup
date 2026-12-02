@@ -17,7 +17,7 @@ Single file: `channels_lineup.py` (Python 3 standard library only), built by `bu
 `src/server_template.py` + `src/updater.py` + `src/ui.html`.
 
 ```
-python3 channels_lineup.py <DVR_IP[:port]> [--port 8090] [--host 127.0.0.1] [--no-browser]
+python3 channels_lineup.py <DVR_IP[:port]> [--port 8189] [--host 127.0.0.1] [--no-browser]
 ```
 
 - The Python server serves the web UI (HTML/JS embedded in the file) and **proxies** the UI's API calls to the
@@ -375,7 +375,7 @@ Channels before making the rest.
 
 **Blocker:** the automatic-rules fields on a collection are undocumented. Step 1: create a throwaway "Smart test"
 collection in Channels' web admin with two or three automatic rules (a genre or two, a keyword), then read it via
-`http://localhost:8090/dvr/collections/channels` to learn the field names and value format.
+`http://localhost:8189/dvr/collections/channels` to learn the field names and value format.
 
 **Related:** with smart collections covering "what's on", the per-group "separate collection" option is mostly
 needed only for dynamic sources (live events).

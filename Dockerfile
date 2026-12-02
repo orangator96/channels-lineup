@@ -8,10 +8,10 @@ ENV LINEUP_BUILD_REF=$LINEUP_BUILD_REF LINEUP_BUILD_COMMIT=$LINEUP_BUILD_COMMIT 
 WORKDIR /app
 COPY channels_lineup.py /app/channels_lineup.py
 ENV HOST=0.0.0.0 \
-    PORT=8090 \
+    PORT=8189 \
     NO_BROWSER=1 \
     DATA_DIR=/data \
     PYTHONUNBUFFERED=1
 VOLUME ["/data"]
-EXPOSE 8090
+EXPOSE 8189
 CMD ["python", "/app/channels_lineup.py"]

@@ -52,7 +52,7 @@ services:
     container_name: channels-lineup
     restart: unless-stopped
     ports:
-      - "8090:8090"
+      - "8189:8189"
     environment:
       CHANNELS_DVR: "192.168.1.50:8089"   # ← your Channels DVR server
       # UPDATE_EVERY: "1h"                # 30m, 1h, 6h, 1d or off
@@ -66,14 +66,14 @@ volumes:
 - Set `CHANNELS_DVR` to your DVR's address: its IP or hostname, with port `8089`. (You can also leave it and enter
   the address in the app: ⚙ Settings → Channels DVR.)
 - If the DVR runs in Docker on the same machine, `172.17.0.1:8089` (the Docker host) usually works.
-- **Deploy the stack**, then open `http://<server-ip>:8090`.
+- **Deploy the stack**, then open `http://<server-ip>:8189`.
 
 ## Deploy with Docker
 
 ```bash
 docker run -d --name channels-lineup \
   --restart unless-stopped \
-  -p 8090:8090 \
+  -p 8189:8189 \
   -e CHANNELS_DVR=192.168.1.50:8089 \
   -v channels-lineup-data:/data \
   ghcr.io/orangator96/channels-lineup:latest
@@ -90,8 +90,8 @@ You need Python 3.8 or newer. Nothing to install: it uses only the standard libr
 python3 channels_lineup.py 192.168.1.50:8089
 ```
 
-A browser opens at `http://localhost:8090`. Your groups are saved in `channels_layout.json`, next to the
-script. Options: `--port 8091`, `--host 0.0.0.0` (to open it from other devices), `--no-browser`. Scheduled
+A browser opens at `http://localhost:8189`. Your groups are saved in `channels_layout.json`, next to the
+script. Options: `--port 8190`, `--host 0.0.0.0` (to open it from other devices), `--no-browser`. Scheduled
 updates run only while the script is running.
 
 ## Next steps
@@ -110,7 +110,7 @@ things in the stack:
 | `TZ` | Your time zone, e.g. `America/Chicago`, so times in the log read right |
 
 Your groups and settings are kept in the `channels-lineup-data` volume. To use a different port, change the left
-side of `ports:` (e.g. `"8091:8090"`).
+side of `ports:` (e.g. `"8190:8189"`).
 
 **Files in the volume:**
 - `channels_layout.json`: your groups, their order and your choices.
