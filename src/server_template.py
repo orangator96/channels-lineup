@@ -15,6 +15,7 @@ Then open http://localhost:8090. Only the Python 3 standard library is needed.
 See README.md for Docker, settings and how the scheduled update works.
 """
 import argparse
+import hashlib
 import json
 import os
 import re
@@ -300,6 +301,11 @@ class Handler(BaseHTTPRequestHandler):
     # --- helpers ---------------------------------------------------------
     LAYOUT_OPS = ("open", "file-new", "match", "reset", "propose", "apply", "keep", "file-selected", "sort", "plan", "save")
 
+    def _guesses(self, snap):
+        """Where your rules put each channel now (after new playlist or guide data)."""
+        lu = Lineup(snap, read_layout())
+        return {"guesses": lu.guesses_json(), "guessesAsIs": lu.guesses_json(as_is=True), "guideTypes": lu.guide_json()}
+
     def _engine(self, op, method):
         """The page's view of the channels (see Snapshot in the update section)."""
         q = urllib.parse.parse_qs(urllib.parse.urlsplit(self.path).query)
@@ -308,16 +314,15 @@ class Handler(BaseHTTPRequestHandler):
         snap = current_snapshot(self.dvr)
         if op == "guide" and method == "GET":  # adds guide data (slow the first time: the DVR's XMLTV export)
             info = snap.load_guide(refresh="refresh" in q)
-            return self._send(200, json.dumps({"guide": info, "channels": snap.derived_json()}))
+            return self._send(200, json.dumps(dict(self._guesses(snap), guide=info, channels=snap.derived_json())))
         if op == "ref-m3u" and method == "POST":  # category playlist
             url = (json.loads(self._body() or b"{}") or {}).get("url") or ""
             ok = snap.load_ref(url)
-            snap.guess_all()
-            return self._send(200 if ok else 502, json.dumps({"summary": snap.ref_summary, "error": snap.ref_error, "channels": snap.derived_json()}))
+            return self._send(200 if ok else 502, json.dumps(dict(self._guesses(snap), summary=snap.ref_summary, error=snap.ref_error, channels=snap.derived_json())))
         if op == "import-m3u" and method == "POST":  # a playlist file picked in the page
             entries = parse_m3u((self._body() or b"").decode("utf-8", "replace"))
             matched, with_group = snap.import_m3u(entries)
-            return self._send(200, json.dumps({"entries": len(entries), "matched": matched, "withGroup": with_group, "channels": snap.derived_json()}))
+            return self._send(200, json.dumps(dict(self._guesses(snap), entries=len(entries), matched=matched, withGroup=with_group, channels=snap.derived_json())))
         if op in self.LAYOUT_OPS and method == "POST":  # layout operations: read the file, change it, write it back
             body = json.loads(self._body() or b"{}") or {}
             with _layout_lock:

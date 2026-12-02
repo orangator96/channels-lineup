@@ -15,6 +15,7 @@ Then open http://localhost:8090. Only the Python 3 standard library is needed.
 See README.md for Docker, settings and how the scheduled update works.
 """
 import argparse
+import hashlib
 import json
 import os
 import re
@@ -514,6 +515,12 @@ async function loadAll() {
   S.m3uSummary = snap.m3uSummary || ""; S.refSummary = snap.refSummary || "";
   if (snap.refError) toast("Category playlist failed: " + snap.refError, "err");
 }
+// Where your rules put each channel (computed on the server whenever the layout or channel data changes)
+function takeGuesses(r) {
+  if (r.guesses) S.guesses = r.guesses;
+  if (r.guessesAsIs) S.guessesAsIs = r.guessesAsIs;
+  if (r.guideTypes) for (const c of S.channels.values()) c.guideType = r.guideTypes[c.uid] || null;
+}
 // Playlist / guide results recomputed on the server: copy them onto our channel objects
 function mergeDerived(byUid) {
   for (const [u, d] of Object.entries(byUid || {})) { const c = S.channels.get(u); if (c) Object.assign(c, d); }
@@ -526,8 +533,8 @@ function loadGuide(refresh = false) {
     $("#guideStatus").textContent = "Reading guide data…";
     try {
       const r = await api("/local/engine/guide" + (refresh ? "?refresh=1" : ""));
-      mergeDerived(r.channels);
-      const g = r.guide || {};
+      mergeDerived(r.channels); takeGuesses(r);
+      const g = r.guide || {}; g.typed = Object.keys(r.guideTypes || {}).length;
       $("#guideStatus").textContent = g.available ? `Listings found for ${g.withListings} channels; ${g.typed} of them air mostly one kind of program, which was used to categorize them.` : "Guide data unavailable. Channels are categorized by playlists and names only.";
       if (!g.available) console.warn("guide profile notes", g.notes);
       render();
@@ -539,7 +546,7 @@ function loadGuide(refresh = false) {
 async function loadRefM3U(url, quiet = false) {
   try {
     const r = await api("/local/engine/ref-m3u", { method: "POST", body: JSON.stringify({ url }) });
-    mergeDerived(r.channels); S.refSummary = r.summary;
+    mergeDerived(r.channels); takeGuesses(r); S.refSummary = r.summary;
     if (!quiet) { toast(S.refSummary + ". Run Auto-group to use them.", "ok"); render(); }
   } catch (e) { toast("Category playlist failed: " + e.message, "err"); }
 }
@@ -553,7 +560,7 @@ function adoptLayout(r) {
   for (const [u, c] of [...S.channels]) if (c.missing) S.channels.delete(u);
   for (const c of r.missing || []) S.channels.set(c.uid, c);
   S.keyOverride = new Map(Object.entries(r.keyOverride || {}));
-  if (r.typeNames) S.typeNames = r.typeNames;
+  takeGuesses(r);
   S.dirty = dirty;
   if (r.deleted?.length) S.deletedWarn = `${fmtList(r.deleted.map(n => `“${n}”`))} ${r.deleted.length === 1 ? "was" : "were"} deleted in Channels, so the app stopped saving ${r.deleted.length === 1 ? "it" : "them"}. Use the group's ⋯ menu to recreate or stop.`;
   return r;
@@ -641,8 +648,8 @@ function touch() { S.dirty = true; persistLayout(); render(); }
 /* ---------- Grouping helpers ---------- */
 function groupOf(uid) { for (const [g, l] of Object.entries(S.layout.members)) if (l.includes(uid)) return g; return UNSORTED; }
 // The category the server's rules give this channel (and why); asIs = use M3U group names unchanged
-function guessType(c, asIs = false) {
-  const r = asIs ? c.guessAsIs : c.guess; c.why = r ? r[1] : "no rule matched"; return r ? r[0] : null;
+function guessType(c, asIs = false) { // → the group's name ("X (new group)" if it doesn't exist yet)
+  const r = (asIs ? S.guessesAsIs : S.guesses)?.[c.uid]; c.why = r ? r.why : "no rule matched"; return r ? r.label : null;
 }
 function groupNamed(name) { // find a group by name, or add one (Sources… → new group for an event source)
   let g = S.layout.groups.find(g => g.name.toLowerCase() === name.toLowerCase());
@@ -1429,7 +1436,7 @@ $("#m3uIn").addEventListener("change", async e => {
   try {
     const r = await api("/local/engine/import-m3u", { method: "POST", body: await f.text() });
     if (!r.entries) throw new Error("no #EXTINF entries found");
-    mergeDerived(r.channels);
+    mergeDerived(r.channels); takeGuesses(r);
     toast(`${f.name}: ${r.entries} entries, matched ${r.matched} channels (${r.withGroup} with a group). Run Auto-group to use them.`, "ok"); render();
   } catch (err) { toast("M3U import failed: " + err.message, "err"); }
   e.target.value = "";
@@ -1446,7 +1453,7 @@ function moveSelEdge(top) {
   afterSort();
 }
 $("#toTop").addEventListener("click", () => moveSelEdge(true));
-const peekGroupName = type => S.typeNames?.[type] || `${type} (new group)`; // from the server (Lineup.page_json)
+const peekGroupName = label => label; // guessType already gives the group's name
 function autoFilePreview(uids) {
   const counts = new Map(); let none = 0;
   for (const u of uids) { const c = S.channels.get(u); if (!c || c.missing || isDyn(c)) continue; const t = guessType(c); if (!t) { none++; continue; }
@@ -1963,102 +1970,8 @@ def norm_name(n):
     return re.sub(r"[^a-z0-9]+", "", n)
 
 
-def map_label(text):
-    if not text:
-        return None
-    for part in [x.strip() for x in re.split(r"[;|,/]", str(text)) if x.strip()]:
-        for t, rx in GENRE_RULES:
-            if rx.search(part):
-                return t
-    return None
-
-
 def first_group(g):
     return str(g or "").split(";")[0].strip()
-
-
-def type_from_guide(g):
-    if not g or not g.get("total"):
-        return None
-    total = g["total"]
-    es = (g.get("langs") or {}).get("es", 0)
-    if es / total >= 0.5:
-        return {"type": "Spanish", "share": es / total}
-    score = {}
-    for cat, sec in (g.get("cats") or {}).items():
-        t = None
-        if re.match(r"^sports (non-)?event$", cat, re.I):
-            t = "Sports"
-        elif not GUIDE_SKIP.search(cat):
-            for typ, rx in GUIDE_RULES:
-                if rx.search(cat):
-                    t = typ
-                    break
-        if t:
-            score[t] = max(score.get(t, 0), 0) + sec
-    for t in ("Movies", "Sports"):
-        if score.get(t, 0) / total >= 0.5:
-            return {"type": t, "share": score[t] / total}
-    order = [r[0] for r in GUIDE_RULES]
-    if not score:
-        return None
-    best = sorted(score.items(), key=lambda kv: (-kv[1], order.index(kv[0]) if kv[0] in order else -1))[0]
-    share = min(1, best[1] / total)
-    return {"type": best[0], "share": share} if share >= 0.35 else None
-
-
-def guess_type(c, as_is=False):
-    """The category the rules give a channel, and why: (type, why) or None. as_is: use M3U group names
-    unchanged (••• → Auto-group using M3U group names as-is)."""
-    if c["hdhr"]:
-        aff = str(_first(c["raw"].get("Affiliate"), c["raw"].get("affiliate"), c["raw"].get("AffiliateName"), "") or "").strip()
-        if aff and NETWORK_RE.search(aff):
-            return "Locals", f"antenna: {aff} affiliate"
-
-        def name_rule(hay):
-            for t, rx in TYPE_RULES:
-                if t == "Entertainment":
-                    continue
-                m = rx.search(hay)
-                if m:
-                    return t, m.group(0)
-            return None
-        by_aff = aff and name_rule(aff)
-        if by_aff:
-            return by_aff[0], f"antenna: {aff} network"
-        by_name = name_rule(f"{c['name']} {c['callsign']}")
-        if by_name:
-            return by_name[0], f"antenna, name matches “{by_name[1]}”"
-        net = NETWORK_RE.search(f"{c['name']} {c['callsign']}")
-        if net:
-            return "Locals", f"antenna: {net.group(1).upper()} station"
-        gt = c.get("guideType")
-        if gt and gt["share"] >= 0.55:
-            return gt["type"], f"antenna, guide data: {round(100 * gt['share'])}% of the next 24h"
-        return "Locals", "antenna channel, no network or content match"
-    if c["m3uGroup"] or c["m3uGenres"]:
-        if as_is and c["m3uGroup"]:
-            return first_group(c["m3uGroup"]), f"M3U group “{c['m3uGroup']}”"
-        m = map_label(c["m3uGroup"]) or map_label(c["m3uGenres"])
-        if m:
-            return m, (f"M3U group “{c['m3uGroup']}”" if c["m3uGroup"] else f"M3U genres “{c['m3uGenres']}”")
-        if c["m3uGroup"] and not re.match(r"^(undefined|none|other|misc|all|channels?)$", first_group(c["m3uGroup"]), re.I):
-            return first_group(c["m3uGroup"]), f"M3U group “{c['m3uGroup']}”"
-    gt = c.get("guideType")
-    if gt:
-        return gt["type"], f"guide data: {round(100 * gt['share'])}% of the next 24h"
-    cats = " ".join(_jstr(x) for x in c["categories"]).lower()
-    w = "channel categories from the DVR"
-    for rx, t in ((r"news", "News"), (r"sport", "Sports"), (r"movie|film", "Movies"),
-                  (r"kid|child|family|animation", "Kids & Family"), (r"music", "Music")):
-        if re.search(rx, cats):
-            return t, w
-    hay = f"{c['name']} {c['callsign']}"
-    for t, rx in TYPE_RULES:
-        m = rx.search(hay)
-        if m:
-            return t, f"name matches “{m.group(0)}”"
-    return None
 
 
 def _new_id():
@@ -2181,13 +2094,12 @@ class Snapshot:
                     "categories": (lambda v: v if isinstance(v, list) else [v])(_first(chn.get("Categories"), chn.get("Tags"), chn.get("Genres"), [])),
                     "source": dev.get("FriendlyName") or dev.get("Provider") or did, "deviceId": did, "hdhr": hd,
                     "m3uGroup": _jstr(next((chn[k] for k in ("GroupTitle", "Group", "group", "group-title") if chn.get(k) is not None), "")),
-                    "m3uGenres": "", "m3uDesc": "", "tvgId": "", "guide": None, "guideType": None,
+                    "m3uGenres": "", "m3uDesc": "", "tvgId": "", "guide": None,
                 }
                 self.ch[uid]["normName"] = norm_name(self.ch[uid]["name"])  # what duplicate matching compares
         self.load_m3u()
         if L.get("refM3U"):
             self.load_ref(L["refM3U"])
-        self.guess_all()
 
     def apply_m3u(self, entries, scope, station_only=False):
         idx = {}
@@ -2265,9 +2177,7 @@ class Snapshot:
 
     def import_m3u(self, entries):
         """Playlist file read in the page (Sources… → Advanced): groups for non-antenna channels."""
-        r = self.apply_m3u(entries, lambda c: not c["hdhr"])
-        self.guess_all()
-        return r
+        return self.apply_m3u(entries, lambda c: not c["hdhr"])
 
     def load_guide(self, refresh=False):
         """Profile every channel from the DVR's Gracenote guide data (what it airs over the next 24h)."""
@@ -2295,30 +2205,22 @@ class Snapshot:
                 st = rr.get("Station")
                 if st and c["guide"] and (st not in best or c["guide"]["total"] > best[st]["total"]):
                     best[st] = c["guide"]
-            n = typed = 0
+            n = 0
             for c in self.ch.values():
                 st = c["raw"].get("Station")
                 if st and st in best:  # same Gracenote ID = same schedule: use the most complete listing
                     c["guide"] = best[st]
-                c["guideType"] = type_from_guide(c["guide"]) if c["guide"] else None
-                n += bool(c["guide"]); typed += bool(c["guideType"])
-            self.guess_all()
+                n += bool(c["guide"])
             self.guide_loaded = True
-            self.guide_info = {"available": bool(profiles), "withListings": n, "typed": typed, "notes": r.get("notes") or []}
+            self.guide_info = {"available": bool(profiles), "withListings": n, "notes": r.get("notes") or []}
             return self.guide_info
-
-    def guess_all(self):
-        for c in self.ch.values():
-            g, a = guess_type(c), guess_type(c, as_is=True)
-            c["guess"] = list(g) if g else None
-            c["guessAsIs"] = list(a) if a else None
 
     def channel_json(self, c):
         out = {k: v for k, v in c.items() if k not in ("stackOf",)}
         out["guideSummary"] = guide_summary(c.get("guide"))
         return out
 
-    DERIVED = ("m3uGroup", "m3uGenres", "m3uDesc", "tvgId", "guide", "guideType", "guess", "guessAsIs")
+    DERIVED = ("m3uGroup", "m3uGenres", "m3uDesc", "tvgId", "guide")
 
     def derived_json(self):
         """What changes when playlists or guide data are (re)read: per channel."""
@@ -2474,6 +2376,8 @@ class Lineup:
             for k in ("saveTo", "collSlug", "collName"):
                 c.pop(k, None)
         self.devices, self.prio, self.hidden_uids = snap.devices, snap.prio, snap.hidden_uids
+        seed_layout_rules(self.L)
+        self.rules = Rules(self.L, self.devices)
         self.stack_found = (snap.stack_found or {}).get("value")
         self.ch = dict(snap.ch)
         self.missing = {}
@@ -2648,6 +2552,41 @@ class Lineup:
         self.match_collection()
         return self
 
+    # --- where the rules put a channel
+    def guess(self, c, as_is=False):
+        return self.rules.guess(c, as_is)
+
+    def target_gid(self, t):
+        """The group a rule's target is (None if it names a group that doesn't exist yet)."""
+        if "gid" in t:
+            return t["gid"] if any(g["id"] == t["gid"] for g in self.L["groups"]) else None
+        want = t["name"].lower()
+        return next((g["id"] for g in self.L["groups"] if g["name"].lower() == want), None)
+
+    def target_label(self, t):
+        gid = self.target_gid(t)
+        return self.group_label(gid) if gid else f"{t.get('name', '?')} (new group)"
+
+    def target_group(self, t):
+        gid = self.target_gid(t)
+        return next(g for g in self.L["groups"] if g["id"] == gid) if gid else self.ensure_group(t["name"])
+
+    def guesses_json(self, as_is=False):
+        out = {}
+        for u, c in self.snap.ch.items():
+            r = self.guess(c, as_is)
+            if r:
+                out[u] = {"to": self.target_gid(r[0]), "label": self.target_label(r[0]), "why": r[1]}
+        return out
+
+    def guide_json(self):
+        out = {}
+        for u, c in self.snap.ch.items():
+            gt = self.rules.guide_type(c)
+            if gt:
+                out[u] = {"type": self.group_label(gt["gid"]), "share": gt["share"]}
+        return out
+
     def file_new(self, uids, auto=None):
         """File channels that just arrived (still in Unsorted) by the rules, then set lower-priority copies aside."""
         L = self.L
@@ -2664,10 +2603,10 @@ class Lineup:
             self.snap.load_guide()  # some have no playlist category: guide data helps
         for u in todo:
             c = self.ch[u]
-            r = c.get("guess")
+            r = self.guess(c)
             if not r:
                 continue
-            g = self.ensure_group(r[0])
+            g = self.target_group(r[0])
             self.insert_by_number(u, g["id"])
             placed += 1
             for x in self.log["new"]:
@@ -2728,13 +2667,6 @@ class Lineup:
         return self.apply_dup_set(lst, self.ch[uid])
 
     # --- proposals: the rules suggest, you confirm (layout.declined[uid] = the suggestion you unticked)
-    def peek_group_id(self, typ):
-        gid = (self.L.get("typeGroups") or {}).get(typ)
-        if gid and any(g["id"] == gid for g in self.L["groups"]):
-            return gid
-        want = TYPE_DEFAULT_NAMES.get(typ, typ).lower()
-        return next((g["id"] for g in self.L["groups"] if g["name"].lower() in (typ.lower(), want)), None)
-
     def group_label(self, gid):
         return {EXCLUDED: "Excluded", UNSORTED: "Unsorted"}.get(gid) or next((g["name"] for g in self.L["groups"] if g["id"] == gid), "?")
 
@@ -2755,14 +2687,13 @@ class Lineup:
                     continue
                 if k is not c:
                     continue
-            r = c.get("guessAsIs" if as_is else "guess")
+            r = self.guess(c, as_is)
             if not r:
                 continue
-            gid = self.peek_group_id(r[0])
+            gid = self.target_gid(r[0])
             if gid == frm:
                 continue
-            out.append({"uid": u, "from": frm, "key": r[0], "to": self.group_label(gid) if gid else f"{TYPE_DEFAULT_NAMES.get(r[0], r[0])} (new group)",
-                        "why": r[1], "do": {"type": r[0]}})
+            out.append({"uid": u, "from": frm, "key": gid or "new:" + r[0]["name"], "to": self.target_label(r[0]), "why": r[1], "do": {"target": r[0]}})
         return out
 
     def propose_dups(self):
@@ -2788,8 +2719,8 @@ class Lineup:
             u, do = it["uid"], it.get("do") or {}
             if u not in self.ch:
                 continue
-            if "type" in do:
-                self.insert_by_number(u, self.ensure_group(do["type"])["id"])
+            if "target" in do:
+                self.insert_by_number(u, self.target_group(do["target"])["id"])
             elif "exclude" in do:
                 self.move([u], EXCLUDED)
                 self.L.setdefault("dupMoved", {})[u] = do["exclude"]
@@ -2811,10 +2742,10 @@ class Lineup:
             c = self.ch.get(u)
             if not c or c.get("missing") or self.dyn_cfg(c["deviceId"]):
                 continue
-            r = c.get("guess")
+            r = self.guess(c)
             if not r:
                 none.append(c["name"]); continue
-            g = self.ensure_group(r[0])
+            g = self.target_group(r[0])
             if self.group_of(u) == g["id"]:
                 continue
             self.insert_by_number(u, g["id"])
@@ -2893,13 +2824,8 @@ class Lineup:
 
     def page_json(self):
         """What the page needs after a layout operation."""
-        types = {r[0] for r in TYPE_RULES} | {r[0] for r in GENRE_RULES} | {"Locals"} | \
-            {c["guess"][0] for c in self.ch.values() if c.get("guess")} | {c["guessAsIs"][0] for c in self.ch.values() if c.get("guessAsIs")}
-        type_names = {}
-        for t in types:  # which group each category files into, for the page's labels
-            gid = self.peek_group_id(t)
-            type_names[t] = self.group_label(gid) if gid else f"{TYPE_DEFAULT_NAMES.get(t, t)} (new group)"
-        return {"layout": self.L, "missing": list(self.missing.values()), "keyOverride": self.key_override, "typeNames": type_names}
+        return {"layout": self.L, "missing": list(self.missing.values()), "keyOverride": self.key_override,
+                "guesses": self.guesses_json(), "guessesAsIs": self.guesses_json(as_is=True), "guideTypes": self.guide_json()}
 
     def commit(self, rev0=None):
         """Write the layout, unless the page or an update changed it since it was read (rev0)."""
@@ -3218,6 +3144,321 @@ class Scheduler:
         threading.Thread(target=self.loop, daemon=True, name="lineup-scheduler").start()
 
 
+# ---------------------------------------------------------------- Rules
+# Where a channel goes is decided by layout["rules"]: one list of rules, each belonging to a group.
+# The built-in categories are just the default rules (seeded from the tables above); they are stored and
+# edited like any other. See DESIGN.md → Rules.
+
+RULE_KINDS = ("custom", "networks", "names", "playlist", "guide", "language", "categories")
+GENERIC_PLAYLIST = re.compile(r"^(undefined|none|other|misc|all|channels?)$", re.I)
+_META = re.compile(r"([.^$*+?{}\[\]\\|()])")
+
+
+def term_frag(t):
+    """A term as a regex fragment: /like this/ is a pattern, anything else is literal text."""
+    t = str(t)
+    if len(t) > 2 and t.startswith("/") and t.endswith("/"):
+        return t[1:-1]
+    return _META.sub(r"\\\1", t)
+
+
+def compile_terms(mode, terms):
+    body = "|".join(term_frag(t) for t in terms if str(t).strip())
+    if not body:
+        return None
+    pat = {"word": r"\b(%s)(?![a-z])", "prefix": r"\b(%s)", "exact": r"^(%s)$"}.get(mode, "%s") % body
+    return re.compile(pat, re.I)
+
+
+def _split_alts(body):
+    out, depth, cls, cur, i = [], 0, False, "", 0
+    while i < len(body):
+        ch = body[i]
+        if ch == "\\" and i + 1 < len(body):
+            cur += body[i:i + 2]; i += 2; continue
+        if ch == "[":
+            cls = True
+        elif ch == "]":
+            cls = False
+        elif not cls and ch == "(":
+            depth += 1
+        elif not cls and ch == ")":
+            depth -= 1
+        if ch == "|" and depth == 0 and not cls:
+            out.append(cur); cur = ""
+        else:
+            cur += ch
+        i += 1
+    out.append(cur)
+    return out
+
+
+def pattern_terms(p):
+    """Turn one of the built-in patterns into (mode, terms) that compile back to the same pattern."""
+    for mode, rx in (("word", r"\\b\((.*)\)\(\?!\[a-z\]\)"), ("prefix", r"\\b\((.*)\)"), ("exact", r"\^\((.*)\)\$")):
+        m = re.fullmatch(rx, p)
+        if m:
+            body = m.group(1)
+            break
+    else:
+        mode, body = "contains", p
+    terms = []
+    for a in _split_alts(body):
+        plain = re.sub(r"\\(.)", r"\1", a)  # as literal text, if it is literal text
+        terms.append(plain if _META.sub(r"\\\1", plain) == a else "/" + a + "/")
+    return mode, terms
+
+
+def _seed_rules():
+    """The default rules, in the built-in tables' order. Each: kind, type (which default group), mode, terms, flags."""
+    seeds = [{"kind": "networks", "type": "Locals", **dict(zip(("mode", "terms"), pattern_terms(NETWORK_RE.pattern)))}]
+    for t, rx in TYPE_RULES:
+        seeds.append(dict({"kind": "names", "type": t}, **dict(zip(("mode", "terms"), pattern_terms(rx.pattern))),
+                          **({"antenna": False} if t == "Entertainment" else {})))
+    for t, rx in GENRE_RULES:
+        seeds.append({"kind": "playlist", "type": t, **dict(zip(("mode", "terms"), pattern_terms(rx.pattern)))})
+    for t, rx in GUIDE_RULES:
+        seeds.append(dict({"kind": "guide", "type": t}, **dict(zip(("mode", "terms"), pattern_terms(rx.pattern))),
+                          **({"outright": True} if t in ("Movies", "Sports") else {})))
+    seeds.append({"kind": "language", "type": "Spanish", "mode": "exact", "terms": ["es"]})
+    for t, words in (("News", ["news"]), ("Sports", ["sport"]), ("Movies", ["movie", "film"]),
+                     ("Kids & Family", ["kid", "child", "family", "animation"]), ("Music", ["music"])):
+        seeds.append({"kind": "categories", "type": t, "mode": "contains", "terms": words})
+    for i, r in enumerate(seeds):
+        r["default"] = f"{r['kind']}:{r['type']}"
+        r["seed"] = i
+    # the seeded rules must file exactly like the tables they came from
+    src = {f"names:{t}": rx for t, rx in TYPE_RULES} | {f"playlist:{t}": rx for t, rx in GENRE_RULES} | \
+          {f"guide:{t}": rx for t, rx in GUIDE_RULES} | {"networks:Locals": NETWORK_RE}
+    for r in seeds:
+        if r["default"] in src:
+            assert compile_terms(r["mode"], r["terms"]).pattern == src[r["default"]].pattern, r["default"]
+    return seeds
+
+
+SEED_RULES = _seed_rules()
+SEED_BY_KEY = {r["default"]: r for r in SEED_RULES}
+_seed_hash = lambda r: hashlib.sha1(json.dumps([r["mode"], r["terms"]]).encode()).hexdigest()[:10]
+
+# Custom conditions: field → (label for "why", test)
+def _share(c, text):
+    g = c.get("guide") or {}
+    tot = g.get("total") or 0
+    if not tot:
+        return 0
+    return sum(v for k, v in (g.get("cats") or {}).items() if text.lower() in k.lower()) / tot
+
+
+COND_FIELDS = {
+    "name": ("name contains", lambda c, v, x: v.lower() in f"{c['name']} {c['callsign']}".lower()),
+    "source": ("source is", lambda c, v, x: c["deviceId"] == v),
+    "playlist": ("playlist group contains", lambda c, v, x: v.lower() in f"{c.get('m3uGroup', '')} {c.get('m3uGenres', '')}".lower()),
+    "guide": ("guide airs", lambda c, v, x: _share(c, v) * 100 >= float(x or 50)),
+    "station": ("Gracenote ID is", lambda c, v, x: _jstr(c["raw"].get("Station")) in [s.strip() for s in str(v).split(",") if s.strip()]),
+    "number": ("channel number between", lambda c, v, x: (num_val(v) if str(v).strip() else -1e18) <= num_val(c["number"]) <= (num_val(x) if str(x or "").strip() else 1e18)),
+    "antenna": ("antenna channel", lambda c, v, x: bool(c["hdhr"]) == (str(v).lower() not in ("no", "false", "0"))),
+    "affiliate": ("affiliate contains", lambda c, v, x: v.lower() in _jstr(_first(c["raw"].get("Affiliate"), c["raw"].get("affiliate"), c["raw"].get("AffiliateName"), "")).lower()),
+    "hd": ("HD", lambda c, v, x: bool(c.get("hd")) == (str(v).lower() not in ("no", "false", "0"))),
+    "category": ("DVR category contains", lambda c, v, x: v.lower() in " ".join(_jstr(z) for z in c.get("categories") or []).lower()),
+}
+
+
+def cond_text(cd, names_of_sources=None):
+    f, v, x = cd.get("field"), cd.get("value", ""), cd.get("value2", "")
+    if f == "guide":
+        return f"guide airs {x or 50}%+ “{v}”"
+    if f == "number":
+        return f"channel number {v or '…'}–{x or '…'}"
+    if f in ("antenna", "hd"):
+        return ("" if str(v).lower() not in ("no", "false", "0") else "not ") + COND_FIELDS[f][0]
+    if f == "source" and names_of_sources:
+        v = names_of_sources.get(v, v)
+    return f"{COND_FIELDS.get(f, (f,))[0]} “{v}”"
+
+
+class Rules:
+    """layout["rules"] compiled for matching. Evaluation order within each kind: your own rules first (in
+    board order of their groups, then list order), then the default rules in their built-in order."""
+
+    def __init__(self, L, devices=()):
+        self.L = L
+        self.group_ids = [g["id"] for g in L["groups"]]
+        self.src_names = {d["DeviceID"]: d.get("FriendlyName") or d["DeviceID"] for d in devices}
+        pos = {g: i for i, g in enumerate(self.group_ids)}
+        by_kind = {k: [] for k in RULE_KINDS}
+        for i, r in enumerate(L.get("rules") or []):
+            if r.get("group") not in pos or r.get("kind") not in by_kind or r.get("off"):
+                continue
+            order = (1, r.get("seed", 0), 0) if r.get("default") else (0, pos[r["group"]], i)
+            item = dict(r, _order=order, _rx=None if r["kind"] == "custom" else compile_terms(r.get("mode", "word"), r.get("terms") or []))
+            if r["kind"] == "custom" or item["_rx"]:
+                by_kind[r["kind"]].append(item)
+        for k in by_kind:
+            by_kind[k].sort(key=lambda r: r["_order"])
+        self.k = by_kind
+        self.antenna_group = L.get("antennaGroup") if L.get("antennaGroup") in pos else None
+
+    def first(self, kind, text, **flt):
+        for r in self.k[kind]:
+            if any(r.get(f, True) is not v for f, v in flt.items()):
+                continue
+            m = r["_rx"].search(text)
+            if m:
+                return r, m
+        return None, None
+
+    def custom(self, c):
+        for r in self.k["custom"]:
+            conds = [cd for cd in r.get("conds") or [] if cd.get("field") in COND_FIELDS]
+            if not conds:
+                continue
+            test = lambda cd: COND_FIELDS[cd["field"]][1](c, str(cd.get("value", "")), cd.get("value2"))
+            try:
+                ok = any(map(test, conds)) if r.get("when") == "any" else all(map(test, conds))
+            except Exception:
+                ok = False
+            if ok:
+                return r, (" or " if r.get("when") == "any" else " and ").join(cond_text(cd, self.src_names) for cd in conds)
+        return None, None
+
+    def guide_type(self, c):
+        """The group this channel's guide content points to, and its share of the next 24h."""
+        g = c.get("guide")
+        if not g or not g.get("total"):
+            return None
+        total = g["total"]
+        for r in self.k["language"]:
+            for lang in r.get("terms") or []:
+                share = (g.get("langs") or {}).get(lang, 0) / total
+                if share >= 0.5:
+                    return {"gid": r["group"], "share": share}
+        rules = self.k["guide"]
+        score, order = {}, {}
+        for i, r in enumerate(rules):
+            order.setdefault(r["group"], i)
+        for cat, sec in (g.get("cats") or {}).items():
+            if not re.match(r"^sports (non-)?event$", cat, re.I) and GUIDE_SKIP.search(cat):
+                continue
+            r = next((r for r in rules if r["_rx"].search(cat)), None)
+            if r:
+                score[r["group"]] = max(score.get(r["group"], 0), 0) + sec
+        for r in rules:
+            if r.get("outright") and score.get(r["group"], 0) / total >= 0.5:
+                return {"gid": r["group"], "share": score[r["group"]] / total}
+        if not score:
+            return None
+        gid, sec = sorted(score.items(), key=lambda kv: (-kv[1], order.get(kv[0], 1e9)))[0]
+        share = min(1, sec / total)
+        return {"gid": gid, "share": share} if share >= 0.35 else None
+
+    def map_label(self, text):
+        if not text:
+            return None, None
+        for part in [x.strip() for x in re.split(r"[;|,/]", str(text)) if x.strip()]:
+            r, m = self.first("playlist", part)
+            if r:
+                return r, m
+        return None, None
+
+    def guess(self, c, as_is=False):
+        """Where the rules put this channel: ({"gid": id} or {"name": new group}, why), or None."""
+        G = lambda gid, why: ({"gid": gid}, why)
+        r, why = self.custom(c)
+        if r:
+            return G(r["group"], f"your rule for “{self.gname(r['group'])}”: {why}")
+        hay = f"{c['name']} {c['callsign']}"
+        if c["hdhr"]:
+            aff = str(_first(c["raw"].get("Affiliate"), c["raw"].get("affiliate"), c["raw"].get("AffiliateName"), "") or "").strip()
+            if aff:
+                r, m = self.first("networks", aff)
+                if r:
+                    return G(r["group"], f"antenna: {aff} affiliate")
+                r, m = self.first("names", aff, antenna=True)
+                if r:
+                    return G(r["group"], f"antenna: {aff} network")
+            r, m = self.first("names", hay, antenna=True)
+            if r:
+                return G(r["group"], f"antenna, name matches “{m.group(0)}”")
+            r, m = self.first("networks", hay)
+            if r:
+                return G(r["group"], f"antenna: {m.group(1).upper()} station")
+            gt = self.guide_type(c)
+            if gt and gt["share"] >= 0.55:
+                return G(gt["gid"], f"antenna, guide data: {round(100 * gt['share'])}% of the next 24h")
+            if self.antenna_group:
+                return G(self.antenna_group, "antenna channel, no network or content match")
+            return None
+        grp, gen = c.get("m3uGroup") or "", c.get("m3uGenres") or ""
+        if grp or gen:
+            if as_is and grp:
+                return {"name": first_group(grp)}, f"M3U group “{grp}”"
+            r, m = self.map_label(grp)
+            if not r:
+                r, m = self.map_label(gen)
+            if r:
+                return G(r["group"], f"M3U group “{grp}”" if grp else f"M3U genres “{gen}”")
+            if grp and self.L.get("playlistGroups") is not False and not GENERIC_PLAYLIST.match(first_group(grp)):
+                return {"name": first_group(grp)}, f"M3U group “{grp}”"
+        gt = self.guide_type(c)
+        if gt:
+            return G(gt["gid"], f"guide data: {round(100 * gt['share'])}% of the next 24h")
+        cats = " ".join(_jstr(x) for x in c.get("categories") or []).lower()
+        if cats:
+            r, m = self.first("categories", cats)
+            if r:
+                return G(r["group"], "channel categories from the DVR")
+        r, m = self.first("names", hay)
+        if r:
+            return G(r["group"], f"name matches “{m.group(0)}”")
+        return None
+
+    def gname(self, gid):
+        return next((g["name"] for g in self.L["groups"] if g["id"] == gid), "?")
+
+
+def seed_layout_rules(L):
+    """Give a layout the default rules (new layouts, and layouts from before rules existed), and keep unedited
+    default rules in step with the current defaults."""
+    groups = L["groups"]
+    by_id = {g["id"]: g for g in groups}
+    if not isinstance(L.get("rules"), list):
+        tg = L.get("typeGroups") or {}
+
+        def gid_for(t):
+            if tg.get(t) in by_id:
+                return tg[t]
+            want = TYPE_DEFAULT_NAMES.get(t, t).lower()
+            return next((g["id"] for g in groups if g["name"].lower() in (t.lower(), want)), None)
+        L["rules"] = []
+        for s in SEED_RULES:
+            gid = gid_for(s["type"])
+            if gid:
+                by_id[gid].setdefault("defaultType", s["type"])
+                L["rules"].append(dict({k: v for k, v in s.items() if k not in ("type",)}, id=_new_id(), group=gid, hash=_seed_hash(s)))
+        if "antennaGroup" not in L:
+            L["antennaGroup"] = gid_for("Locals")
+    for r in L["rules"]:
+        s = SEED_BY_KEY.get(r.get("default") or "")
+        if not s:
+            continue
+        r["seed"] = s["seed"]
+        if not r.get("edited"):  # unedited: follow the current defaults
+            r.update(mode=s["mode"], terms=list(s["terms"]), hash=_seed_hash(s))
+            for f in ("antenna", "outright"):
+                if f in s:
+                    r[f] = s[f]
+        r["newerDefault"] = bool(r.get("edited") and r.get("hash") != _seed_hash(s))
+    return L
+
+
+def default_rules_for(gid, L):
+    """The default rules a group started with (Rules… → Restore defaults)."""
+    g = next((g for g in L["groups"] if g["id"] == gid), None)
+    t = (g or {}).get("defaultType")
+    return [dict({k: v for k, v in s.items() if k != "type"}, id=_new_id(), group=gid, hash=_seed_hash(s))
+            for s in SEED_RULES if t and s["type"] == t]
+
+
 _img_cache = {}
 
 
@@ -3233,6 +3474,11 @@ class Handler(BaseHTTPRequestHandler):
     # --- helpers ---------------------------------------------------------
     LAYOUT_OPS = ("open", "file-new", "match", "reset", "propose", "apply", "keep", "file-selected", "sort", "plan", "save")
 
+    def _guesses(self, snap):
+        """Where your rules put each channel now (after new playlist or guide data)."""
+        lu = Lineup(snap, read_layout())
+        return {"guesses": lu.guesses_json(), "guessesAsIs": lu.guesses_json(as_is=True), "guideTypes": lu.guide_json()}
+
     def _engine(self, op, method):
         """The page's view of the channels (see Snapshot in the update section)."""
         q = urllib.parse.parse_qs(urllib.parse.urlsplit(self.path).query)
@@ -3241,16 +3487,15 @@ class Handler(BaseHTTPRequestHandler):
         snap = current_snapshot(self.dvr)
         if op == "guide" and method == "GET":  # adds guide data (slow the first time: the DVR's XMLTV export)
             info = snap.load_guide(refresh="refresh" in q)
-            return self._send(200, json.dumps({"guide": info, "channels": snap.derived_json()}))
+            return self._send(200, json.dumps(dict(self._guesses(snap), guide=info, channels=snap.derived_json())))
         if op == "ref-m3u" and method == "POST":  # category playlist
             url = (json.loads(self._body() or b"{}") or {}).get("url") or ""
             ok = snap.load_ref(url)
-            snap.guess_all()
-            return self._send(200 if ok else 502, json.dumps({"summary": snap.ref_summary, "error": snap.ref_error, "channels": snap.derived_json()}))
+            return self._send(200 if ok else 502, json.dumps(dict(self._guesses(snap), summary=snap.ref_summary, error=snap.ref_error, channels=snap.derived_json())))
         if op == "import-m3u" and method == "POST":  # a playlist file picked in the page
             entries = parse_m3u((self._body() or b"").decode("utf-8", "replace"))
             matched, with_group = snap.import_m3u(entries)
-            return self._send(200, json.dumps({"entries": len(entries), "matched": matched, "withGroup": with_group, "channels": snap.derived_json()}))
+            return self._send(200, json.dumps(dict(self._guesses(snap), entries=len(entries), matched=matched, withGroup=with_group, channels=snap.derived_json())))
         if op in self.LAYOUT_OPS and method == "POST":  # layout operations: read the file, change it, write it back
             body = json.loads(self._body() or b"{}") or {}
             with _layout_lock:

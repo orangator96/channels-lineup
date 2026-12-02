@@ -477,6 +477,12 @@ async function loadAll() {
   S.m3uSummary = snap.m3uSummary || ""; S.refSummary = snap.refSummary || "";
   if (snap.refError) toast("Category playlist failed: " + snap.refError, "err");
 }
+// Where your rules put each channel (computed on the server whenever the layout or channel data changes)
+function takeGuesses(r) {
+  if (r.guesses) S.guesses = r.guesses;
+  if (r.guessesAsIs) S.guessesAsIs = r.guessesAsIs;
+  if (r.guideTypes) for (const c of S.channels.values()) c.guideType = r.guideTypes[c.uid] || null;
+}
 // Playlist / guide results recomputed on the server: copy them onto our channel objects
 function mergeDerived(byUid) {
   for (const [u, d] of Object.entries(byUid || {})) { const c = S.channels.get(u); if (c) Object.assign(c, d); }
@@ -489,8 +495,8 @@ function loadGuide(refresh = false) {
     $("#guideStatus").textContent = "Reading guide data…";
     try {
       const r = await api("/local/engine/guide" + (refresh ? "?refresh=1" : ""));
-      mergeDerived(r.channels);
-      const g = r.guide || {};
+      mergeDerived(r.channels); takeGuesses(r);
+      const g = r.guide || {}; g.typed = Object.keys(r.guideTypes || {}).length;
       $("#guideStatus").textContent = g.available ? `Listings found for ${g.withListings} channels; ${g.typed} of them air mostly one kind of program, which was used to categorize them.` : "Guide data unavailable. Channels are categorized by playlists and names only.";
       if (!g.available) console.warn("guide profile notes", g.notes);
       render();
@@ -502,7 +508,7 @@ function loadGuide(refresh = false) {
 async function loadRefM3U(url, quiet = false) {
   try {
     const r = await api("/local/engine/ref-m3u", { method: "POST", body: JSON.stringify({ url }) });
-    mergeDerived(r.channels); S.refSummary = r.summary;
+    mergeDerived(r.channels); takeGuesses(r); S.refSummary = r.summary;
     if (!quiet) { toast(S.refSummary + ". Run Auto-group to use them.", "ok"); render(); }
   } catch (e) { toast("Category playlist failed: " + e.message, "err"); }
 }
@@ -516,7 +522,7 @@ function adoptLayout(r) {
   for (const [u, c] of [...S.channels]) if (c.missing) S.channels.delete(u);
   for (const c of r.missing || []) S.channels.set(c.uid, c);
   S.keyOverride = new Map(Object.entries(r.keyOverride || {}));
-  if (r.typeNames) S.typeNames = r.typeNames;
+  takeGuesses(r);
   S.dirty = dirty;
   if (r.deleted?.length) S.deletedWarn = `${fmtList(r.deleted.map(n => `“${n}”`))} ${r.deleted.length === 1 ? "was" : "were"} deleted in Channels, so the app stopped saving ${r.deleted.length === 1 ? "it" : "them"}. Use the group's ⋯ menu to recreate or stop.`;
   return r;
@@ -604,8 +610,8 @@ function touch() { S.dirty = true; persistLayout(); render(); }
 /* ---------- Grouping helpers ---------- */
 function groupOf(uid) { for (const [g, l] of Object.entries(S.layout.members)) if (l.includes(uid)) return g; return UNSORTED; }
 // The category the server's rules give this channel (and why); asIs = use M3U group names unchanged
-function guessType(c, asIs = false) {
-  const r = asIs ? c.guessAsIs : c.guess; c.why = r ? r[1] : "no rule matched"; return r ? r[0] : null;
+function guessType(c, asIs = false) { // → the group's name ("X (new group)" if it doesn't exist yet)
+  const r = (asIs ? S.guessesAsIs : S.guesses)?.[c.uid]; c.why = r ? r.why : "no rule matched"; return r ? r.label : null;
 }
 function groupNamed(name) { // find a group by name, or add one (Sources… → new group for an event source)
   let g = S.layout.groups.find(g => g.name.toLowerCase() === name.toLowerCase());
@@ -1392,7 +1398,7 @@ $("#m3uIn").addEventListener("change", async e => {
   try {
     const r = await api("/local/engine/import-m3u", { method: "POST", body: await f.text() });
     if (!r.entries) throw new Error("no #EXTINF entries found");
-    mergeDerived(r.channels);
+    mergeDerived(r.channels); takeGuesses(r);
     toast(`${f.name}: ${r.entries} entries, matched ${r.matched} channels (${r.withGroup} with a group). Run Auto-group to use them.`, "ok"); render();
   } catch (err) { toast("M3U import failed: " + err.message, "err"); }
   e.target.value = "";
@@ -1409,7 +1415,7 @@ function moveSelEdge(top) {
   afterSort();
 }
 $("#toTop").addEventListener("click", () => moveSelEdge(true));
-const peekGroupName = type => S.typeNames?.[type] || `${type} (new group)`; // from the server (Lineup.page_json)
+const peekGroupName = label => label; // guessType already gives the group's name
 function autoFilePreview(uids) {
   const counts = new Map(); let none = 0;
   for (const u of uids) { const c = S.channels.get(u); if (!c || c.missing || isDyn(c)) continue; const t = guessType(c); if (!t) { none++; continue; }
