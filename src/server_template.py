@@ -387,6 +387,22 @@ class Handler(BaseHTTPRequestHandler):
                 if write:
                     write_layout(lu.L)
             return self._send(200, json.dumps(dict(lu.page_json(), **extra)))
+        if op == "versions" and method == "POST":  # {slug}: earlier versions of a collection the app overwrote
+            slug = (json.loads(self._body() or b"{}") or {}).get("slug") or ""
+            return self._send(200, json.dumps({"versions": [{"at": v["at"], "items": v["items"]} for v in read_backups(slug)]}))
+        if op == "restore" and method == "POST":  # {slug, at}: put an earlier version back (backing up the current one)
+            body = json.loads(self._body() or b"{}") or {}
+            slug = body.get("slug") or ""
+            v = next((v for v in read_backups(slug) if v["at"] == body.get("at")), None)
+            if not v:
+                return self._send(404, '{"error":"no such version"}')
+            lu = Lineup(snap, read_layout())
+            fresh = lu.get(f"/dvr/collections/channels/{urllib.parse.quote(slug)}") or {}
+            backup_collection(slug, fresh.get("name") or v.get("name") or slug, fresh.get("items") or [])
+            lu.put(f"/dvr/collections/channels/{urllib.parse.quote(slug)}", dict(fresh, items=v["items"]))
+            # lastSaved is left alone: the app now sees the collection as changed in Channels, so a save asks
+            # before overwriting it and scheduled updates leave it as restored
+            return self._send(200, json.dumps({"ok": True, "items": len(v["items"])}))
         if op == "analyze" and method == "POST":  # stacks and duplicate sets, for the given settings
             L = json.loads(self._body() or b"{}") or {}
             return self._send(200, json.dumps(analyze_dups(snap.ch, snap.prio, L, (snap.stack_found or {}).get("value"))))
@@ -421,8 +437,21 @@ class Handler(BaseHTTPRequestHandler):
         except Exception as e:  # DVR unreachable, timeout, etc.
             self._send(502, json.dumps({"error": f"Could not reach DVR at {self.dvr}: {e}"}))
 
+    def _foreign_origin(self, method):
+        """A change requested by some other website's page (a browser on your network can be told to send one):
+        browsers say which page a request comes from, so only the app's own page may change things.
+        Requests without an Origin (curl, scripts) aren't from a web page and are allowed."""
+        if method == "GET":
+            return False
+        origin = self.headers.get("Origin")
+        if not origin:
+            return False
+        return urllib.parse.urlsplit(origin).netloc.lower() != (self.headers.get("Host") or "").lower()
+
     def _route(self, method):
         path = self.path.split("?", 1)[0]
+        if self._foreign_origin(method):
+            return self._send(403, json.dumps({"error": "Changes are only accepted from Channels Lineup's own page."}))
         if method == "GET" and path in ("/", "/index.html"):
             return self._send(200, PAGE, "text/html; charset=utf-8")
         if path == "/local/config" and method == "GET":

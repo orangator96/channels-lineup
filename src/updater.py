@@ -116,6 +116,35 @@ def _new_id():
     return "g" + "".join(random.choice("0123456789abcdefghijklmnopqrstuvwxyz") for _ in range(7))
 
 
+BACKUP_DIR = os.path.join(DATA_DIR, "backups")
+BACKUPS_KEPT = 10
+
+
+def _backup_file(slug):
+    return os.path.join(BACKUP_DIR, re.sub(r"[^A-Za-z0-9_.-]", "_", slug) + ".json")
+
+
+def read_backups(slug):
+    try:
+        with open(_backup_file(slug)) as f:
+            return json.load(f)
+    except Exception:
+        return []
+
+
+def backup_collection(slug, name, items):
+    """Keep what a collection held before the app overwrites it (newest first, the last few per collection)."""
+    items = [_jstr(x) for x in items or []]
+    old = read_backups(slug)
+    if old and old[0]["items"] == items:
+        return
+    os.makedirs(BACKUP_DIR, exist_ok=True)
+    tmp = _backup_file(slug) + ".tmp"
+    with open(tmp, "w") as f:
+        json.dump(([{"at": time.time(), "name": name, "items": items}] + old)[:BACKUPS_KEPT], f)
+    os.replace(tmp, _backup_file(slug))
+
+
 def read_state():
     try:
         with open(STATE_FILE) as f:
@@ -1004,6 +1033,9 @@ class Lineup:
             fresh = self.get(f"/dvr/collections/channels/{urllib.parse.quote(slug)}") or {}
         except Exception:
             fresh = next((c for c in self.load_collections() if c.get("slug") == slug), {})
+        before = [_jstr(x) for x in fresh.get("items") or []]
+        if before and before != [_jstr(x) for x in p["items"]]:
+            backup_collection(slug, p["name"], before)  # Collections… → Versions can put it back
         self.put(f"/dvr/collections/channels/{urllib.parse.quote(slug)}", dict(fresh, items=p["items"]))
         self.L.setdefault("lastSaved", {})[slug] = [_jstr(x) for x in p["items"]]
         return slug

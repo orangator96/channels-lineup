@@ -1400,6 +1400,30 @@ const COND_FIELDS = [
   ["guide", "Guide airs at least…"], ["category", "DVR category contains"], ["station", "Gracenote ID is"],
   ["number", "Channel number between"], ["antenna", "Antenna channel"], ["affiliate", "Affiliate contains"], ["hd", "HD"],
 ];
+// Earlier versions of a collection (kept by the server each time the app overwrote it): look, and put one back
+async function versionsDialog(slug) {
+  const name = collName(S.collections.find(c => c.slug === slug) || { slug });
+  const [{ versions }, cur] = await Promise.all([api("/local/engine/versions", { method: "POST", body: JSON.stringify({ slug }) }), api(`/dvr/collections/channels/${encodeURIComponent(slug)}`)]);
+  const now = new Set((cur.items || []).map(String));
+  const when = t => new Date(t * 1000).toLocaleString([], { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
+  const rows = versions.map((v, i) => { const was = new Set(v.items), add = v.items.filter(x => !now.has(x)).length, rem = [...now].filter(x => !was.has(x)).length;
+    return `<div class="srcrow" style="display:flex;align-items:center;gap:10px;padding:7px 0;border-bottom:1px solid var(--line)"><span style="flex:1">Before the save of <b>${esc(when(v.at))}</b> · ${v.items.length} channels <span class="k">(${add || rem ? `+${add} −${rem} compared with now` : "same channels as now, maybe a different order"})</span></span><button type="button" data-restore="${i}">Restore</button></div>`; }).join("");
+  modal(`<h3>Earlier versions of “${esc(name)}”${helpLink("saving-to-the-dvr")}</h3>
+    <p>Each time the app saves over this collection it keeps what was there before (the last ${versions.length ? "few" : "10"}). Restoring puts that list back on the DVR; what's there now is kept as a version too.</p>
+    <div class="scroll">${rows || `<p class="k">No earlier versions yet: one is kept the next time the app changes this collection.</p>`}</div>
+    <div class="row"><button data-cancel>Close</button><button class="primary" data-ok style="display:none">OK</button></div>`, () => {}, true);
+  $("#modal").onclick = async e => {
+    const b = e.target.closest("[data-restore]"); if (!b) return;
+    const v = versions[+b.dataset.restore];
+    try {
+      await api("/local/engine/restore", { method: "POST", body: JSON.stringify({ slug, at: v.at }) });
+      $("#modalBg").classList.remove("show");
+      S.collections = await api("/dvr/collections/channels"); fillCollSel(); render();
+      toast(`Restored “${name}” to its ${v.items.length} channels from before ${when(v.at)}. The app now treats it as changed in Channels: Save asks before overwriting it, and automatic updates leave it alone.`, "ok");
+    } catch (err) { toast("Restore failed: " + err.message, "err"); }
+  };
+}
+document.addEventListener("click", e => { const a = e.target.closest("[data-versions]"); if (!a) return; e.preventDefault(); versionsDialog(a.dataset.versions); });
 function rulesDialog(g) {
   const R = { gid: g.id, rules: structuredClone((S.layout.rules || []).filter(r => r.group === g.id)), antenna: S.layout.antennaGroup === g.id };
   const termHtml = t => { const re = t.length > 2 && t.startsWith("/") && t.endsWith("/");
@@ -1515,14 +1539,15 @@ const TOOL_ITEMS = () => [
   { label: "Resolve duplicates by source priority…", run: () => resolveDupsDialog() },
   { label: "Managed collections…", run: async () => {
       const plan = await savePlan();
-      const rows = [`<li><b>${esc(mainName())}</b>: main lineup, ${plan[0].items.length} channels${plan[0].edited ? ` · <span style="color:var(--warn)">edited in Channels since last save</span>` : ""}</li>`];
+      const ver = slug => slug ? ` · <a href="#" data-versions="${esc(slug)}">Versions…</a>` : "";
+      const rows = [`<li><b>${esc(mainName())}</b>: main lineup, ${plan[0].items.length} channels${plan[0].edited ? ` · <span style="color:var(--warn)">edited in Channels since last save</span>` : ""}${ver(plan[0].slug)}</li>`];
       for (const g of S.layout.groups) {
         if (saveToOf(g) === "main" && !g.collSlug) continue;
         const p = plan.find(p => p.group === g);
         const status = g.collState === "deleted" ? `<span style="color:var(--warn)">deleted in Channels; not being saved</span>`
           : saveToOf(g) === "main" ? "no longer saved separately (collection left on the DVR)"
           : p?.create ? "will be created on next save" : p?.adopt ? "existing collection with this name will be used on next save" : p?.edited ? `<span style="color:var(--warn)">edited in Channels since last save</span>` : "OK";
-        rows.push(`<li><b>${esc(g.collName || g.name)}</b>: group “${esc(g.name)}”, ${saveToOf(g) === "both" ? "also in the main lineup" : saveToOf(g) === "own" ? "separate only" : "main only"}, ${(p?.items.length ?? 0)} channels · ${status}</li>`);
+        rows.push(`<li><b>${esc(g.collName || g.name)}</b>: group “${esc(g.name)}”, ${saveToOf(g) === "both" ? "also in the main lineup" : saveToOf(g) === "own" ? "separate only" : "main only"}, ${(p?.items.length ?? 0)} channels · ${status}${ver(g.collSlug)}</li>`);
       }
       modal(`<h3>Managed Collections${helpLink("saving-to-the-dvr")}</h3><p>Collections this sorter writes when you save. It never deletes a collection; remove one in Channels if you don't want it.</p><div class="scroll"><ul style="padding-left:18px">${rows.join("")}</ul></div><div class="row"><button data-cancel>Close</button><button class="primary" data-ok>OK</button></div>`, () => {}, true);
     } },
@@ -2357,6 +2382,35 @@ def first_group(g):
 def _new_id():
     import random
     return "g" + "".join(random.choice("0123456789abcdefghijklmnopqrstuvwxyz") for _ in range(7))
+
+
+BACKUP_DIR = os.path.join(DATA_DIR, "backups")
+BACKUPS_KEPT = 10
+
+
+def _backup_file(slug):
+    return os.path.join(BACKUP_DIR, re.sub(r"[^A-Za-z0-9_.-]", "_", slug) + ".json")
+
+
+def read_backups(slug):
+    try:
+        with open(_backup_file(slug)) as f:
+            return json.load(f)
+    except Exception:
+        return []
+
+
+def backup_collection(slug, name, items):
+    """Keep what a collection held before the app overwrites it (newest first, the last few per collection)."""
+    items = [_jstr(x) for x in items or []]
+    old = read_backups(slug)
+    if old and old[0]["items"] == items:
+        return
+    os.makedirs(BACKUP_DIR, exist_ok=True)
+    tmp = _backup_file(slug) + ".tmp"
+    with open(tmp, "w") as f:
+        json.dump(([{"at": time.time(), "name": name, "items": items}] + old)[:BACKUPS_KEPT], f)
+    os.replace(tmp, _backup_file(slug))
 
 
 def read_state():
@@ -3247,6 +3301,9 @@ class Lineup:
             fresh = self.get(f"/dvr/collections/channels/{urllib.parse.quote(slug)}") or {}
         except Exception:
             fresh = next((c for c in self.load_collections() if c.get("slug") == slug), {})
+        before = [_jstr(x) for x in fresh.get("items") or []]
+        if before and before != [_jstr(x) for x in p["items"]]:
+            backup_collection(slug, p["name"], before)  # Collections… → Versions can put it back
         self.put(f"/dvr/collections/channels/{urllib.parse.quote(slug)}", dict(fresh, items=p["items"]))
         self.L.setdefault("lastSaved", {})[slug] = [_jstr(x) for x in p["items"]]
         return slug
@@ -3990,6 +4047,22 @@ class Handler(BaseHTTPRequestHandler):
                 if write:
                     write_layout(lu.L)
             return self._send(200, json.dumps(dict(lu.page_json(), **extra)))
+        if op == "versions" and method == "POST":  # {slug}: earlier versions of a collection the app overwrote
+            slug = (json.loads(self._body() or b"{}") or {}).get("slug") or ""
+            return self._send(200, json.dumps({"versions": [{"at": v["at"], "items": v["items"]} for v in read_backups(slug)]}))
+        if op == "restore" and method == "POST":  # {slug, at}: put an earlier version back (backing up the current one)
+            body = json.loads(self._body() or b"{}") or {}
+            slug = body.get("slug") or ""
+            v = next((v for v in read_backups(slug) if v["at"] == body.get("at")), None)
+            if not v:
+                return self._send(404, '{"error":"no such version"}')
+            lu = Lineup(snap, read_layout())
+            fresh = lu.get(f"/dvr/collections/channels/{urllib.parse.quote(slug)}") or {}
+            backup_collection(slug, fresh.get("name") or v.get("name") or slug, fresh.get("items") or [])
+            lu.put(f"/dvr/collections/channels/{urllib.parse.quote(slug)}", dict(fresh, items=v["items"]))
+            # lastSaved is left alone: the app now sees the collection as changed in Channels, so a save asks
+            # before overwriting it and scheduled updates leave it as restored
+            return self._send(200, json.dumps({"ok": True, "items": len(v["items"])}))
         if op == "analyze" and method == "POST":  # stacks and duplicate sets, for the given settings
             L = json.loads(self._body() or b"{}") or {}
             return self._send(200, json.dumps(analyze_dups(snap.ch, snap.prio, L, (snap.stack_found or {}).get("value"))))
@@ -4024,8 +4097,21 @@ class Handler(BaseHTTPRequestHandler):
         except Exception as e:  # DVR unreachable, timeout, etc.
             self._send(502, json.dumps({"error": f"Could not reach DVR at {self.dvr}: {e}"}))
 
+    def _foreign_origin(self, method):
+        """A change requested by some other website's page (a browser on your network can be told to send one):
+        browsers say which page a request comes from, so only the app's own page may change things.
+        Requests without an Origin (curl, scripts) aren't from a web page and are allowed."""
+        if method == "GET":
+            return False
+        origin = self.headers.get("Origin")
+        if not origin:
+            return False
+        return urllib.parse.urlsplit(origin).netloc.lower() != (self.headers.get("Host") or "").lower()
+
     def _route(self, method):
         path = self.path.split("?", 1)[0]
+        if self._foreign_origin(method):
+            return self._send(403, json.dumps({"error": "Changes are only accepted from Channels Lineup's own page."}))
         if method == "GET" and path in ("/", "/index.html"):
             return self._send(200, PAGE, "text/html; charset=utf-8")
         if path == "/local/config" and method == "GET":
