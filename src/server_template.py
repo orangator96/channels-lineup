@@ -118,12 +118,23 @@ def ssl_context():
     return ctx
 
 
+class DvrNotSetUp(Exception):
+    pass
+
+
 def _urlopen(req, timeout):
     if isinstance(req, str):
         req = urllib.request.Request(req)
     if req.full_url.startswith("https:"):
-        return urllib.request.urlopen(req, timeout=timeout, context=ssl_context())
-    return urllib.request.urlopen(req, timeout=timeout)
+        r = urllib.request.urlopen(req, timeout=timeout, context=ssl_context())
+    else:
+        r = urllib.request.urlopen(req, timeout=timeout)
+    # a Channels DVR that hasn't been signed in to yet sends every API call to its welcome page
+    if urllib.parse.urlsplit(r.geturl()).path.rstrip("/").endswith("/welcome") and "/welcome" not in req.full_url:
+        r.close()
+        base = req.full_url.split("/", 3)
+        raise DvrNotSetUp(f"the Channels DVR at {'/'.join(base[:3])} isn't set up yet: open it in a browser and sign in to your Channels account first")
+    return r
 
 
 def _http_get(url, timeout=30):
@@ -636,17 +647,33 @@ class Handler(BaseHTTPRequestHandler):
             return self._proxy(method)
         self._send(404, '{"error":"not found"}')
 
+    def _safe_route(self, method):
+        """Any failure becomes a readable error for the page instead of a dropped connection."""
+        try:
+            self._route(method)
+        except (BrokenPipeError, ConnectionResetError):
+            pass  # the browser went away
+        except DvrNotSetUp as e:
+            self._send(502, json.dumps({"error": str(e)[0].upper() + str(e)[1:]}))
+        except (urllib.error.URLError, TimeoutError, OSError) as e:
+            why = getattr(e, "reason", None) or e
+            self._send(502, json.dumps({"error": f"Couldn't reach the Channels DVR at {self.dvr}: {why}"}))
+        except Exception as e:
+            import traceback
+            traceback.print_exc()
+            self._send(500, json.dumps({"error": f"Something went wrong: {type(e).__name__}: {e}"}))
+
     def do_GET(self):
-        self._route("GET")
+        self._safe_route("GET")
 
     def do_PUT(self):
-        self._route("PUT")
+        self._safe_route("PUT")
 
     def do_POST(self):
-        self._route("POST")
+        self._safe_route("POST")
 
     def do_DELETE(self):
-        self._route("DELETE")
+        self._safe_route("DELETE")
 
 
 def main():

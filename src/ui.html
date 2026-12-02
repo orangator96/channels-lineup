@@ -1871,7 +1871,7 @@ async function boot() {
   } catch (e) {
     try { const cfg = await api("/local/config"); S.dvrAddr = cfg.dvr; S.dvrFrom = cfg.dvrFrom; S.dvrDefault = cfg.dvrDefault; S.version = cfg.version; S.build = cfg.build; showDvrSetting(); } catch {}
     $("#dvrDot").className = "dot bad"; $("#dvrStatus").textContent = "Can't reach DVR";
-    $("#board").innerHTML = `<div class="loading">Couldn't talk to your Channels DVR.<br><br><code>${esc(e.message)}</code><br><br>Enter your DVR's address (IP or hostname, port 8089):<br><br>
+    $("#board").innerHTML = `<div class="loading">Couldn't talk to your Channels DVR.<br><br><code>${esc(e.why || e.message)}</code><br><br>Enter your DVR's address (IP or hostname, port 8089):<br><br>
       <span style="display:inline-flex;gap:6px"><input type="text" id="dvrFix" value="${esc(bareAddr(S.dvrAddr || ""))}" placeholder="192.168.1.50:8089" style="width:240px"><button class="primary" id="dvrFixBtn">Connect</button></span></div>`;
   }
 }
