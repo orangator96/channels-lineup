@@ -271,6 +271,20 @@ filed automatically from Unsorted; `fileLowerCopies` only ever moves the arrivin
   back to the direct URL; transparent padding is zoomed away; dark logos get `invert + hue-rotate` instead of a
   light box. Status/load messages live in the panel behind the header connection indicator.
 
+## Server engine (2026-12-02)
+
+The decisions live only on the server (`src/updater.py`); the page shows them and does plain editing
+(drag, select, rename, reorder groups, number rows, move with stacked copies following).
+- `Snapshot`: channels from the DVR + playlist groups + category playlist + guide data + each channel's
+  guess (`guess`, `guessAsIs`), cached in memory, rebuilt on page load / Reload / each scheduled run.
+- `analyze_dups()`: stacks and duplicate sets; the page calls `/local/engine/analyze` when its inputs change.
+- `Lineup(snapshot, layout)`: everything that changes the layout by rule: `open` (reconcile new/missing,
+  managed collections, match the collection's items), `file_new`, `propose`/`apply`, `keep_copy`,
+  `file_selected`, `sort_list`, `plan`/`write` (save). The page calls `/local/engine/<op>`: it flushes its
+  pending layout write first, the server reads the layout file, changes it, writes it back (rev + 1) and
+  returns it; the page adopts it. The scheduled update runs the same `open` → `file_new` → plan/write.
+- Rule tables (`TYPE_RULES`, `GENRE_RULES`, `GUIDE_RULES`, `NETWORK_RE`…) exist only in Python.
+
 ## Scheduled update (added 2026-12-02)
 
 `src/updater.py` is a Python port of the page's load path for changed channels: `reconcile()` (new → Unsorted,

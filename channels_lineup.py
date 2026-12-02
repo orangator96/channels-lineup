@@ -337,8 +337,6 @@ const PALETTE = ["#4f8cff","#3ecf8e","#f5a524","#ef5b5b","#b67cff","#2fc6d6","#f
 const affiliateOf = c => String(c.raw?.Affiliate ?? c.raw?.affiliate ?? c.raw?.AffiliateName ?? "").trim();
 // Rule "types" are internal keys; the group a type files into is remembered by id (layout.typeGroups),
 // so renaming a group doesn't break auto-filing. New layouts name the Locals group "Local Stations".
-const TYPE_DEFAULT_NAMES = { Locals: "Local Stations" };
-const DEFAULT_GROUPS = ["Locals","News","Sports","Entertainment","Movies","Kids & Family","Documentary & Learning","Lifestyle","Classic TV","Music","Spanish","Religious"];
 
 /* ---------- State ---------- */
 const S = {
@@ -401,39 +399,8 @@ function keeperOf(list, byPriority = false) {
   return list[0];                                  // list is sorted best-first (priority, not hidden)
 }
 function locate(uid) { for (const [g, l] of Object.entries(S.layout.members)) { const i = l.indexOf(uid); if (i >= 0) return [g, i]; } return [UNSORTED, -1]; }
-// Keep one copy in the lineup; move the other copies to Excluded. The keeper takes the best existing spot.
-function applyDupSet(list, keeper) {
-  S.layout.dupMoved ||= {};
-  const inLineup = c => locate(c.uid)[0] !== EXCLUDED;
-  const others = list.filter(c => c !== keeper);
-  if (!inLineup(keeper)) {
-    const spot = others.find(inLineup);
-    if (spot) { // take the spot's place
-      for (const l of Object.values(S.layout.members)) { const k = l.indexOf(keeper.uid); if (k >= 0) l.splice(k, 1); }
-      const [g, i] = locate(spot.uid); S.layout.members[g].splice(i, 0, keeper.uid);
-    }
-  }
-  delete S.layout.dupMoved[keeper.uid];
-  const moved = others.filter(inLineup);
-  if (moved.length) moveUids(moved.map(c => c.uid), EXCLUDED, null, false);
-  for (const c of others) if (locate(c.uid)[0] === EXCLUDED) S.layout.dupMoved[c.uid] = keeper.uid;
-  return moved.length;
-}
-// Resolve duplicate sets: all of them, or only sets touching the given uids
-function resolveDups(onlyUids = null) {
-  markDuplicates();
-  const seen = new Set(); let n = 0;
-  for (const list of S.dupSetOf.values()) {
-    if (seen.has(list)) continue; seen.add(list);
-    if (onlyUids && !list.some(c => onlyUids.includes(c.uid))) continue;
-    n += applyDupSet(list, keeperOf(list, true));
-  }
-  return n;
-}
-function chooseCopy(uid) {
-  const list = S.dupSetOf.get(uid); if (!list) return;
-  S.layout.dupKeep = (S.layout.dupKeep || []).filter(u => !list.some(c => c.uid === u)).concat(uid);
-  applyDupSet(list, S.channels.get(uid));
+async function chooseCopy(uid) {
+  await engineOp("keep", { uid }); // the server keeps this copy and moves the others to Excluded
   touch();
   toast(`Keeping ${S.channels.get(uid).name} from ${S.channels.get(uid).source}; other copies moved to Excluded.`, "ok");
 }
@@ -579,6 +546,7 @@ function adoptLayout(r) {
   for (const [u, c] of [...S.channels]) if (c.missing) S.channels.delete(u);
   for (const c of r.missing || []) S.channels.set(c.uid, c);
   S.keyOverride = new Map(Object.entries(r.keyOverride || {}));
+  if (r.typeNames) S.typeNames = r.typeNames;
   S.dirty = dirty;
   if (r.deleted?.length) S.deletedWarn = `${fmtList(r.deleted.map(n => `“${n}”`))} ${r.deleted.length === 1 ? "was" : "were"} deleted in Channels, so the app stopped saving ${r.deleted.length === 1 ? "it" : "them"}. Use the group's ⋯ menu to recreate or stop.`;
   return r;
@@ -642,10 +610,6 @@ function markReviewed(uids) {
   const drop = new Set(uids); S.layout.pendingNew = S.layout.pendingNew.filter(u => !drop.has(u));
 
 }
-function isNumberSorted(l) {
-  for (let i = 1; i < l.length; i++) if (numVal(S.channels.get(l[i - 1]).number) > numVal(S.channels.get(l[i]).number)) return false;
-  return true;
-}
 let saveTimer = null;
 function persistLayout() {
   clearTimeout(saveTimer);
@@ -673,13 +637,9 @@ function groupOf(uid) { for (const [g, l] of Object.entries(S.layout.members)) i
 function guessType(c, asIs = false) {
   const r = asIs ? c.guessAsIs : c.guess; c.why = r ? r[1] : "no rule matched"; return r ? r[0] : null;
 }
-function ensureGroup(type) {
-  const tg = S.layout.typeGroups ||= {};
-  let g = tg[type] && S.layout.groups.find(g => g.id === tg[type]);
-  const want = TYPE_DEFAULT_NAMES[type] || type;
-  if (!g) g = S.layout.groups.find(g => g.name.toLowerCase() === type.toLowerCase() || g.name.toLowerCase() === want.toLowerCase());
-  if (!g) { g = { id: newId(), name: want, color: PALETTE[S.layout.groups.length % PALETTE.length] }; S.layout.groups.push(g); S.layout.members[g.id] = []; }
-  tg[type] = g.id;
+function groupNamed(name) { // find a group by name, or add one (Sources… → new group for an event source)
+  let g = S.layout.groups.find(g => g.name.toLowerCase() === name.toLowerCase());
+  if (!g) { g = { id: newId(), name, color: PALETTE[S.layout.groups.length % PALETTE.length] }; S.layout.groups.push(g); S.layout.members[g.id] = []; }
   return g;
 }
 function moveUids(uids, toGid, beforeUid = null, review = true) {
@@ -708,24 +668,8 @@ const SORTS = [
   ["number", "Channel number"], ["name", "Name (A–Z)"], ["name-desc", "Name (Z–A)"], ["source", "Source, then number"],
   ["callsign", "Call sign"], ["favorite", "Favorites first"], ["hd", "HD first"], ["mine", "My numbers"], ["reverse", "Reverse current order"],
 ];
-function sortList(gid, by) {
-  const l = S.layout.members[gid]; if (!l) return;
-  const c = u => S.channels.get(u);
-  const nm = (a, b) => c(a).name.localeCompare(c(b).name, undefined, { sensitivity: "base", numeric: true });
-  const num = (a, b) => numVal(c(a).number) - numVal(c(b).number);
-  const pos = new Map(l.map((u, i) => [u, i])), keep = (a, b) => pos.get(a) - pos.get(b); // stable tie-break
-  const cmp = {
-    number: (a, b) => num(a, b) || nm(a, b),
-    name: (a, b) => nm(a, b) || num(a, b),
-    "name-desc": (a, b) => nm(b, a) || num(a, b),
-    source: (a, b) => c(a).source.localeCompare(c(b).source) || num(a, b),
-    callsign: (a, b) => (c(a).callsign || c(a).name).localeCompare(c(b).callsign || c(b).name, undefined, { sensitivity: "base" }) || num(a, b),
-    favorite: (a, b) => (c(b).favorite - c(a).favorite) || keep(a, b),
-    hd: (a, b) => ((c(b).hd ? 1 : 0) - (c(a).hd ? 1 : 0)) || keep(a, b),
-    mine: (a, b) => ordVal(a, pos) - ordVal(b, pos) || keep(a, b),
-  }[by];
-  if (by === "reverse") l.reverse(); else if (cmp) l.sort((a, b) => cmp(a, b) || keep(a, b));
-}
+// Sorting a group by channel number, name, source… happens on the server (Lineup.sort_list)
+async function sortGroups(gids, by) { await engineOp("sort", { gids, by }); }
 // ---- "My numbers": user-assigned positions, remembered in layout.ord
 function ordVal(uid, pos) {
   const v = parseFloat(S.layout.ord?.[uid]);
@@ -779,73 +723,25 @@ function setSaveTo(g, v) {
   if (v !== "main" && g.collState === "deleted") { delete g.collState; delete g.collSlug; } // choosing separate again = recreate
   touch();
 }
-function groupItems(gid) {
-  const keyMap = S.keyOverride || new Map(); const items = [], rows = [], used = new Set();
-  for (const uid of S.layout.members[gid] || []) {
-    const c = S.channels.get(uid); if (srcOff(c)) continue; const key = keyMap.get(uid) || c.key;
-    if (used.has(key)) continue; used.add(key); items.push(key); rows.push(c);
-  }
-  return { items, rows };
+// What a save will write (the server builds it: Lineup.plan): [{main, group, slug, name, items, create, adopt, edited}]
+async function savePlan() {
+  const r = await engineOp("plan");
+  S.planSections = r.sections || [];
+  return r.plan.map(p => ({ ...p, group: S.layout.groups.find(g => g.id === p.gid) || null }));
 }
-function buildItems() {
-  const order = [...S.layout.groups.map(g => g.id)].filter(inMain);
-  if ($("#includeUnsorted").checked) order.push(UNSORTED);
-  const keyMap = S.keyOverride || new Map();
-  const items = [], used = new Set(), sections = [];
-  for (const gid of order) {
-    const rows = [];
-    for (const uid of S.layout.members[gid] || []) {
-      const c = S.channels.get(uid); if (srcOff(c)) continue; const key = keyMap.get(uid) || c.key;
-      if (used.has(key)) continue; used.add(key); items.push(key); rows.push(c);
-    }
-    sections.push({ gid, rows });
-  }
-  return { items, sections };
-}
-async function saveToDVR(plan) {
+async function saveToDVR() {
   if (!S.coll) return toast("Pick or create a collection first", "err");
   const btn = $("#saveBtn"); btn.disabled = true; btn.textContent = "Saving…";
-  const done = [];
   try {
-    for (const p of plan) { await writeCollection(p); done.push(`${p.items.length} to “${p.name}”`); }
-    S.collections = await api("/dvr/collections/channels");
+    const r = await engineOp("save");
+    const done = (r.done || []).map(d => `${d.items} to “${d.name}”`);
+    S.collections = r.collections || S.collections;
     S.coll = S.collections.find(c => c.slug === S.coll.slug) || S.coll;
-    S.dirty = false; persistLayout(); fillCollSel(); render();
-    toast("Saved " + done.join(" · "), "ok");
-  } catch (e) { toast(`Save failed${done.length ? ` after saving ${done.join(", ")}` : ""}: ${e.message}`, "err"); persistLayout(); }
+    if (r.error) { toast(`Save failed${done.length ? ` after saving ${done.join(", ")}` : ""}: ${r.error}`, "err"); persistLayout(); }
+    else { S.dirty = false; persistLayout(); toast("Saved " + done.join(" · "), "ok"); }
+    fillCollSel(); render();
+  } catch (e) { toast("Save failed: " + e.message, "err"); }
   finally { btn.textContent = "Save to DVR"; updateSaveBtn(); }
-}
-// What a save will write: [{main?, group?, slug?, name, items, create, edited}]
-function savePlan() {
-  const plan = [{ main: true, slug: S.coll?.slug, name: mainName(), items: buildItems().items }];
-  for (const g of S.layout.groups) {
-    if (saveToOf(g) === "main" || g.collState === "deleted") continue;
-    let coll = S.collections.find(c => c.slug === g.collSlug), adopt = false;
-    if (!coll) { // first save: reuse an existing collection with the group's name rather than making a second one
-      const same = S.collections.filter(c => collName(c) === (g.collName || g.name) && c.slug !== S.coll?.slug);
-      if (same.length === 1) { coll = same[0]; adopt = true; }
-    }
-    if (coll && coll.slug === S.coll?.slug) continue; // same as the main collection: main wins
-    plan.push({ group: g, slug: coll?.slug, name: coll ? collName(coll) : (g.collName || g.name), items: groupItems(g.id).items, create: !coll, adopt });
-  }
-  const last = S.layout.lastSaved || {};
-  for (const p of plan) {
-    const cur = S.collections.find(c => c.slug === p.slug);
-    p.edited = !!(cur && last[p.slug] && JSON.stringify((cur.items || []).map(String)) !== JSON.stringify(last[p.slug]));
-  }
-  return plan;
-}
-async function writeCollection(p) {
-  let slug = p.slug;
-  if (p.create) {
-    const c = await api("/dvr/collections/channels/new", { method: "POST", body: JSON.stringify({ name: p.name }) });
-    slug = c.slug; p.group.collSlug = slug; p.group.collName = p.name; delete p.group.collState;
-  }
-  if (p.adopt) { p.group.collSlug = slug; p.group.collName = p.name; delete p.group.collState; }
-  const fresh = await api(`/dvr/collections/channels/${encodeURIComponent(slug)}`).catch(() => S.collections.find(c => c.slug === slug) || {});
-  const res = await api(`/dvr/collections/channels/${encodeURIComponent(slug)}`, { method: "PUT", body: JSON.stringify({ ...fresh, items: p.items }) });
-  S.layout.lastSaved ||= {}; S.layout.lastSaved[slug] = p.items.map(String);
-  return res && res.slug ? res : { ...fresh, items: p.items };
 }
 async function createCollection(name) {
   const c = await api("/dvr/collections/channels/new", { method: "POST", body: JSON.stringify({ name }) });
@@ -1053,16 +949,15 @@ function renderChips() {
   ], anchor);
   $("#srcPick").onclick = e => { e.stopPropagation(); open(e.currentTarget); };
 }
-function renderPreview() {
-  const { items, sections } = buildItems(); let i = 0, h = `<p style="color:var(--dim);margin:6px 0">${items.length} channels will be written to <b>${esc(S.coll ? collName(S.coll) : "—")}</b>.</p>`;
-  for (const g of S.layout.groups.filter(g => ownCollFor(g.id))) {
-    const { rows } = groupItems(g.id);
-    h += `<p style="color:var(--dim);margin:10px 0 0">${saveToOf(g) === "both" ? "Also" : "+"} ${rows.length} in the separate collection <b>${esc(ownCollFor(g.id).collName)}</b></p>`;
-  }
-  for (const s of sections) {
-    if (!s.rows.length) continue;
+async function renderPreview() {
+  const plan = await savePlan(); const main = plan[0];
+  let i = 0, h = `<p style="color:var(--dim);margin:6px 0">${main.items.length} channels will be written to <b>${esc(S.coll ? collName(S.coll) : "—")}</b>.</p>`;
+  for (const p of plan.slice(1))
+    h += `<p style="color:var(--dim);margin:10px 0 0">${saveToOf(p.group) === "both" ? "Also" : "+"} ${p.items.length} in the separate collection <b>${esc(p.name)}</b></p>`;
+  for (const s of S.planSections) {
+    const rows = s.uids.map(u => S.channels.get(u)).filter(Boolean); if (!rows.length) continue;
     const g = S.layout.groups.find(g => g.id === s.gid);
-    h += `<div class="pv-group">${esc(g ? g.name : "Unsorted")}</div>` + s.rows.map(c => `<div class="pv-row"><span class="i">${++i}</span><span>${esc(c.number)} ${esc(c.name)}</span></div>`).join("");
+    h += `<div class="pv-group">${esc(g ? g.name : "Unsorted")}</div>` + rows.map(c => `<div class="pv-row"><span class="i">${++i}</span><span>${esc(c.number)} ${esc(c.name)}</span></div>`).join("");
   }
   $("#preview").innerHTML = h;
 }
@@ -1186,7 +1081,7 @@ document.addEventListener("click", e => { if (!e.target.closest("#menu") && !e.t
 function openColMenu(gid, anchor) {
   const g = S.layout.groups.find(g => g.id === gid);
   const items = [
-    ...SORTS.map(([k, label]) => ({ label: "Sort: " + label, run: () => { sortList(gid, k); afterSort(); } })),
+    ...SORTS.map(([k, label]) => ({ label: "Sort: " + label, run: () => sortGroups([gid], k).then(afterSort) })),
     { label: "Renumber rows 10, 20, 30…", run: () => { renumber(gid, true); persistLayout(); render(); } },
     { label: "Remove missing channels in this group", run: () => { const n = forgetMissing([...(S.layout.members[gid] || [])]); toast(n ? `Removed ${n} missing channel${n === 1 ? "" : "s"}` : "No missing channels here", "ok"); if (n) touch(); } },
     { label: "Select all in group", run: () => { (S.layout.members[gid] || []).filter(u => visible(S.channels.get(u))).forEach(u => S.selected.add(u)); render(); } },
@@ -1213,7 +1108,7 @@ function openColMenu(gid, anchor) {
   } else if (gid === UNSORTED) {
     items.push("-", { label: "Move all hidden channels → Excluded", run: () => { moveUids((S.layout.members[UNSORTED] || []).filter(u => S.channels.get(u).hidden), EXCLUDED); touch(); } });
   } else if (gid === EXCLUDED) {
-    items.push("-", { label: "Move all back to Unsorted", run: () => { moveUids([...(S.layout.members[EXCLUDED] || [])], UNSORTED); sortList(UNSORTED, "number"); touch(); } });
+    items.push("-", { label: "Move all back to Unsorted", run: () => { moveUids([...(S.layout.members[EXCLUDED] || [])], UNSORTED); touch(); sortGroups([UNSORTED], "number").then(render); } });
   }
   openMenu(items, anchor);
 }
@@ -1282,7 +1177,7 @@ $("#sourcesBtn").addEventListener("click", () => {
       if (mode === "dynamic") {
         let gid = row.querySelector(".dgroup").value;
         let fresh = false;
-        if (gid === "__new") { const before = S.layout.groups.length; gid = ensureGroup(devName(id)).id; fresh = S.layout.groups.length > before; }
+        if (gid === "__new") { const before = S.layout.groups.length; gid = groupNamed(devName(id)).id; fresh = S.layout.groups.length > before; }
         const prev = dyn[id] || {};
         nd[id] = { group: gid, sort: row.querySelector(".dsort").value };
         const g = S.layout.groups.find(g => g.id === gid);
@@ -1345,11 +1240,11 @@ $("#newColl").addEventListener("click", () => prompt2("New channel collection", 
 $("#saveBtn").addEventListener("click", async () => {
   try { S.collections = await api("/dvr/collections/channels"); } catch {}
   await engineOp("match"); if (S.deletedWarn) { render(); toast(S.deletedWarn, "err"); S.deletedWarn = null; }
-  const plan = savePlan();
+  const plan = await savePlan();
   const li = plan.map(p => `<li><b>${esc(p.name)}</b>: ${p.items.length} channels${p.main ? " (your grouped lineup)" : ` (group “${esc(p.group.name)}”)`}${p.create ? " · <i>will be created</i>" : ""}${p.adopt ? ` · <span style="color:var(--warn)">already exists in Channels; its channels will be replaced</span>` : ""}${p.edited ? ` · <span style="color:var(--warn)">edited in Channels since your last save; will be overwritten</span>` : ""}</li>`).join("");
   const anyEdited = plan.some(p => p.edited || p.adopt);
   confirm2("Save to Channels DVR", `This replaces the channel list of ${plan.length === 1 ? "this collection" : `these ${plan.length} collections`}:<ul style="margin:8px 0 0;padding-left:18px">${li}</ul>` +
-    (anyEdited ? `<p style="color:var(--warn)">The current contents of the marked collection${plan.filter(p => p.edited || p.adopt).length > 1 ? "s" : ""} will be lost.</p>` : ""), anyEdited ? "Overwrite and save" : "Save", () => saveToDVR(plan));
+    (anyEdited ? `<p style="color:var(--warn)">The current contents of the marked collection${plan.filter(p => p.edited || p.adopt).length > 1 ? "s" : ""} will be lost.</p>` : ""), anyEdited ? "Overwrite and save" : "Save", () => saveToDVR());
 });
 $("#previewBtn").addEventListener("click", () => { $("#drawer").classList.toggle("show"); renderPreview(); });
 $("#closeDrawer").addEventListener("click", () => $("#drawer").classList.remove("show"));
@@ -1408,40 +1303,11 @@ function arrangeGroupsDialog() {
 $("#arrangeBtn").addEventListener("click", () => arrangeGroupsDialog());
 // ---- Proposals: the rules suggest, you confirm. Nothing already placed moves without a preview.
 // A suggestion you untick is remembered (layout.declined[uid] = destination) and comes back unticked next time.
-function peekGroupId(type) {
-  const id = S.layout.typeGroups?.[type]; if (id && S.layout.groups.some(g => g.id === id)) return id;
-  return S.layout.groups.find(g => g.name.toLowerCase() === type.toLowerCase() || g.name.toLowerCase() === (TYPE_DEFAULT_NAMES[type] || type).toLowerCase())?.id || null;
-}
 const groupLabel = gid => gid === EXCLUDED ? "Excluded" : gid === UNSORTED ? "Unsorted" : (S.layout.groups.find(g => g.id === gid)?.name || "?");
-function insertByNumber(c, gid) {
-  const l = S.layout.members[gid] ||= [];
-  const before = isNumberSorted(l) ? l.find(x => numVal(S.channels.get(x).number) > numVal(c.number)) || null : null;
-  moveUids([c.uid], gid, before, false);
-}
-// Lower-priority copies among these channels go to Excluded (only these channels move; nothing else)
-function fileLowerCopies(uids) {
-  markDuplicates(); let n = 0; S.layout.dupMoved ||= {};
-  for (const u of uids) {
-    const c = S.channels.get(u), list = c && S.dupSetOf.get(u); if (!list) continue;
-    const k = keeperOf(list, true); if (k === c || groupOf(u) === EXCLUDED) continue;
-    moveUids([u], EXCLUDED, null, false); S.layout.dupMoved[u] = k.uid; n++;
-  }
-  return n;
-}
-// Build suggestions for these channels: where the rules would put each one, if that's somewhere else.
-function proposeFor(uids, asIs = false) {
-  markDuplicates(); const items = [];
-  for (const u of uids) {
-    const c = S.channels.get(u); if (!c || c.missing || isDyn(c) || srcOff(c) || c.stackOf) continue;
-    const from = groupOf(u), list = S.dupSetOf.get(u);
-    if (list) { const k = keeperOf(list, true);
-      if (k !== c && from !== EXCLUDED) { items.push({ c, from, key: "__excluded", to: "Excluded", why: `duplicate of ${k.source}'s copy (higher priority)`, apply: () => { moveUids([u], EXCLUDED, null, false); (S.layout.dupMoved ||= {})[u] = k.uid; } }); continue; }
-      if (k !== c) continue; }
-    const t = guessType(c, asIs); if (!t) continue;
-    const gid = peekGroupId(t); if (gid === from) continue;
-    items.push({ c, from, key: t, to: gid ? groupLabel(gid) : `${TYPE_DEFAULT_NAMES[t] || t} (new group)`, why: c.why, apply: () => insertByNumber(c, ensureGroup(t).id) });
-  }
-  return items;
+// Suggestions come from the server (Lineup.propose): [{uid, from, key, to, why, do}]
+async function proposals(body) {
+  const r = await engineOp("propose", body);
+  return (r.items || []).map(it => ({ ...it, c: S.channels.get(it.uid) })).filter(it => it.c);
 }
 function proposalDialog(title, intro, items, doneMsg) {
   if (!items.length) return toast(`${title}: nothing to change. Everything already matches the rules.`, "ok");
@@ -1454,11 +1320,12 @@ function proposalDialog(title, intro, items, doneMsg) {
   modal(`<h3>${esc(title)}</h3><p>${intro} Untick anything that should stay where it is.${nDec ? ` ${nDec} suggestion${nDec === 1 ? " you declined before is" : "s you declined before are"} unticked.` : ""}</p>
     <div class="setbtns" style="margin:0 0 8px"><button type="button" id="pAll">Tick all</button><button type="button" id="pNone">Untick all</button><span class="k" id="pCount" style="align-self:center"></span></div>
     <div class="scroll">${rows}</div><div class="row"><button data-cancel>Cancel</button><button class="primary" data-ok>Apply</button></div>`, () => {
-    const boxes = [...$("#modal").querySelectorAll("input[data-i]")]; let moved = 0, kept = 0;
-    S.layout.declined ||= {};
-    for (const b of boxes) { const it = items[+b.dataset.i];
-      if (b.checked) { it.apply(); delete S.layout.declined[it.c.uid]; moved++; } else { S.layout.declined[it.c.uid] = it.key; kept++; } }
-    touch(); toast(`${doneMsg(moved)}${kept ? ` · ${kept} left where ${kept === 1 ? "it is" : "they are"}` : ""}.`, "ok");
+    const boxes = [...$("#modal").querySelectorAll("input[data-i]")], strip = ({ c, ...it }) => it;
+    const ticked = boxes.filter(b => b.checked).map(b => strip(items[+b.dataset.i])), unticked = boxes.filter(b => !b.checked).map(b => strip(items[+b.dataset.i]));
+    engineOp("apply", { ticked, unticked }).then(() => {
+      touch(); const kept = unticked.length;
+      toast(`${doneMsg(ticked.length)}${kept ? ` · ${kept} left where ${kept === 1 ? "it is" : "they are"}` : ""}.`, "ok");
+    }).catch(e => toast(e.message, "err"));
   }, true);
   const count = () => { if (!$("#pCount")) return; const n = [...$("#modal").querySelectorAll("input[data-i]")].filter(b => b.checked).length; $("#pCount").textContent = `${n} of ${items.length} ticked`; $("#modal [data-ok]").textContent = `Move ${n}`; };
   $("#pAll").onclick = () => { $("#modal").querySelectorAll("input[data-i]").forEach(b => b.checked = true); count(); };
@@ -1467,27 +1334,20 @@ function proposalDialog(title, intro, items, doneMsg) {
 }
 async function refileGroup(g) {
   if (guidePromise) await guidePromise;
-  proposalDialog(`Re-file “${g.name}”`, "These channels match a different group.", proposeFor([...(S.layout.members[g.id] || [])]), n => `Moved ${n} out of “${g.name}”`);
+  proposalDialog(`Re-file “${g.name}”`, "These channels match a different group.", await proposals({ uids: [...(S.layout.members[g.id] || [])] }), n => `Moved ${n} out of “${g.name}”`);
 }
 async function autoGroup(asIs = false) {
   if (guidePromise) { toast("Waiting for guide data…"); await guidePromise; }
   proposalDialog("Auto-file Unsorted", asIs ? "Using playlist group names as-is, where they exist." : "Where the rules would put each unsorted channel.",
-    proposeFor([...(S.layout.members[UNSORTED] || [])], asIs), n => `Filed ${n} channel${n === 1 ? "" : "s"}`);
+    await proposals({ uids: [...(S.layout.members[UNSORTED] || [])], asIs }), n => `Filed ${n} channel${n === 1 ? "" : "s"}`);
 }
 async function refileAll() {
   if (guidePromise) await guidePromise;
   const uids = [UNSORTED, ...S.layout.groups.map(g => g.id)].flatMap(g => S.layout.members[g] || []);
-  proposalDialog("Re-file every channel", "Every channel the current rules would put somewhere else.", proposeFor(uids), n => `Moved ${n} channel${n === 1 ? "" : "s"}`);
+  proposalDialog("Re-file every channel", "Every channel the current rules would put somewhere else.", await proposals({ uids }), n => `Moved ${n} channel${n === 1 ? "" : "s"}`);
 }
-function resolveDupsDialog() {
-  markDuplicates(); const items = [], seen = new Set();
-  for (const list of S.dupSetOf.values()) {
-    if (seen.has(list)) continue; seen.add(list);
-    const k = keeperOf(list, true);
-    for (const c of list) if (c !== k && groupOf(c.uid) !== EXCLUDED)
-      items.push({ c, from: groupOf(c.uid), key: "__excluded", to: "Excluded", why: `keep ${k.source}'s copy (${k.number}) instead${groupOf(k.uid) === EXCLUDED ? ", which takes this one's place" : ""}`,
-        apply: () => { applyDupSet(list, k); S.layout.dupKeep = [...new Set([...(S.layout.dupKeep || []).filter(u => !list.some(x => x.uid === u)), k.uid])]; } });
-  }
+async function resolveDupsDialog() {
+  const items = await proposals({ dups: true });
   proposalDialog("Resolve duplicates", `For each channel on several sources, keep the copy from the highest-priority source (${esc(S.priorityFrom)}) and exclude the others.`, items, n => `Excluded ${n} duplicate cop${n === 1 ? "y" : "ies"}`);
 }
 
@@ -1496,8 +1356,8 @@ const TOOL_ITEMS = () => [
   { label: "Import layout (.json)", run: () => $("#fileIn").click() },
   { label: "Auto-group unsorted using M3U group names as-is", run: () => autoGroup(true) },
   { label: "Resolve duplicates by source priority…", run: () => resolveDupsDialog() },
-  { label: "Managed collections…", run: () => {
-      const plan = savePlan();
+  { label: "Managed collections…", run: async () => {
+      const plan = await savePlan();
       const rows = [`<li><b>${esc(mainName())}</b>: main lineup, ${plan[0].items.length} channels${plan[0].edited ? ` · <span style="color:var(--warn)">edited in Channels since last save</span>` : ""}</li>`];
       for (const g of S.layout.groups) {
         if (saveToOf(g) === "main" && !g.collSlug) continue;
@@ -1505,7 +1365,7 @@ const TOOL_ITEMS = () => [
         const status = g.collState === "deleted" ? `<span style="color:var(--warn)">deleted in Channels; not being saved</span>`
           : saveToOf(g) === "main" ? "no longer saved separately (collection left on the DVR)"
           : p?.create ? "will be created on next save" : p?.adopt ? "existing collection with this name will be used on next save" : p?.edited ? `<span style="color:var(--warn)">edited in Channels since last save</span>` : "OK";
-        rows.push(`<li><b>${esc(g.collName || g.name)}</b>: group “${esc(g.name)}”, ${saveToOf(g) === "both" ? "also in the main lineup" : saveToOf(g) === "own" ? "separate only" : "main only"}, ${groupItems(g.id).items.length} channels · ${status}</li>`);
+        rows.push(`<li><b>${esc(g.collName || g.name)}</b>: group “${esc(g.name)}”, ${saveToOf(g) === "both" ? "also in the main lineup" : saveToOf(g) === "own" ? "separate only" : "main only"}, ${(p?.items.length ?? 0)} channels · ${status}</li>`);
       }
       modal(`<h3>Managed Collections</h3><p>Collections this sorter writes when you save. It never deletes a collection; remove one in Channels if you don't want it.</p><div class="scroll"><ul style="padding-left:18px">${rows.join("")}</ul></div><div class="row"><button data-cancel>Close</button><button class="primary" data-ok>OK</button></div>`, () => {}, true);
     } },
@@ -1516,7 +1376,7 @@ const TOOL_ITEMS = () => [
       S.layout.refM3U || "", "Use", v => { S.layout.refM3U = v; persistLayout(); if (v) loadRefM3U(v); }) },
   "-",
   { label: "Arrange groups…", run: () => arrangeGroupsDialog() },
-  { label: "Sort every group by…", run: () => openMenu(SORTS.map(([k, label]) => ({ label, run: () => { S.layout.groups.forEach(g => sortList(g.id, k)); afterSort(); } })), $("#moreBtn")) },
+  { label: "Sort every group by…", run: () => openMenu(SORTS.map(([k, label]) => ({ label, run: () => sortGroups(S.layout.groups.map(g => g.id), k).then(afterSort) })), $("#moreBtn")) },
   { label: "Remove empty groups", run: () => { S.layout.groups = S.layout.groups.filter(g => (S.layout.members[g.id] || []).length); touch(); } },
   "-",
   { label: "Remove missing channels…", run: () => {
@@ -1579,11 +1439,7 @@ function moveSelEdge(top) {
   afterSort();
 }
 $("#toTop").addEventListener("click", () => moveSelEdge(true));
-function peekGroupName(type) {
-  const id = S.layout.typeGroups?.[type]; const g = (id && S.layout.groups.find(g => g.id === id))
-    || S.layout.groups.find(g => g.name.toLowerCase() === type.toLowerCase() || g.name.toLowerCase() === (TYPE_DEFAULT_NAMES[type] || type).toLowerCase());
-  return g ? g.name : `${TYPE_DEFAULT_NAMES[type] || type} (new group)`;
-}
+const peekGroupName = type => S.typeNames?.[type] || `${type} (new group)`; // from the server (Lineup.page_json)
 function autoFilePreview(uids) {
   const counts = new Map(); let none = 0;
   for (const u of uids) { const c = S.channels.get(u); if (!c || c.missing || isDyn(c)) continue; const t = guessType(c); if (!t) { none++; continue; }
@@ -1595,17 +1451,8 @@ function autoFilePreview(uids) {
 // "File these for me": run the rules on just the selection (an explicit, single action, so no preview)
 $("#autoSel").addEventListener("click", async () => {
   if (guidePromise) await guidePromise;
-  const moved = [], none = [];
-  for (const u of [...S.selected]) {
-    const c = S.channels.get(u); if (!c || c.missing || isDyn(c)) continue;
-    const t = guessType(c); if (!t) { none.push(c.name); continue; }
-    const d = ensureGroup(t), l = S.layout.members[d.id] ||= [];
-    if (groupOf(u) === d.id) continue;
-    const before = isNumberSorted(l) ? l.find(x => numVal(S.channels.get(x).number) > numVal(c.number)) || null : null;
-    moveUids([u], d.id, before, false); moved.push(`${c.name} → ${d.name}`);
-  }
-  fileLowerCopies([...S.selected]); S.selected.clear(); touch();
-  toast((moved.length ? `Filed ${moved.length}: ${fmtList(moved, 4)}` : "Nothing needed to move") + (none.length ? ` · no match for ${fmtList(none)}` : ""), "ok");
+  const r = await engineOp("file-selected", { uids: [...S.selected] }); S.selected.clear(); touch();
+  toast((r.moved.length ? `Filed ${r.moved.length}: ${fmtList(r.moved, 4)}` : "Nothing needed to move") + (r.none.length ? ` · no match for ${fmtList(r.none)}` : ""), "ok");
 });
 $("#toBottom").addEventListener("click", () => moveSelEdge(false));
 function setNumberMode(on) {
@@ -1618,9 +1465,9 @@ function setNumberMode(on) {
   if (on) toast("Type a number on any row (decimals are fine, e.g. 15 goes between 10 and 20), then Sort by my numbers. Enter moves down.", "ok");
 }
 $("#numMode").addEventListener("click", () => setNumberMode(!S.numberMode));
-$("#applyNums").addEventListener("click", () => {
+$("#applyNums").addEventListener("click", async () => {
   const bad = [...document.querySelectorAll(".ord.bad")].length;
-  allGids().forEach(g => sortList(g, "mine")); touch();
+  await sortGroups(allGids(), "mine"); touch();
   toast(`Re-ordered by your numbers.${bad ? ` ${bad} row${bad === 1 ? "" : "s"} without a valid number went to the end of ${bad === 1 ? "its" : "their"} group.` : ""}`, "ok");
 });
 $("#board").addEventListener("input", e => {
@@ -2831,9 +2678,221 @@ class Lineup:
             before = next((x for x in l if num_val(self.number_of(x)) > num_val(self.ch[uid]["number"])), None)
         self.move([uid], gid, before)
 
+    # --- duplicates: which copy stays
+    def keeper_of(self, lst):
+        keep = set(self.L.get("dupKeep") or [])
+        return next((c for c in lst if c["uid"] in keep), lst[0])
+
+    def locate(self, uid):
+        for g, l in self.L["members"].items():
+            if uid in l:
+                return g, l.index(uid)
+        return UNSORTED, -1
+
+    def apply_dup_set(self, lst, keeper):
+        """Keep one copy in the lineup and move the others to Excluded; the keeper takes the best existing spot."""
+        moved_map = self.L.setdefault("dupMoved", {})
+        in_lineup = lambda c: self.locate(c["uid"])[0] != EXCLUDED
+        others = [c for c in lst if c is not keeper]
+        if not in_lineup(keeper):
+            spot = next((c for c in others if in_lineup(c)), None)
+            if spot:
+                for l in self.L["members"].values():
+                    if keeper["uid"] in l:
+                        l.remove(keeper["uid"])
+                g, i = self.locate(spot["uid"])
+                self.L["members"][g].insert(i, keeper["uid"])
+        moved_map.pop(keeper["uid"], None)
+        moved = [c for c in others if in_lineup(c)]
+        if moved:
+            self.move([c["uid"] for c in moved], EXCLUDED)
+        for c in others:
+            if self.locate(c["uid"])[0] == EXCLUDED:
+                moved_map[c["uid"]] = keeper["uid"]
+        return len(moved)
+
+    def keep_copy(self, uid):
+        """Keep this copy of a duplicated channel (dup dialog → Keep this one)."""
+        self.mark_dups()
+        lst = self.dup_set.get(uid)
+        if not lst:
+            return 0
+        self.L["dupKeep"] = [u for u in (self.L.get("dupKeep") or []) if u not in {c["uid"] for c in lst}] + [uid]
+        return self.apply_dup_set(lst, self.ch[uid])
+
+    # --- proposals: the rules suggest, you confirm (layout.declined[uid] = the suggestion you unticked)
+    def peek_group_id(self, typ):
+        gid = (self.L.get("typeGroups") or {}).get(typ)
+        if gid and any(g["id"] == gid for g in self.L["groups"]):
+            return gid
+        want = TYPE_DEFAULT_NAMES.get(typ, typ).lower()
+        return next((g["id"] for g in self.L["groups"] if g["name"].lower() in (typ.lower(), want)), None)
+
+    def group_label(self, gid):
+        return {EXCLUDED: "Excluded", UNSORTED: "Unsorted"}.get(gid) or next((g["name"] for g in self.L["groups"] if g["id"] == gid), "?")
+
+    def propose(self, uids, as_is=False):
+        """Where the rules would put each of these channels, if that's somewhere else."""
+        self.mark_dups()
+        out = []
+        for u in uids:
+            c = self.ch.get(u)
+            if not c or c.get("missing") or self.dyn_cfg(c["deviceId"]) or self.src_off(c) or c.get("stackOf"):
+                continue
+            frm, lst = self.group_of(u), self.dup_set.get(u)
+            if lst:
+                k = self.keeper_of(lst)
+                if k is not c and frm != EXCLUDED:
+                    out.append({"uid": u, "from": frm, "key": EXCLUDED, "to": "Excluded", "why": f"duplicate of {k['source']}'s copy (higher priority)",
+                                "do": {"exclude": k["uid"]}})
+                    continue
+                if k is not c:
+                    continue
+            r = c.get("guessAsIs" if as_is else "guess")
+            if not r:
+                continue
+            gid = self.peek_group_id(r[0])
+            if gid == frm:
+                continue
+            out.append({"uid": u, "from": frm, "key": r[0], "to": self.group_label(gid) if gid else f"{TYPE_DEFAULT_NAMES.get(r[0], r[0])} (new group)",
+                        "why": r[1], "do": {"type": r[0]}})
+        return out
+
+    def propose_dups(self):
+        """Resolve duplicates: keep the copy from the highest-priority source, exclude the others."""
+        self.mark_dups()
+        out, seen = [], set()
+        for lst in self.dup_set.values():
+            if id(lst) in seen:
+                continue
+            seen.add(id(lst))
+            k = self.keeper_of(lst)
+            for c in lst:
+                if c is not k and self.group_of(c["uid"]) != EXCLUDED:
+                    why = f"keep {k['source']}'s copy ({k['number']}) instead" + (", which takes this one's place" if self.group_of(k["uid"]) == EXCLUDED else "")
+                    out.append({"uid": c["uid"], "from": self.group_of(c["uid"]), "key": EXCLUDED, "to": "Excluded", "why": why,
+                                "do": {"dupset": [x["uid"] for x in lst], "keeper": k["uid"]}})
+        return out
+
+    def apply(self, ticked, unticked):
+        """Apply the suggestions left ticked; remember the unticked ones so they come back unticked."""
+        dec = self.L.setdefault("declined", {})
+        for it in ticked:
+            u, do = it["uid"], it.get("do") or {}
+            if u not in self.ch:
+                continue
+            if "type" in do:
+                self.insert_by_number(u, self.ensure_group(do["type"])["id"])
+            elif "exclude" in do:
+                self.move([u], EXCLUDED)
+                self.L.setdefault("dupMoved", {})[u] = do["exclude"]
+            elif "dupset" in do:
+                lst = [self.ch[x] for x in do["dupset"] if x in self.ch]
+                k = self.ch.get(do["keeper"])
+                if k and lst:
+                    self.apply_dup_set(lst, k)
+                    self.L["dupKeep"] = [x for x in (self.L.get("dupKeep") or []) if x not in do["dupset"]] + [k["uid"]]
+            dec.pop(u, None)
+        for it in unticked:
+            dec[it["uid"]] = it["key"]
+        return len(ticked)
+
+    def file_selected(self, uids):
+        """“File these for me”: run the rules on just these channels (an explicit action, so no preview)."""
+        moved, none = [], []
+        for u in uids:
+            c = self.ch.get(u)
+            if not c or c.get("missing") or self.dyn_cfg(c["deviceId"]):
+                continue
+            r = c.get("guess")
+            if not r:
+                none.append(c["name"]); continue
+            g = self.ensure_group(r[0])
+            if self.group_of(u) == g["id"]:
+                continue
+            self.insert_by_number(u, g["id"])
+            moved.append(f"{c['name']} → {g['name']}")
+        self.file_lower_copies(uids)
+        return moved, none
+
+    # --- saving
+    def items_of(self, gids):
+        """The collection items for these groups, in order: each channel once (by the string the collection
+        already uses for it), sources you excluded left out. Also returns the uids per group (for Preview)."""
+        items, used, sections = [], set(), []
+        excl = set(self.L.get("excludedSources") or [])
+        for gid in gids:
+            rows = []
+            for uid in self.L["members"].get(gid, []):
+                if uid.split("|")[0] in excl:
+                    continue
+                key = self.key_override.get(uid) or self.key_of(uid)[0]
+                if key in used:
+                    continue
+                used.add(key); items.append(key); rows.append(uid)
+            sections.append({"gid": gid, "uids": rows})
+        return items, sections
+
+    def plan(self):
+        """What a save writes: the main collection, then each group saved separately.
+        [{main, gid, slug, name, items, create, adopt, edited}] plus the main collection's sections."""
+        L, colls = self.L, self.load_collections()
+        main = self.main_collection()
+        self.match_collection()
+        gids = [g["id"] for g in L["groups"] if (g.get("saveTo") or "main") != "own"]
+        if L.get("includeUnsorted") is not False:
+            gids.append(UNSORTED)
+        items, sections = self.items_of(gids)
+        plan = [{"main": True, "gid": None, "slug": (main or {}).get("slug"), "name": coll_name(main) if main else "the main collection", "items": items}]
+        for g in L["groups"]:
+            if (g.get("saveTo") or "main") == "main" or g.get("collState") == "deleted":
+                continue
+            coll = next((c for c in colls if c.get("slug") == g.get("collSlug")), None)
+            adopt = False
+            if not coll:  # first save: reuse an existing collection with the group's name rather than making a second
+                same = [c for c in colls if coll_name(c) == (g.get("collName") or g["name"]) and c.get("slug") != (main or {}).get("slug")]
+                if len(same) == 1:
+                    coll, adopt = same[0], True
+            if coll and main and coll.get("slug") == main.get("slug"):
+                continue  # same as the main collection: main wins
+            plan.append({"main": False, "gid": g["id"], "slug": (coll or {}).get("slug"), "name": coll_name(coll) if coll else (g.get("collName") or g["name"]),
+                         "items": self.items_of([g["id"]])[0], "create": not coll, "adopt": adopt})
+        last = L.get("lastSaved") or {}
+        for p in plan:
+            cur = next((c for c in colls if c.get("slug") == p["slug"]), None)
+            p["current"] = [_jstr(x) for x in (cur or {}).get("items") or []] if cur else None
+            p["edited"] = bool(cur and p["slug"] in last and p["current"] != last[p["slug"]])
+        return plan, sections
+
+    def write(self, p):
+        """Write one plan entry to the DVR: create or adopt the collection if needed, replace only its items."""
+        slug = p["slug"]
+        g = next((g for g in self.L["groups"] if g["id"] == p.get("gid")), None)
+        if p.get("create"):
+            req = urllib.request.Request(self.dvr + "/dvr/collections/channels/new", data=json.dumps({"name": p["name"]}).encode(),
+                                         method="POST", headers={"Content-Type": "application/json"})
+            with _urlopen(req, 30) as r:
+                slug = json.loads(r.read() or b"{}").get("slug")
+        if g is not None and (p.get("create") or p.get("adopt")):
+            g["collSlug"], g["collName"] = slug, p["name"]
+            g.pop("collState", None)
+        try:
+            fresh = self.get(f"/dvr/collections/channels/{urllib.parse.quote(slug)}") or {}
+        except Exception:
+            fresh = next((c for c in self.load_collections() if c.get("slug") == slug), {})
+        self.put(f"/dvr/collections/channels/{urllib.parse.quote(slug)}", dict(fresh, items=p["items"]))
+        self.L.setdefault("lastSaved", {})[slug] = [_jstr(x) for x in p["items"]]
+        return slug
+
     def page_json(self):
         """What the page needs after a layout operation."""
-        return {"layout": self.L, "missing": list(self.missing.values()), "keyOverride": self.key_override}
+        types = {r[0] for r in TYPE_RULES} | {r[0] for r in GENRE_RULES} | {"Locals"} | \
+            {c["guess"][0] for c in self.ch.values() if c.get("guess")} | {c["guessAsIs"][0] for c in self.ch.values() if c.get("guessAsIs")}
+        type_names = {}
+        for t in types:  # which group each category files into, for the page's labels
+            gid = self.peek_group_id(t)
+            type_names[t] = self.group_label(gid) if gid else f"{TYPE_DEFAULT_NAMES.get(t, t)} (new group)"
+        return {"layout": self.L, "missing": list(self.missing.values()), "keyOverride": self.key_override, "typeNames": type_names}
 
     def commit(self, rev0=None):
         """Write the layout, unless the page or an update changed it since it was read (rev0)."""
@@ -2981,83 +3040,34 @@ class Lineup:
         return n
 
     # --- the run
-    def items_for(self, gids, override):
-        items, used = [], set()
-        for gid in gids:
-            for uid in self.L["members"].get(gid, []):
-                dev = uid.split("|")[0]
-                if dev in (self.L.get("excludedSources") or []):
-                    continue
-                key = override.get(uid) or self.key_of(uid)[0]
-                if key in used:
-                    continue
-                used.add(key)
-                items.append(key)
-        return items
-
     def save_collections(self):
+        """The scheduled update's save: the same plan as Save in the app, written only where that's safe."""
         L = self.L
         if L.get("unsaved"):
             self.log["skipped"].append("you have unsaved changes in the app, so nothing was saved to the DVR (Save there when you're ready)")
             return
-        colls = self.get("/dvr/collections/channels") or []
-        name_of = lambda c: c.get("name") or c.get("title") or c.get("slug")
-        main = next((c for c in colls if c.get("slug") == L.get("collection")), None)
-        if not main and L.get("collectionName"):
-            same = [c for c in colls if name_of(c) == L["collectionName"]]
-            main = same[0] if len(same) == 1 else None
-        if not main:
+        if not self.main_collection():
             self.log["skipped"].append("no collection is chosen in the app yet" if not L.get("collection")
                                        else "the collection you save to isn't on the DVR any more; open the app to pick one")
-        # the exact item strings the main collection already uses (matchCollection in the page)
-        self.match_collection()
-        override = self.key_override
-        by_key, by_alt = {}, {}
-        for u in list(self.ch) + [u for u in L["known"] if u not in self.ch]:
-            k, alts = self.key_of(u)
-            by_key.setdefault(k, u)
-            for a in alts:
-                by_alt.setdefault(a, u)
-        for k in (main or {}).get("items") or []:
-            k = _jstr(k)
-            u = by_key.get(k) or by_alt.get(k)
-            if u and u not in override:
-                override[u] = k
-        plan = []
-        if main:
-            gids = [g["id"] for g in L["groups"] if (g.get("saveTo") or "main") != "own"]
-            if L.get("includeUnsorted") is not False:
-                gids.append(UNSORTED)
-            plan.append((main, self.items_for(gids, override)))
-        for g in L["groups"]:
-            if (g.get("saveTo") or "main") == "main" or g.get("collState") == "deleted":
+        plan, _ = self.plan()
+        last = L.get("lastSaved") or {}
+        for p in plan:
+            if p["main"] and not p["slug"]:
                 continue
-            coll = next((c for c in colls if c.get("slug") == g.get("collSlug")), None)
-            if not coll:
-                self.log["skipped"].append(f"“{g.get('collName') or g['name']}” has no collection on the DVR yet (Save once in the app)")
+            if p.get("create") or p.get("adopt"):
+                self.log["skipped"].append(f"“{p['name']}” has no collection on the DVR yet (Save once in the app)")
                 continue
-            if main and coll.get("slug") == main.get("slug"):
+            if p["slug"] not in last:
+                self.log["skipped"].append(f"“{p['name']}” hasn't been saved from the app yet")
                 continue
-            plan.append((coll, self.items_for([g["id"]], override)))
-        last = L.setdefault("lastSaved", {})
-        for coll, items in plan:
-            slug, name = coll["slug"], name_of(coll)
-            try:
-                fresh = self.get(f"/dvr/collections/channels/{urllib.parse.quote(slug)}") or coll
-            except Exception:
-                fresh = coll
-            cur = [_jstr(x) for x in fresh.get("items") or []]
-            if slug not in last:
-                self.log["skipped"].append(f"“{name}” hasn't been saved from the app yet")
+            if p["edited"]:
+                self.log["skipped"].append(f"“{p['name']}” was changed in Channels since the app last saved it, so it wasn't overwritten")
                 continue
-            if cur != last[slug]:
-                self.log["skipped"].append(f"“{name}” was changed in Channels since the app last saved it, so it wasn't overwritten")
+            if p["items"] == p["current"]:
                 continue
-            if items == cur:
-                continue
-            self.put(f"/dvr/collections/channels/{urllib.parse.quote(slug)}", dict(fresh, items=items))
-            last[slug] = items
-            self.log["saved"].append({"name": name, "items": len(items), "added": len(set(items) - set(cur)), "removed": len(set(cur) - set(items))})
+            cur = p["current"] or []
+            self.write(p)
+            self.log["saved"].append({"name": p["name"], "items": len(p["items"]), "added": len(set(p["items"]) - set(cur)), "removed": len(set(cur) - set(p["items"]))})
 
     def summary(self):
         lg, parts = self.log, []
@@ -3214,6 +3224,8 @@ class Handler(BaseHTTPRequestHandler):
             super().log_message(fmt, *args)
 
     # --- helpers ---------------------------------------------------------
+    LAYOUT_OPS = ("open", "file-new", "match", "reset", "propose", "apply", "keep", "file-selected", "sort", "plan", "save")
+
     def _engine(self, op, method):
         """The page's view of the channels (see Snapshot in the update section)."""
         q = urllib.parse.parse_qs(urllib.parse.urlsplit(self.path).query)
@@ -3232,27 +3244,57 @@ class Handler(BaseHTTPRequestHandler):
             entries = parse_m3u((self._body() or b"").decode("utf-8", "replace"))
             matched, with_group = snap.import_m3u(entries)
             return self._send(200, json.dumps({"entries": len(entries), "matched": matched, "withGroup": with_group, "channels": snap.derived_json()}))
-        if op in ("open", "file-new", "match", "reset") and method == "POST":  # layout operations: read the file, change, write back
+        if op in self.LAYOUT_OPS and method == "POST":  # layout operations: read the file, change it, write it back
             body = json.loads(self._body() or b"{}") or {}
             with _layout_lock:
-                lu = Lineup(snap, read_layout())
-                extra = {}
+                lu, extra, write = Lineup(snap, read_layout()), {}, True
                 if op == "reset":  # default groups, everything back in Unsorted; keeps the collection and the snapshot
                     old = lu.L
                     lu = Lineup(snap, dict(new_layout(), **{k: old[k] for k in ("collection", "collectionName", "known", "knownInfo", "rev") if k in old}))
-                    op = "open"
-                if op == "open":  # page load: new and missing channels, event sources, the collection's items
+                if op in ("open", "reset"):  # page load: new and missing channels, event sources, the collection's items
                     lu.open()
                     extra = {"arrived": lu.just_arrived, "removed": lu.removed, "removedNames": lu.removed_names,
                              "offlineKept": lu.offline_kept, "deleted": lu.notices.get("deleted") or []}
-                elif op == "file-new":  # once guide data is in: file the channels that just arrived
+                else:
                     lu.attach()
+                    lu.match_collection()
+                if op == "file-new":  # once guide data is in: file the channels that just arrived
                     extra = {"placed": lu.file_new(body.get("uids") or [])}
-                else:  # the collection to save into changed (or the DVR's list of collections did)
-                    lu.attach()
+                elif op == "match":  # the collection to save into changed (or the DVR's list of collections did)
                     extra = {"deleted": lu.reconcile_managed()}
                     lu.match_collection()
-                write_layout(lu.L)
+                elif op == "propose":  # {uids, asIs} or {dups: true}: suggested moves, nothing changes yet
+                    extra, write = {"items": lu.propose_dups() if body.get("dups") else lu.propose(body.get("uids") or [], bool(body.get("asIs")))}, False
+                elif op == "apply":  # {ticked: [...], unticked: [...]} from propose
+                    extra = {"moved": lu.apply(body.get("ticked") or [], body.get("unticked") or [])}
+                elif op == "keep":  # {uid}: keep this copy of a duplicated channel
+                    extra = {"moved": lu.keep_copy(body.get("uid"))}
+                elif op == "file-selected":  # {uids}
+                    moved, none = lu.file_selected(body.get("uids") or [])
+                    extra = {"moved": moved, "none": none}
+                elif op == "sort":  # {gids, by}
+                    for gid in body.get("gids") or []:
+                        lu.sort_list(gid, body.get("by") or "number")
+                elif op == "plan":  # what Save would write (for the confirmation and Preview)
+                    plan, sections = lu.plan()
+                    extra, write = {"plan": plan, "sections": sections}, False
+                elif op == "save":  # write every collection in the plan
+                    plan, _ = lu.plan()
+                    done, err = [], None
+                    if not plan[0]["slug"]:
+                        err = "Pick or create a collection first"
+                    else:
+                        for p in plan:
+                            try:
+                                lu.write(p); done.append({"name": p["name"], "items": len(p["items"])})
+                            except Exception as e:
+                                err = f"{p['name']}: {e}"; break
+                    if not err:
+                        lu.L["unsaved"] = False
+                    lu.collections = None
+                    extra = {"done": done, "error": err, "collections": lu.load_collections()}
+                if write:
+                    write_layout(lu.L)
             return self._send(200, json.dumps(dict(lu.page_json(), **extra)))
         if op == "analyze" and method == "POST":  # stacks and duplicate sets, for the given settings
             L = json.loads(self._body() or b"{}") or {}

@@ -22,7 +22,7 @@ with sync_playwright() as p:
     # dynamic event source in its own collection, then a first save from the app
     pg.evaluate("""async () => { await guidePromise; S.layout.dynamicSources = {"M3U-Events": {sort: "name"}}; await reapplyLayout();
         const g = S.layout.groups.find(g => g.id === S.layout.dynamicSources["M3U-Events"].group); g.saveTo = "own"; S.dirty = true;
-        await saveToDVR(savePlan()); await flushLayout(); }""")
+        await saveToDVR(); await flushLayout(); }""")
     pg.wait_for_timeout(500)
     ok(lay().get("unsaved") is False and "rev" in lay(), f"page persisted unsaved=false and rev ({lay().get('rev')})")
     n0 = puts(); r = req("POST", B + "/local/update")

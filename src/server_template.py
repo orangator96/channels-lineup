@@ -298,6 +298,8 @@ class Handler(BaseHTTPRequestHandler):
             super().log_message(fmt, *args)
 
     # --- helpers ---------------------------------------------------------
+    LAYOUT_OPS = ("open", "file-new", "match", "reset", "propose", "apply", "keep", "file-selected", "sort", "plan", "save")
+
     def _engine(self, op, method):
         """The page's view of the channels (see Snapshot in the update section)."""
         q = urllib.parse.parse_qs(urllib.parse.urlsplit(self.path).query)
@@ -316,27 +318,57 @@ class Handler(BaseHTTPRequestHandler):
             entries = parse_m3u((self._body() or b"").decode("utf-8", "replace"))
             matched, with_group = snap.import_m3u(entries)
             return self._send(200, json.dumps({"entries": len(entries), "matched": matched, "withGroup": with_group, "channels": snap.derived_json()}))
-        if op in ("open", "file-new", "match", "reset") and method == "POST":  # layout operations: read the file, change, write back
+        if op in self.LAYOUT_OPS and method == "POST":  # layout operations: read the file, change it, write it back
             body = json.loads(self._body() or b"{}") or {}
             with _layout_lock:
-                lu = Lineup(snap, read_layout())
-                extra = {}
+                lu, extra, write = Lineup(snap, read_layout()), {}, True
                 if op == "reset":  # default groups, everything back in Unsorted; keeps the collection and the snapshot
                     old = lu.L
                     lu = Lineup(snap, dict(new_layout(), **{k: old[k] for k in ("collection", "collectionName", "known", "knownInfo", "rev") if k in old}))
-                    op = "open"
-                if op == "open":  # page load: new and missing channels, event sources, the collection's items
+                if op in ("open", "reset"):  # page load: new and missing channels, event sources, the collection's items
                     lu.open()
                     extra = {"arrived": lu.just_arrived, "removed": lu.removed, "removedNames": lu.removed_names,
                              "offlineKept": lu.offline_kept, "deleted": lu.notices.get("deleted") or []}
-                elif op == "file-new":  # once guide data is in: file the channels that just arrived
+                else:
                     lu.attach()
+                    lu.match_collection()
+                if op == "file-new":  # once guide data is in: file the channels that just arrived
                     extra = {"placed": lu.file_new(body.get("uids") or [])}
-                else:  # the collection to save into changed (or the DVR's list of collections did)
-                    lu.attach()
+                elif op == "match":  # the collection to save into changed (or the DVR's list of collections did)
                     extra = {"deleted": lu.reconcile_managed()}
                     lu.match_collection()
-                write_layout(lu.L)
+                elif op == "propose":  # {uids, asIs} or {dups: true}: suggested moves, nothing changes yet
+                    extra, write = {"items": lu.propose_dups() if body.get("dups") else lu.propose(body.get("uids") or [], bool(body.get("asIs")))}, False
+                elif op == "apply":  # {ticked: [...], unticked: [...]} from propose
+                    extra = {"moved": lu.apply(body.get("ticked") or [], body.get("unticked") or [])}
+                elif op == "keep":  # {uid}: keep this copy of a duplicated channel
+                    extra = {"moved": lu.keep_copy(body.get("uid"))}
+                elif op == "file-selected":  # {uids}
+                    moved, none = lu.file_selected(body.get("uids") or [])
+                    extra = {"moved": moved, "none": none}
+                elif op == "sort":  # {gids, by}
+                    for gid in body.get("gids") or []:
+                        lu.sort_list(gid, body.get("by") or "number")
+                elif op == "plan":  # what Save would write (for the confirmation and Preview)
+                    plan, sections = lu.plan()
+                    extra, write = {"plan": plan, "sections": sections}, False
+                elif op == "save":  # write every collection in the plan
+                    plan, _ = lu.plan()
+                    done, err = [], None
+                    if not plan[0]["slug"]:
+                        err = "Pick or create a collection first"
+                    else:
+                        for p in plan:
+                            try:
+                                lu.write(p); done.append({"name": p["name"], "items": len(p["items"])})
+                            except Exception as e:
+                                err = f"{p['name']}: {e}"; break
+                    if not err:
+                        lu.L["unsaved"] = False
+                    lu.collections = None
+                    extra = {"done": done, "error": err, "collections": lu.load_collections()}
+                if write:
+                    write_layout(lu.L)
             return self._send(200, json.dumps(dict(lu.page_json(), **extra)))
         if op == "analyze" and method == "POST":  # stacks and duplicate sets, for the given settings
             L = json.loads(self._body() or b"{}") or {}

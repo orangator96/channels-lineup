@@ -829,9 +829,221 @@ class Lineup:
             before = next((x for x in l if num_val(self.number_of(x)) > num_val(self.ch[uid]["number"])), None)
         self.move([uid], gid, before)
 
+    # --- duplicates: which copy stays
+    def keeper_of(self, lst):
+        keep = set(self.L.get("dupKeep") or [])
+        return next((c for c in lst if c["uid"] in keep), lst[0])
+
+    def locate(self, uid):
+        for g, l in self.L["members"].items():
+            if uid in l:
+                return g, l.index(uid)
+        return UNSORTED, -1
+
+    def apply_dup_set(self, lst, keeper):
+        """Keep one copy in the lineup and move the others to Excluded; the keeper takes the best existing spot."""
+        moved_map = self.L.setdefault("dupMoved", {})
+        in_lineup = lambda c: self.locate(c["uid"])[0] != EXCLUDED
+        others = [c for c in lst if c is not keeper]
+        if not in_lineup(keeper):
+            spot = next((c for c in others if in_lineup(c)), None)
+            if spot:
+                for l in self.L["members"].values():
+                    if keeper["uid"] in l:
+                        l.remove(keeper["uid"])
+                g, i = self.locate(spot["uid"])
+                self.L["members"][g].insert(i, keeper["uid"])
+        moved_map.pop(keeper["uid"], None)
+        moved = [c for c in others if in_lineup(c)]
+        if moved:
+            self.move([c["uid"] for c in moved], EXCLUDED)
+        for c in others:
+            if self.locate(c["uid"])[0] == EXCLUDED:
+                moved_map[c["uid"]] = keeper["uid"]
+        return len(moved)
+
+    def keep_copy(self, uid):
+        """Keep this copy of a duplicated channel (dup dialog → Keep this one)."""
+        self.mark_dups()
+        lst = self.dup_set.get(uid)
+        if not lst:
+            return 0
+        self.L["dupKeep"] = [u for u in (self.L.get("dupKeep") or []) if u not in {c["uid"] for c in lst}] + [uid]
+        return self.apply_dup_set(lst, self.ch[uid])
+
+    # --- proposals: the rules suggest, you confirm (layout.declined[uid] = the suggestion you unticked)
+    def peek_group_id(self, typ):
+        gid = (self.L.get("typeGroups") or {}).get(typ)
+        if gid and any(g["id"] == gid for g in self.L["groups"]):
+            return gid
+        want = TYPE_DEFAULT_NAMES.get(typ, typ).lower()
+        return next((g["id"] for g in self.L["groups"] if g["name"].lower() in (typ.lower(), want)), None)
+
+    def group_label(self, gid):
+        return {EXCLUDED: "Excluded", UNSORTED: "Unsorted"}.get(gid) or next((g["name"] for g in self.L["groups"] if g["id"] == gid), "?")
+
+    def propose(self, uids, as_is=False):
+        """Where the rules would put each of these channels, if that's somewhere else."""
+        self.mark_dups()
+        out = []
+        for u in uids:
+            c = self.ch.get(u)
+            if not c or c.get("missing") or self.dyn_cfg(c["deviceId"]) or self.src_off(c) or c.get("stackOf"):
+                continue
+            frm, lst = self.group_of(u), self.dup_set.get(u)
+            if lst:
+                k = self.keeper_of(lst)
+                if k is not c and frm != EXCLUDED:
+                    out.append({"uid": u, "from": frm, "key": EXCLUDED, "to": "Excluded", "why": f"duplicate of {k['source']}'s copy (higher priority)",
+                                "do": {"exclude": k["uid"]}})
+                    continue
+                if k is not c:
+                    continue
+            r = c.get("guessAsIs" if as_is else "guess")
+            if not r:
+                continue
+            gid = self.peek_group_id(r[0])
+            if gid == frm:
+                continue
+            out.append({"uid": u, "from": frm, "key": r[0], "to": self.group_label(gid) if gid else f"{TYPE_DEFAULT_NAMES.get(r[0], r[0])} (new group)",
+                        "why": r[1], "do": {"type": r[0]}})
+        return out
+
+    def propose_dups(self):
+        """Resolve duplicates: keep the copy from the highest-priority source, exclude the others."""
+        self.mark_dups()
+        out, seen = [], set()
+        for lst in self.dup_set.values():
+            if id(lst) in seen:
+                continue
+            seen.add(id(lst))
+            k = self.keeper_of(lst)
+            for c in lst:
+                if c is not k and self.group_of(c["uid"]) != EXCLUDED:
+                    why = f"keep {k['source']}'s copy ({k['number']}) instead" + (", which takes this one's place" if self.group_of(k["uid"]) == EXCLUDED else "")
+                    out.append({"uid": c["uid"], "from": self.group_of(c["uid"]), "key": EXCLUDED, "to": "Excluded", "why": why,
+                                "do": {"dupset": [x["uid"] for x in lst], "keeper": k["uid"]}})
+        return out
+
+    def apply(self, ticked, unticked):
+        """Apply the suggestions left ticked; remember the unticked ones so they come back unticked."""
+        dec = self.L.setdefault("declined", {})
+        for it in ticked:
+            u, do = it["uid"], it.get("do") or {}
+            if u not in self.ch:
+                continue
+            if "type" in do:
+                self.insert_by_number(u, self.ensure_group(do["type"])["id"])
+            elif "exclude" in do:
+                self.move([u], EXCLUDED)
+                self.L.setdefault("dupMoved", {})[u] = do["exclude"]
+            elif "dupset" in do:
+                lst = [self.ch[x] for x in do["dupset"] if x in self.ch]
+                k = self.ch.get(do["keeper"])
+                if k and lst:
+                    self.apply_dup_set(lst, k)
+                    self.L["dupKeep"] = [x for x in (self.L.get("dupKeep") or []) if x not in do["dupset"]] + [k["uid"]]
+            dec.pop(u, None)
+        for it in unticked:
+            dec[it["uid"]] = it["key"]
+        return len(ticked)
+
+    def file_selected(self, uids):
+        """“File these for me”: run the rules on just these channels (an explicit action, so no preview)."""
+        moved, none = [], []
+        for u in uids:
+            c = self.ch.get(u)
+            if not c or c.get("missing") or self.dyn_cfg(c["deviceId"]):
+                continue
+            r = c.get("guess")
+            if not r:
+                none.append(c["name"]); continue
+            g = self.ensure_group(r[0])
+            if self.group_of(u) == g["id"]:
+                continue
+            self.insert_by_number(u, g["id"])
+            moved.append(f"{c['name']} → {g['name']}")
+        self.file_lower_copies(uids)
+        return moved, none
+
+    # --- saving
+    def items_of(self, gids):
+        """The collection items for these groups, in order: each channel once (by the string the collection
+        already uses for it), sources you excluded left out. Also returns the uids per group (for Preview)."""
+        items, used, sections = [], set(), []
+        excl = set(self.L.get("excludedSources") or [])
+        for gid in gids:
+            rows = []
+            for uid in self.L["members"].get(gid, []):
+                if uid.split("|")[0] in excl:
+                    continue
+                key = self.key_override.get(uid) or self.key_of(uid)[0]
+                if key in used:
+                    continue
+                used.add(key); items.append(key); rows.append(uid)
+            sections.append({"gid": gid, "uids": rows})
+        return items, sections
+
+    def plan(self):
+        """What a save writes: the main collection, then each group saved separately.
+        [{main, gid, slug, name, items, create, adopt, edited}] plus the main collection's sections."""
+        L, colls = self.L, self.load_collections()
+        main = self.main_collection()
+        self.match_collection()
+        gids = [g["id"] for g in L["groups"] if (g.get("saveTo") or "main") != "own"]
+        if L.get("includeUnsorted") is not False:
+            gids.append(UNSORTED)
+        items, sections = self.items_of(gids)
+        plan = [{"main": True, "gid": None, "slug": (main or {}).get("slug"), "name": coll_name(main) if main else "the main collection", "items": items}]
+        for g in L["groups"]:
+            if (g.get("saveTo") or "main") == "main" or g.get("collState") == "deleted":
+                continue
+            coll = next((c for c in colls if c.get("slug") == g.get("collSlug")), None)
+            adopt = False
+            if not coll:  # first save: reuse an existing collection with the group's name rather than making a second
+                same = [c for c in colls if coll_name(c) == (g.get("collName") or g["name"]) and c.get("slug") != (main or {}).get("slug")]
+                if len(same) == 1:
+                    coll, adopt = same[0], True
+            if coll and main and coll.get("slug") == main.get("slug"):
+                continue  # same as the main collection: main wins
+            plan.append({"main": False, "gid": g["id"], "slug": (coll or {}).get("slug"), "name": coll_name(coll) if coll else (g.get("collName") or g["name"]),
+                         "items": self.items_of([g["id"]])[0], "create": not coll, "adopt": adopt})
+        last = L.get("lastSaved") or {}
+        for p in plan:
+            cur = next((c for c in colls if c.get("slug") == p["slug"]), None)
+            p["current"] = [_jstr(x) for x in (cur or {}).get("items") or []] if cur else None
+            p["edited"] = bool(cur and p["slug"] in last and p["current"] != last[p["slug"]])
+        return plan, sections
+
+    def write(self, p):
+        """Write one plan entry to the DVR: create or adopt the collection if needed, replace only its items."""
+        slug = p["slug"]
+        g = next((g for g in self.L["groups"] if g["id"] == p.get("gid")), None)
+        if p.get("create"):
+            req = urllib.request.Request(self.dvr + "/dvr/collections/channels/new", data=json.dumps({"name": p["name"]}).encode(),
+                                         method="POST", headers={"Content-Type": "application/json"})
+            with _urlopen(req, 30) as r:
+                slug = json.loads(r.read() or b"{}").get("slug")
+        if g is not None and (p.get("create") or p.get("adopt")):
+            g["collSlug"], g["collName"] = slug, p["name"]
+            g.pop("collState", None)
+        try:
+            fresh = self.get(f"/dvr/collections/channels/{urllib.parse.quote(slug)}") or {}
+        except Exception:
+            fresh = next((c for c in self.load_collections() if c.get("slug") == slug), {})
+        self.put(f"/dvr/collections/channels/{urllib.parse.quote(slug)}", dict(fresh, items=p["items"]))
+        self.L.setdefault("lastSaved", {})[slug] = [_jstr(x) for x in p["items"]]
+        return slug
+
     def page_json(self):
         """What the page needs after a layout operation."""
-        return {"layout": self.L, "missing": list(self.missing.values()), "keyOverride": self.key_override}
+        types = {r[0] for r in TYPE_RULES} | {r[0] for r in GENRE_RULES} | {"Locals"} | \
+            {c["guess"][0] for c in self.ch.values() if c.get("guess")} | {c["guessAsIs"][0] for c in self.ch.values() if c.get("guessAsIs")}
+        type_names = {}
+        for t in types:  # which group each category files into, for the page's labels
+            gid = self.peek_group_id(t)
+            type_names[t] = self.group_label(gid) if gid else f"{TYPE_DEFAULT_NAMES.get(t, t)} (new group)"
+        return {"layout": self.L, "missing": list(self.missing.values()), "keyOverride": self.key_override, "typeNames": type_names}
 
     def commit(self, rev0=None):
         """Write the layout, unless the page or an update changed it since it was read (rev0)."""
@@ -979,83 +1191,34 @@ class Lineup:
         return n
 
     # --- the run
-    def items_for(self, gids, override):
-        items, used = [], set()
-        for gid in gids:
-            for uid in self.L["members"].get(gid, []):
-                dev = uid.split("|")[0]
-                if dev in (self.L.get("excludedSources") or []):
-                    continue
-                key = override.get(uid) or self.key_of(uid)[0]
-                if key in used:
-                    continue
-                used.add(key)
-                items.append(key)
-        return items
-
     def save_collections(self):
+        """The scheduled update's save: the same plan as Save in the app, written only where that's safe."""
         L = self.L
         if L.get("unsaved"):
             self.log["skipped"].append("you have unsaved changes in the app, so nothing was saved to the DVR (Save there when you're ready)")
             return
-        colls = self.get("/dvr/collections/channels") or []
-        name_of = lambda c: c.get("name") or c.get("title") or c.get("slug")
-        main = next((c for c in colls if c.get("slug") == L.get("collection")), None)
-        if not main and L.get("collectionName"):
-            same = [c for c in colls if name_of(c) == L["collectionName"]]
-            main = same[0] if len(same) == 1 else None
-        if not main:
+        if not self.main_collection():
             self.log["skipped"].append("no collection is chosen in the app yet" if not L.get("collection")
                                        else "the collection you save to isn't on the DVR any more; open the app to pick one")
-        # the exact item strings the main collection already uses (matchCollection in the page)
-        self.match_collection()
-        override = self.key_override
-        by_key, by_alt = {}, {}
-        for u in list(self.ch) + [u for u in L["known"] if u not in self.ch]:
-            k, alts = self.key_of(u)
-            by_key.setdefault(k, u)
-            for a in alts:
-                by_alt.setdefault(a, u)
-        for k in (main or {}).get("items") or []:
-            k = _jstr(k)
-            u = by_key.get(k) or by_alt.get(k)
-            if u and u not in override:
-                override[u] = k
-        plan = []
-        if main:
-            gids = [g["id"] for g in L["groups"] if (g.get("saveTo") or "main") != "own"]
-            if L.get("includeUnsorted") is not False:
-                gids.append(UNSORTED)
-            plan.append((main, self.items_for(gids, override)))
-        for g in L["groups"]:
-            if (g.get("saveTo") or "main") == "main" or g.get("collState") == "deleted":
+        plan, _ = self.plan()
+        last = L.get("lastSaved") or {}
+        for p in plan:
+            if p["main"] and not p["slug"]:
                 continue
-            coll = next((c for c in colls if c.get("slug") == g.get("collSlug")), None)
-            if not coll:
-                self.log["skipped"].append(f"“{g.get('collName') or g['name']}” has no collection on the DVR yet (Save once in the app)")
+            if p.get("create") or p.get("adopt"):
+                self.log["skipped"].append(f"“{p['name']}” has no collection on the DVR yet (Save once in the app)")
                 continue
-            if main and coll.get("slug") == main.get("slug"):
+            if p["slug"] not in last:
+                self.log["skipped"].append(f"“{p['name']}” hasn't been saved from the app yet")
                 continue
-            plan.append((coll, self.items_for([g["id"]], override)))
-        last = L.setdefault("lastSaved", {})
-        for coll, items in plan:
-            slug, name = coll["slug"], name_of(coll)
-            try:
-                fresh = self.get(f"/dvr/collections/channels/{urllib.parse.quote(slug)}") or coll
-            except Exception:
-                fresh = coll
-            cur = [_jstr(x) for x in fresh.get("items") or []]
-            if slug not in last:
-                self.log["skipped"].append(f"“{name}” hasn't been saved from the app yet")
+            if p["edited"]:
+                self.log["skipped"].append(f"“{p['name']}” was changed in Channels since the app last saved it, so it wasn't overwritten")
                 continue
-            if cur != last[slug]:
-                self.log["skipped"].append(f"“{name}” was changed in Channels since the app last saved it, so it wasn't overwritten")
+            if p["items"] == p["current"]:
                 continue
-            if items == cur:
-                continue
-            self.put(f"/dvr/collections/channels/{urllib.parse.quote(slug)}", dict(fresh, items=items))
-            last[slug] = items
-            self.log["saved"].append({"name": name, "items": len(items), "added": len(set(items) - set(cur)), "removed": len(set(cur) - set(items))})
+            cur = p["current"] or []
+            self.write(p)
+            self.log["saved"].append({"name": p["name"], "items": len(p["items"]), "added": len(set(p["items"]) - set(cur)), "removed": len(set(cur) - set(p["items"]))})
 
     def summary(self):
         lg, parts = self.log, []
