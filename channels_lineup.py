@@ -1930,205 +1930,266 @@ boot().then(() => refreshUpdate());
 # docs/USER_GUIDE.md, shown in the app's Help panel (built in by build.py so the two always match)
 GUIDE = r"""# Channels Lineup: User Guide
 
-This is the guide to using Channels Lineup once it's running. Installing it is covered in the
-[README](../README.md). The same guide is in the app: click **?** in the header, or a **?** next to a feature.
+How to use Channels Lineup once it's running. Installation is in the [README](../README.md). The guide is also in
+the app: click **?** in the toolbar, or a **?** next to a feature.
 
 ## Getting started
 
-1. **Back up your collections** (optional, but it takes one second):
+1. **Back up your collections** (optional):
    `curl -s http://<dvr>:8089/dvr/collections/channels > collections-backup.json`
-2. **Open the app.** Every channel from every source starts in **Unsorted**. On the first visit the app takes
-   a snapshot of your channels; later changes are measured against it.
-3. **Click Auto-file in the Unsorted column.** You get a list of proposed moves ("CNN → News · name matches
-   CNN"), each with a switch. Switch off anything you disagree with and apply.
-4. **Fix and arrange.** Drag channels between groups, drag column headers to reorder groups (or use
-   **Arrange groups**), and use a column's **⋯** menu to sort or rename it.
-5. **Pick a collection to write to.** Try a test collection first: **New…**, name it, **Preview**, **Save to
-   DVR**, then check it in the DVR's web admin (Live TV → Collections). When it looks right, choose your real
-   collection and save.
-6. **Leave it running.** From then on, new channels are filed and saved for you; they're flagged so you can
-   check them (**Status ▾ → Needs review**).
+2. **Open the app.** Every channel from every source starts in **Unsorted**.
+3. **Click Auto-file** at the top of the Unsorted column. A list of moves appears ("CNN → News · name matches
+   CNN"), each with a switch. Switch off any you disagree with, then click **Move**.
+4. **Arrange.** Drag channels between groups and drag columns to reorder groups. Adjust the [rules](#rules) for
+   anything that keeps landing in the wrong place.
+5. **Save.** Pick a collection in the header (or create one with **New…**), check it with **Preview**, then click
+   **Save to DVR**. To try things out first, save to a new test collection and look at it in the DVR's web admin
+   (Live TV → Collections).
+6. **Leave it running.** New channels are filed and saved automatically and flagged for review
+   (**Status ▾ → Needs review**).
 
 ## The screen
 
 | Area | What's there |
 |---|---|
-| Header | Connection status (click for what was loaded: guide data, playlists, logos, problems) · **↻ Update Now** · the collection to save into · **New…** · **Sources…** · **Collections…** · **Preview** · **Save to DVR** |
-| Toolbar | Filters: search (`/`), **Show** sources, **Status** (Needs review, New, Duplicates, Missing, Stacked). Then board tools: Jump to group, Arrange groups, **# Number Rows**, ⚙ Settings, ••• more |
-| Board | One column per group, in saved order; **Unsorted** first, **Excluded** last (never saved) |
+| Header | Connection status (click it for what was loaded and any problems) · **↻ Update Now** · the collection to save into · **New…** · **Sources…** · **Collections…** · **Preview** · **Save to DVR** |
+| Toolbar | Filters: search (`/`), **Show** (sources), **Status** (Needs review, New, Duplicates, Missing, Stacked). Tools: Jump to Group, Arrange Groups, **# Number Rows**, ⚙ Settings, **?** Help, ••• more |
+| Board | One column per group, in saved order. **Unsorted** is first; **Excluded** is last and is never saved |
 
-**Hidden channels** (hidden on the DVR) are ignored entirely: not shown, not saved, never duplicates.
+Hover over a channel for its details: source, number, Gracenote ID, guide content, and the rule that filed it.
+Channels hidden on the DVR don't appear and aren't saved.
 
 ## Moving and arranging channels
 
-- Click to select, ⌘/Ctrl-click or Shift-click for several, then drag, or use the bar at the bottom.
+- Click a channel to select it; ⌘/Ctrl-click or Shift-click to select several. Drag them, or use the bar at the
+  bottom of the screen.
 - Right-click a channel for its actions.
-- **# Number Rows** lets you type positions (10, 20, 30; decimals go between) and then **Sort by My Numbers**.
-  This is easier than dragging in long lists.
-- Drag a column header to move a group, or use **Arrange Groups** to reorder them in a compact list.
-- A column's **⋯** menu sorts the group (by number, name, source and more), renames it, removes its missing
-  channels, or deletes it (its channels go back to Unsorted).
+- **# Number Rows** shows a position box on every channel. Type positions (10, 20, 30; decimals go in between),
+  then click **Sort by My Numbers**.
 
-## Filing and re-filing
+## Groups
 
-Filing means putting channels in groups by the [rules](#rules). The app always shows you the moves first,
-each with a switch; nothing moves until you apply.
+A group is a column on the board and a section of the saved collection, in board order.
 
-- **Auto-file** (top of the Unsorted column) files everything in Unsorted.
-- **Re-file this group…** (column ⋯) and **••• → Re-file every channel…** show proposed moves, each with a switch.
-- A suggestion you switch off comes back switched off next time.
-- **File these for me** (in the bar at the bottom, with channels selected) runs the rules on just those channels.
-- Hover over a channel to see which rule put it where it is.
+- **Add a group:** the **+ Add Group** column at the end of the board, or a column's **⋯ → Add group after this…**.
+- **Reorder:** drag a column header, use **⋯ → Move left / Move right**, or **Arrange Groups** for a compact list.
+- **Column ⋯ menu:** Rules…, Re-file this group…, sort (by number, name, source and more), Rename…, Change
+  colour, Collapse, where the group is saved, and Delete group (its channels go back to Unsorted).
+- **Where a group is saved:** in the main collection only (the default), in a separate collection of its own only,
+  or both. A separate collection gets the group's name.
 
 ## Rules
 
-Each group's **⋯ → Rules…** shows what sends channels there, and you can change all of it:
+Rules decide which group a channel goes to. Every group has its own rules; open them with the column's
+**⋯ → Rules…**.
 
-- **Word lists:** words in the channel's name or call sign, its playlist group or genre, its Gracenote guide
-  categories, the DVR's own channel categories, broadcast networks (for antenna channels) or guide language.
-  Match a word whole, as the start of a word, anywhere, or exactly. Type a word and press Enter; click × to remove one.
-  A term written `/like this/` is a regular expression.
-- **Rules with conditions** (all or any of them): name or call sign contains, source is, playlist group
-  contains, guide airs at least N% of a category, DVR category contains, Gracenote ID is, channel number
-  between, antenna channel, affiliate contains, HD. For example a "4K" group: *name contains 4K*; a "Pluto News"
-  group: *source is Pluto* and *guide airs at least 50% News*.
-- **Antenna channels that nothing else matches go here** (normally Local Stations).
+### How a channel is filed
 
-**Which rule wins:** your own rules first (in board order), then the default rules, in this order: rules with
-conditions, then for antenna channels the network and name rules and guide data, then playlist groups, guide
-data, DVR categories, and finally channel names. A playlist group no rule recognizes becomes a group of its own
-(turn that off in ⚙ Settings).
+The rules of all groups are checked together and the first match decides:
 
-**Defaults are just rules.** Every group starts with the rules its category had built in. Edit them freely: an
-edited default is marked *default, edited*. A default you haven't edited follows improvements in later versions.
-**Restore defaults** in the dialog puts a group's original rules back, and keeps the rules you added. Deleting a
-group deletes its rules.
+1. Your own **rules with conditions**, in board order.
+2. For **antenna** channels: the network affiliation the DVR reports, then name words, then a network name in the
+   channel's name, then guide data (a category filling at least 55% of the next 24 hours). Anything left goes to
+   the group marked **Antenna channels that nothing else matches go here**.
+3. For channels from **playlists**: the playlist group or genre. A playlist group no rule recognizes becomes a group
+   with that name (switch this off in ⚙ Settings → **Playlist groups become groups**).
+4. **Guide data:** the kind of program that fills most of the next 24 hours.
+5. **DVR categories:** categories the DVR itself lists for the channel.
+6. **Channel name or call sign.**
 
-**Nothing moves silently.** As you edit, the dialog shows how many channels the rules match and how many
-would move. When you save, you get the usual list of moves with a switch for each: switch off anything that
-should stay put (it's remembered). New channels are filed by your rules automatically and flagged for review.
+Within each step, rules you added are checked before the default rules. A channel no rule matches stays in Unsorted.
+
+### The Rules dialog
+
+The dialog lists the group's rules. Each rule is either a word list or a rule with conditions.
+
+- **Add a word:** type it in the rule's box and press Enter (several at once: separate them with commas). Click ×
+  on a word to remove it.
+- **Add a rule:** **+ Rule with conditions**, or **+ Word list…** and pick the kind.
+- **Delete a rule:** the bin icon.
+- **Restore defaults** puts back the rules the group started with; rules you added stay.
+- The bottom line shows, as you edit, how many channels the rules match and how many would move.
+- **Save rules** keeps the changes and lists the channels that would move, each with a switch. Switch off any that
+  should stay where they are, then click **Move**. Cancel there keeps the rules without moving anything.
+
+### Word lists
+
+| Kind | Matches |
+|---|---|
+| Channel name or call sign | Words in the channel's name or call sign |
+| Playlist group or genre | The M3U `group-title` or `tvc-guide-genres` of playlist channels |
+| Guide category | Gracenote categories of the programs the channel airs over the next 24 hours |
+| DVR channel category | Categories the DVR lists for the channel |
+| Broadcast network (antenna) | An antenna channel's network affiliation, or a network name in its name |
+| Guide language | The language of most of the channel's guide, e.g. `es` |
+
+Each list matches its words one of four ways: **whole word** (`cnn` matches "CNN International", not "CNNi"),
+**word starting with** (`document` matches "Documentary"), **contains** (anywhere in the text) or
+**is exactly**. Upper and lower case don't matter. A word written `/like this/` is a regular expression (shown in
+a code font).
+
+Two switches appear on some lists: **Also use for antenna channels** (name lists) and **Wins outright when it's at
+least half the day** (guide lists: the group wins whenever this category fills half of the next 24 hours, before
+any other category is considered).
+
+### Rules with conditions
+
+A rule with conditions matches when **all** of its conditions match (or **any**, if you choose). Conditions:
+
+| Condition | Example |
+|---|---|
+| Name or call sign contains | `4K` |
+| Source is | YouTube TV |
+| Playlist group contains | `Sports` |
+| Guide airs at least N% of a category | 50% of `Sports` |
+| DVR category contains | `Movie` |
+| Gracenote ID is | `10035, 10036` |
+| Channel number between | 2 and 69.9 |
+| Antenna channel | yes / no |
+| Affiliate contains | `NBC` |
+| HD | yes / no |
+
+These rules are checked before everything else, so they're the way to override the defaults for particular channels.
+
+### Default rules
+
+Every group starts with default rules for its category: News, Sports, Movies, Kids & Family, and so on. They're
+ordinary rules: edit them like any other. An edited default is labelled *default, edited*. A default you haven't
+edited is updated when a later version improves it. Deleting a group deletes its rules.
+
+### Examples
+
+**A channel keeps going to the wrong group.** Open the right group's Rules…, add the channel's name to
+**Channel name or call sign**, and save. If another group's rule wins, add a rule with conditions instead
+(*Name or call sign contains* the name); those are checked first.
+
+**A group for 4K channels.** + Add Group, name it "4K". In its Rules…, click **+ Rule with conditions** and set
+*Name or call sign contains* `4K`. Save, and turn on the moves.
+
+**Everything from one source in one group.** + Rule with conditions: *Source is* that source.
+
+**A group per playlist group.** + Add Group "Anime". In its Rules…, **+ Word list… → Playlist group or genre**,
+add `anime`. Playlist channels in an "Anime" group-title go there.
+
+**Split sports events from sports networks.** Make a "Sports Events" group with a rule *Guide airs at least*
+70% of `Sports event`. Channels that mostly air live events go there; ESPN and the like stay in Sports.
+
+## Filing and re-filing
+
+- **Auto-file** (top of the Unsorted column) files everything in Unsorted by the rules.
+- **Re-file this group…** (column ⋯) and **••• → Re-file every channel…** check channels already filed.
+- **File these for me** (bottom bar, with channels selected) files just those channels.
+
+Each shows the proposed moves with a switch, and nothing moves until you click **Move**. A move you switch off is
+remembered and comes back switched off next time.
 
 ## Duplicates and stacks
 
-The same channel often comes from several sources (antenna, TV Everywhere, a playlist). The app finds copies by
-Gracenote station ID, guide id and name. Channels with different station IDs are never duplicates, so two CBS
-affiliates stay separate. The copy from your highest-priority source (the order on the DVR's sources page) is
-kept and the others go to **Excluded**.
+The same channel can come from several sources (antenna, TV Everywhere, a playlist). The app matches copies by
+Gracenote station ID, guide ID and name; channels with different station IDs are never duplicates. The copy from
+the highest-priority source (the order on the DVR's sources page) is kept and the others go to **Excluded**.
 
-- Click a **dup** pill to compare the copies side by side: why they match, and each copy's logo, number,
-  Gracenote ID, guide content and source priority.
-- Choose **Keep this one** or **Not a duplicate**.
-- **••• → Resolve duplicates by source priority…** decides them all, using the source order from your DVR's
-  settings.
-- Orange means undecided, green means decided, and a blue **×2** means Channels stacks the copies anyway.
-- **Stacks:** when Channels' "Stack Duplicates" setting already merges copies into one guide entry, the app
-  treats them as one channel (the blue ×2) and moves them together.
+- A **dup** pill marks a duplicated channel: orange is undecided, green is decided. Click it to compare the copies
+  side by side (logo, number, Gracenote ID, guide content, source priority, and why they match), then choose
+  **Keep this one** or **Not a duplicate**.
+- **••• → Resolve duplicates by source priority…** decides all of them at once.
+- **Stacks:** when Channels' "Stack Duplicates" setting merges copies into one guide entry, the app treats them as
+  one channel, marked with a blue **×2**, and moves them together.
 
 ## Sources
 
-- Set each source to **Include**, **Include as dynamic** (event channels) or **Exclude**, and give it a short label.
-- **Show ▾** in the toolbar is only a view filter; it doesn't change what's saved.
-- **Include as dynamic** is for event sources whose channels come and go (live games, events): they get their
-  own group, kept sorted, and ended events are dropped instead of being marked missing.
-- **Exclude** leaves a source out of everything the app saves.
+**Sources…** lists every source on the DVR:
+
+- **Include:** its channels are filed and saved.
+- **Include as dynamic:** for sources whose channels come and go, such as live events. Its channels get their own
+  group, kept sorted; ended events are removed instead of being marked missing.
+- **Exclude:** its channels are left out of everything the app saves.
+- A short label for each source, shown on the board.
+
+**Show ▾** in the toolbar only filters what's on screen; it doesn't change what's saved.
 
 ## Saving to the DVR
 
-Choose the collection to write in the header (or make one with **New…**), check it with **Preview**, then
+Choose the collection in the header (or create one with **New…**), check it with **Preview**, then click
 **Save to DVR**. The confirmation lists every collection that will be written.
 
-- **Where a group is saved** (column ⋯): main collection only (default), its own collection only, or both.
-**Collections…** lists every collection the app writes and its state.
-- The app replaces only a collection's channel list, never its name or other settings, and never deletes a collection.
-- If a collection was changed in Channels since the app last saved it, the confirmation says so before you overwrite it.
-- If a collection the app manages is deleted in Channels, the app stops saving to it and flags the group; use the
-  group's ⋯ menu to recreate it or stop.
-- **Unsorted** is saved at the end of the main collection (turn that off in ⚙ Settings); **Excluded** never is.
+- The app replaces only a collection's channel list. It never renames or deletes a collection.
+- Groups saved separately are written to their own collections. **Collections…** lists every collection the app
+  writes and its state.
+- If a collection was changed in Channels since the app last saved it, the confirmation says so before
+  overwriting it.
+- If a collection the app writes is deleted in Channels, the app stops writing it and flags the group. The group's
+  ⋯ menu can recreate it or stop saving it separately.
+- **Unsorted** is saved at the end of the main collection (switch this off in ⚙ Settings). **Excluded** never is.
 
 ### Earlier versions
 
-Each time the app saves over a collection it keeps what was there before (the last 10 versions per collection).
-To go back, open **Collections…** (or **••• → Managed collections…**), then **Versions…** next to the collection,
-and choose **Restore**. What's on the DVR at that moment is kept as a version too, so a restore can itself be undone.
+Before each save over a collection, the app keeps what it held: the last 10 versions per collection. To go back,
+open **Collections…**, click **Versions…** next to the collection and choose **Restore**. The current contents
+are kept as a version too, so a restore can be undone.
 
-A restored collection counts as *changed in Channels*. Automatic updates leave it alone, and the next **Save to DVR**
+A restored collection counts as changed in Channels: automatic updates leave it alone, and the next **Save to DVR**
 asks before overwriting it.
 
 ## New and missing channels
 
-- **New channels** a source adds are put in Unsorted, or filed by your rules if **Auto-file new channels** is on in
-  ⚙ Settings. Either way they're flagged **new**; find them with **Status ▾ → New** or **Needs review**.
-- **Missing channels** (no longer on the DVR) stay where they were, marked *missing*, and keep being saved, the
-  way Channels does it. Remove them with **Remove missing** when you're sure they're gone.
-- If a whole source fails to load, its channels are kept as they were, not marked missing.
+- **New channels** go to Unsorted, or are filed by the rules when **Auto-file new channels** is on (⚙ Settings).
+  They're flagged **new**; find them with **Status ▾ → New** or **Needs review**.
+- **Missing channels** (no longer on the DVR) stay where they are, marked *missing*, and are still saved. Remove
+  them with **Remove missing** in a column's ⋯ menu or **•••**.
+- If a whole source fails to load, its channels keep their places and aren't marked missing.
 
 ## Automatic updates
 
-An update does what the app does when you open it and channels have changed, then saves:
+The app checks the DVR on a schedule (every hour by default) and when you click **↻ Update Now**. Each update:
 
-- **New channels** are filed by your rules, inserted in channel-number order when the group is sorted that
-  way, and flagged **new** for review. A new copy of a channel you already have from a higher-priority source
-  goes to **Excluded**. Channels no rule can place go to **Unsorted**, which is saved at the end of the
-  collection, so they still appear in the guide.
-- **Event (dynamic) sources:** new events are added to their group in sort order; ended events are dropped.
-- **Removed channels** are left in place, to be marked missing the next time you open the app. They're
-  never dropped by an update.
-- **Saving:** each collection the app manages is rewritten only if its contents would change.
+- files new channels by the rules and flags them for review (a new lower-priority copy of a channel you already
+  have goes to Excluded; channels no rule matches go to Unsorted);
+- adds new events to event-source groups and removes ended ones;
+- marks removed channels missing, leaving them in place;
+- saves each collection whose contents changed.
 
-It skips saving, and says why in **⚙ Settings → Automatic Updates**, when:
+An update doesn't save when:
 
 | Situation | What happens |
 |---|---|
-| A source didn't load (DVR busy, tuner offline) | The whole run is skipped and tried again next time |
-| You have unsaved changes open in the app | New channels are filed, but nothing is written to the DVR until you click **Save to DVR** |
-| A collection was edited in Channels since the app last saved it | That collection is left alone |
-| A collection was deleted in Channels | It isn't recreated; the group is flagged in the app |
-| You haven't opened the app or saved from it yet | Nothing happens until you have |
+| A source didn't load | The update is skipped and tried again next time |
+| You have unsaved changes in the app | New channels are filed; nothing is written to the DVR until you click **Save to DVR** |
+| A collection was changed in Channels since the app last saved it | That collection is left alone |
+| A collection was deleted in Channels | It isn't recreated; the group is flagged |
+| The app hasn't been opened, or hasn't saved yet | Nothing happens until it has |
 
-**When it runs:** every hour by default. Channels re-reads M3U playlists once a day unless a source is set
-to refresh more often, and guide data once a day. An hourly check therefore picks up new channels soon after
-the DVR does. A check that finds nothing writes nothing.
-- **Change the schedule** in **⚙ Settings → Automatic Updates**: Off, 15 minutes up to once a day.
-- **Set the default** with `UPDATE_EVERY`. What you choose in the app wins; pick **Default** there to go
-  back to the environment value.
-- **↻ Update Now** in the header runs one immediately.
-- The header shows when the last update ran and when the next is due. Settings lists recent runs: what was
-  added and where it went, what was saved, and what wasn't and why.
-
-If the app is open in a browser when an update changes something, the page reloads itself to show it.
+**⚙ Settings → Automatic Updates** sets the schedule (off, or every 15 minutes up to once a day) and lists recent
+updates: what was added and where, what was saved, and anything not saved, with the reason. The header shows the
+last and next update. A page left open reloads itself when an update changes something.
 
 ## Settings
 
-**⚙ Settings** holds:
-
-- **Channels DVR:** the DVR's address (IP or hostname, port 8089). An address entered here wins over the one the
-  app was started with (`CHANNELS_DVR` or the command line) and takes effect at once. Switching to a different DVR
-  asks first: your groups list the old DVR's channels.
-- **Automatic Updates:** the schedule and recent runs.
-- **Auto-file new channels**, **Playlist groups become groups**, how stacked duplicates are recognized, and
-  whether Unsorted is saved.
-- Display options, and **Export / Import layout** (your groups and choices, as a file).
-- **About:** the version that's running. **About…** shows the release or branch, commit and build date, and the
-  credits. **Copy diagnostics…** gives a summary to paste into a bug report: versions, kinds of sources and their
-  channel counts, recent updates and problems. It contains no addresses, source names or channel names.
+- **Channels DVR:** the DVR's address (IP or hostname, port 8089). Takes effect immediately. Switching to a
+  different DVR asks first.
+- **Automatic Updates:** schedule and recent updates.
+- **Auto-file new channels**, **Playlist groups become groups**, how stacked duplicates are recognized, and whether
+  Unsorted is saved.
+- **Compact columns**, and **Export / Import layout** (your groups, rules and choices as a file).
+- **About:** the running version. **About…** shows the release or branch, commit and build date.
+  **Copy diagnostics…** gives a summary for bug reports, without addresses, source names or channel names.
 
 ## Troubleshooting
 
-- **"Can't reach DVR":** enter the right address on that screen, or in ⚙ Settings → Channels DVR. In Docker,
-  use the DVR's LAN IP rather than `localhost`.
-- **Reporting a problem:** ⚙ Settings → About → **Copy diagnostics…**, then
-  [open an issue](https://github.com/orangator96/channels-lineup/issues/new/choose) and paste it.
-
-- **"Couldn't load channels from …":** that source's channels keep their places, marked missing, and updates
-  wait until it loads again. Try **Reload channels** in the connection panel.
-- **An update says a collection "was changed in Channels":** open the app and **Save to DVR**. The
-  confirmation shows what differs, and saving makes the app the owner again.
-- **An update says you have unsaved changes:** open the app and save (or undo) your changes.
-- **Couldn't read an M3U source's playlist:** **Sources… → Advanced → Read a playlist file…**.
-- **Few channels categorized from guide data:** the DVR's guide export can be cut short on very large lineups;
+- **"Can't reach DVR":** enter the address on that screen or in ⚙ Settings → Channels DVR. In Docker, use the
+  DVR's LAN IP, not `localhost`.
+- **"The Channels DVR … isn't set up yet":** open the DVR in a browser and sign in to your Channels account.
+- **"Couldn't load channels from …":** that source's channels keep their places and updates wait until it loads.
+  Try **Reload channels** in the connection panel.
+- **An update says a collection "was changed in Channels":** open the app and **Save to DVR**; the confirmation
+  shows the difference.
+- **An update says you have unsaved changes:** save or undo them in the app.
+- **A playlist source's groups weren't read:** **Sources… → Advanced → Read a playlist file…**.
+- **Few channels categorized by guide data:** the DVR's guide export can be cut short on very large lineups;
   playlist groups and names still work.
-- **Something looks wrong after saving:** fix it in the app and save again, or restore the collection from your
-  backup with `curl -X PUT -H 'Content-Type: application/json' --data @collection.json http://<dvr>:8089/dvr/collections/channels/<slug>`.
+- **Undo a save:** **Collections… → Versions… → Restore** (see [Earlier versions](#earlier-versions)).
+- **Report a problem:** ⚙ Settings → About → **Copy diagnostics…**, then
+  [open an issue](https://github.com/orangator96/channels-lineup/issues/new/choose) and paste it.
 """
 
 # ---------------------------------------------------------------- M3U support
