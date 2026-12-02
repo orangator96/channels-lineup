@@ -465,7 +465,7 @@ class Handler(BaseHTTPRequestHandler):
                     else:
                         for p in plan:
                             try:
-                                lu.write(p); done.append({"name": p["name"], "items": len(p["items"])})
+                                lu.write(p); done.append({"name": p["name"], "items": len(p["items"]), "created": bool(p.get("create"))})
                             except Exception as e:
                                 err = f"{p['name']}: {e}"; break
                     if not err:

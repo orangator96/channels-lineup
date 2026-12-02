@@ -764,15 +764,19 @@ async function saveToDVR() {
     S.coll = S.collections.find(c => c.slug === S.coll.slug) || S.coll;
     if (r.error) { toast(`Save failed${done.length ? ` after saving ${done.join(", ")}` : ""}: ${r.error}`, "err"); persistLayout(); }
     else { S.dirty = false; persistLayout(); toast("Saved " + done.join(" · "), "ok"); }
+    const made = (r.done || []).filter(d => d.created).map(d => `“${d.name}”`);
+    if (made.length) note(enableTip(made), "warn");
     fillCollSel(); render();
   } catch (e) { toast("Save failed: " + e.message, "err"); }
   finally { btn.textContent = "Save to DVR"; updateSaveBtn(); }
 }
+// A collection made through the API exists on the DVR but isn't shown in the Channels apps until it's added there
+const enableTip = names => `New collection${names.length === 1 ? "" : "s"} ${fmtList(names)}: to see ${names.length === 1 ? "it" : "them"} in your Channels apps, open the DVR's web admin, Settings → Channel Collections → Add Collection, and add ${names.length === 1 ? "it" : "each one"}.`;
 async function createCollection(name) {
   const c = await api("/dvr/collections/channels/new", { method: "POST", body: JSON.stringify({ name }) });
   S.collections = await api("/dvr/collections/channels");
   S.layout.collection = c.slug; S.layout.collectionName = name; persistLayout(); fillCollSel(); S.dirty = true; render();
-  toast(`Created “${name}”. Click Save to fill it.`, "ok");
+  toast(`Created “${name}”. Click Save to fill it.`, "ok"); note(enableTip([`“${name}”`]), "warn");
 }
 function updateSaveBtn() {
   $("#saveBtn").disabled = !S.coll;
@@ -1268,7 +1272,7 @@ $("#saveBtn").addEventListener("click", async () => {
   try { S.collections = await api("/dvr/collections/channels"); } catch {}
   await engineOp("match"); if (S.deletedWarn) { render(); toast(S.deletedWarn, "err"); S.deletedWarn = null; }
   const plan = await savePlan();
-  const li = plan.map(p => `<li><b>${esc(p.name)}</b>: ${p.items.length} channels${p.main ? " (your grouped lineup)" : ` (group “${esc(p.group.name)}”)`}${p.create ? " · <i>will be created</i>" : ""}${p.adopt ? ` · <span style="color:var(--warn)">already exists in Channels; its channels will be replaced</span>` : ""}${p.edited ? ` · <span style="color:var(--warn)">edited in Channels since your last save; will be overwritten</span>` : ""}</li>`).join("");
+  const li = plan.map(p => `<li><b>${esc(p.name)}</b>: ${p.items.length} channels${p.main ? " (your grouped lineup)" : ` (group “${esc(p.group.name)}”)`}${p.create ? " · <i>will be created (then add it in Channels: Settings → Channel Collections)</i>" : ""}${p.adopt ? ` · <span style="color:var(--warn)">already exists in Channels; its channels will be replaced</span>` : ""}${p.edited ? ` · <span style="color:var(--warn)">edited in Channels since your last save; will be overwritten</span>` : ""}</li>`).join("");
   const anyEdited = plan.some(p => p.edited || p.adopt);
   confirm2("Save to Channels DVR", `This replaces the channel list of ${plan.length === 1 ? "this collection" : `these ${plan.length} collections`}:<ul style="margin:8px 0 0;padding-left:18px">${li}</ul>` +
     (anyEdited ? `<p style="color:var(--warn)">The current contents of the marked collection${plan.filter(p => p.edited || p.adopt).length > 1 ? "s" : ""} will be lost.</p>` : ""), anyEdited ? "Overwrite and save" : "Save", () => saveToDVR());

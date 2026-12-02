@@ -60,6 +60,8 @@ volumes:
 ```
 
 Open `http://<server-ip>:8189`, then follow [Getting started](docs/USER_GUIDE.md#getting-started).
+Collections the app creates appear in the Channels apps once you add them in the DVR's Settings →
+**Channel Collections** → **Add Collection**.
 
 - `CHANNELS_DVR` is the DVR's IP or hostname with port `8089`. If the DVR runs in Docker on the same server,
   `172.17.0.1:8089` usually works.

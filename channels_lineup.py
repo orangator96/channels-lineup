@@ -811,15 +811,19 @@ async function saveToDVR() {
     S.coll = S.collections.find(c => c.slug === S.coll.slug) || S.coll;
     if (r.error) { toast(`Save failed${done.length ? ` after saving ${done.join(", ")}` : ""}: ${r.error}`, "err"); persistLayout(); }
     else { S.dirty = false; persistLayout(); toast("Saved " + done.join(" · "), "ok"); }
+    const made = (r.done || []).filter(d => d.created).map(d => `“${d.name}”`);
+    if (made.length) note(enableTip(made), "warn");
     fillCollSel(); render();
   } catch (e) { toast("Save failed: " + e.message, "err"); }
   finally { btn.textContent = "Save to DVR"; updateSaveBtn(); }
 }
+// A collection made through the API exists on the DVR but isn't shown in the Channels apps until it's added there
+const enableTip = names => `New collection${names.length === 1 ? "" : "s"} ${fmtList(names)}: to see ${names.length === 1 ? "it" : "them"} in your Channels apps, open the DVR's web admin, Settings → Channel Collections → Add Collection, and add ${names.length === 1 ? "it" : "each one"}.`;
 async function createCollection(name) {
   const c = await api("/dvr/collections/channels/new", { method: "POST", body: JSON.stringify({ name }) });
   S.collections = await api("/dvr/collections/channels");
   S.layout.collection = c.slug; S.layout.collectionName = name; persistLayout(); fillCollSel(); S.dirty = true; render();
-  toast(`Created “${name}”. Click Save to fill it.`, "ok");
+  toast(`Created “${name}”. Click Save to fill it.`, "ok"); note(enableTip([`“${name}”`]), "warn");
 }
 function updateSaveBtn() {
   $("#saveBtn").disabled = !S.coll;
@@ -1315,7 +1319,7 @@ $("#saveBtn").addEventListener("click", async () => {
   try { S.collections = await api("/dvr/collections/channels"); } catch {}
   await engineOp("match"); if (S.deletedWarn) { render(); toast(S.deletedWarn, "err"); S.deletedWarn = null; }
   const plan = await savePlan();
-  const li = plan.map(p => `<li><b>${esc(p.name)}</b>: ${p.items.length} channels${p.main ? " (your grouped lineup)" : ` (group “${esc(p.group.name)}”)`}${p.create ? " · <i>will be created</i>" : ""}${p.adopt ? ` · <span style="color:var(--warn)">already exists in Channels; its channels will be replaced</span>` : ""}${p.edited ? ` · <span style="color:var(--warn)">edited in Channels since your last save; will be overwritten</span>` : ""}</li>`).join("");
+  const li = plan.map(p => `<li><b>${esc(p.name)}</b>: ${p.items.length} channels${p.main ? " (your grouped lineup)" : ` (group “${esc(p.group.name)}”)`}${p.create ? " · <i>will be created (then add it in Channels: Settings → Channel Collections)</i>" : ""}${p.adopt ? ` · <span style="color:var(--warn)">already exists in Channels; its channels will be replaced</span>` : ""}${p.edited ? ` · <span style="color:var(--warn)">edited in Channels since your last save; will be overwritten</span>` : ""}</li>`).join("");
   const anyEdited = plan.some(p => p.edited || p.adopt);
   confirm2("Save to Channels DVR", `This replaces the channel list of ${plan.length === 1 ? "this collection" : `these ${plan.length} collections`}:<ul style="margin:8px 0 0;padding-left:18px">${li}</ul>` +
     (anyEdited ? `<p style="color:var(--warn)">The current contents of the marked collection${plan.filter(p => p.edited || p.adopt).length > 1 ? "s" : ""} will be lost.</p>` : ""), anyEdited ? "Overwrite and save" : "Save", () => saveToDVR());
@@ -1943,9 +1947,11 @@ the app: click **?** in the toolbar, or a **?** next to a feature.
 4. **Arrange.** Drag channels between groups and drag columns to reorder groups. Adjust the [rules](#rules) for
    anything that keeps landing in the wrong place.
 5. **Save.** Pick a collection in the header (or create one with **New…**), check it with **Preview**, then click
-   **Save to DVR**. To try things out first, save to a new test collection and look at it in the DVR's web admin
-   (Live TV → Collections).
-6. **Leave it running.** New channels are filed and saved automatically and flagged for review
+   **Save to DVR**. To try things out first, save to a new test collection.
+6. **Show the collection in Channels.** In the DVR's web admin, go to Settings → **Channel Collections** →
+   **Add Collection** and add it. A collection only appears in the Channels apps once it's added there; see
+   [Showing collections in Channels](#showing-collections-in-channels).
+7. **Leave it running.** New channels are filed and saved automatically and flagged for review
    (**Status ▾ → Needs review**).
 
 ## The screen
@@ -1975,8 +1981,26 @@ A group is a column on the board and a section of the saved collection, in board
 - **Reorder:** drag a column header, use **⋯ → Move left / Move right**, or **Arrange Groups** for a compact list.
 - **Column ⋯ menu:** Rules…, Re-file this group…, sort (by number, name, source and more), Rename…, Change
   colour, Collapse, where the group is saved, and Delete group (its channels go back to Unsorted).
-- **Where a group is saved:** in the main collection only (the default), in a separate collection of its own only,
-  or both. A separate collection gets the group's name.
+- **Where a group is saved:** see below.
+
+### Saving a group to its own collection
+
+Each group is saved in one of three ways, chosen in its column's **⋯** menu:
+
+| Choice | Result |
+|---|---|
+| **Save in *main collection* only** (default) | The group is a section of the main collection, such as All Channels |
+| **Save to a separate collection only** | The group becomes its own collection, such as "Sports", and is left out of the main one |
+| **Save to both** | The group is in the main collection and also in its own collection |
+
+A separate collection is named after the group. The next **Save to DVR** creates it, or uses an existing collection
+with that name. Like any new collection, it then has to be added in Channels to show up in the apps (see
+[Showing collections in Channels](#showing-collections-in-channels)).
+
+Separate collections suit groups you want as their own tab or filter in the Channels apps: Sports, Kids, or an
+event source. Switching a group back to the main collection only stops updating its separate collection; the
+collection stays on the DVR until you remove it in Channels. **Collections…** lists every collection the app
+writes.
 
 ## Rules
 
@@ -2098,13 +2122,19 @@ the highest-priority source (the order on the DVR's sources page) is kept and th
 
 ## Sources
 
-**Sources…** lists every source on the DVR:
+**Sources…** lists every source on the DVR. For each one, choose how it's used and give it a short label (shown on
+every channel from it).
 
-- **Include:** its channels are filed and saved.
-- **Include as dynamic:** for sources whose channels come and go, such as live events. Its channels get their own
-  group, kept sorted; ended events are removed instead of being marked missing.
-- **Exclude:** its channels are left out of everything the app saves.
-- A short label for each source, shown on the board.
+| Setting | Use it for | What happens |
+|---|---|---|
+| **Include** | Regular sources: antenna, TV Everywhere, FAST playlists | Channels are filed by the rules into your groups. A channel that disappears stays in place, marked missing |
+| **Include as dynamic** | Event sources, whose channels come and go: live games, pay-per-view, PrismCast or FastChannels event feeds | All the source's channels go into one group, kept sorted. New events are added automatically; ended events are removed, not marked missing |
+| **Exclude** | Sources you don't want in any collection | Channels are left out of everything the app saves |
+
+For a dynamic source, choose its group (an existing one, or **New group…**) and the order its channels are sorted
+in, such as by channel number or by name. Rules and duplicate checks don't apply to its channels. A dynamic
+source's group is often saved as its own collection, giving an "Events" tab in the Channels apps (see
+[Saving a group to its own collection](#saving-a-group-to-its-own-collection)).
 
 **Show ▾** in the toolbar only filters what's on screen; it doesn't change what's saved.
 
@@ -2121,6 +2151,14 @@ Choose the collection in the header (or create one with **New…**), check it wi
 - If a collection the app writes is deleted in Channels, the app stops writing it and flags the group. The group's
   ⋯ menu can recreate it or stop saving it separately.
 - **Unsorted** is saved at the end of the main collection (switch this off in ⚙ Settings). **Excluded** never is.
+
+### Showing collections in Channels
+
+The app writes collections on the DVR, but Channels shows a collection in its apps only after it's added in the DVR's
+settings. In the DVR's web admin, go to Settings → **Channel Collections**, click **Add Collection** and pick the
+collection. Do this once for each collection the app creates: the main one, and each group saved separately. The
+order there is the order the collections appear in the apps. After a save that creates a collection, the app
+reminds you.
 
 ### Earlier versions
 
@@ -4291,7 +4329,7 @@ class Handler(BaseHTTPRequestHandler):
                     else:
                         for p in plan:
                             try:
-                                lu.write(p); done.append({"name": p["name"], "items": len(p["items"])})
+                                lu.write(p); done.append({"name": p["name"], "items": len(p["items"]), "created": bool(p.get("create"))})
                             except Exception as e:
                                 err = f"{p['name']}: {e}"; break
                     if not err:
