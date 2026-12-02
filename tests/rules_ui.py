@@ -16,7 +16,7 @@ with sync_playwright() as p:
     inp = pg.locator('.rule:has(b:text-is("Channel name or call sign")) input[data-addterm]').first; inp.fill(qname); inp.press("Enter"); pg.wait_for_timeout(700)
     prev = pg.inner_text("#rPrev"); print("  preview:", prev)
     ok("1 would move" in prev, "preview counts the channel that would move")
-    pg.screenshot(path="/home/claude/rules_dialog.png")
+    pg.screenshot(path="/tmp/rules_dialog.png")
     pg.click('#modal [data-ok]'); pg.wait_for_selector('#modal h3:has-text("Rules changed")', timeout=10000); pg.wait_for_timeout(300)
     rows = pg.inner_text("#modal .scroll"); print("  proposal:", rows.replace("\n", " | ")[:200])
     pg.click('#modal [data-ok]'); pg.wait_for_timeout(1200)

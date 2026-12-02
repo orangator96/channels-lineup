@@ -13,7 +13,7 @@ with sync_playwright() as p:
     pg.evaluate("async () => { S.dirty = true; await saveToDVR(); }"); pg.wait_for_timeout(800)       # second save: a different order
     pg.evaluate("tool('Managed collections').run()"); pg.wait_for_selector("#modalBg.show"); pg.click(f'[data-versions="{slug}"]'); pg.wait_for_timeout(800)
     n = pg.locator("[data-restore]").count(); ok(n == 2, f"two earlier versions kept ({n})")
-    pg.screenshot(path="/home/claude/versions.png")
+    pg.screenshot(path="/tmp/versions.png")
     pg.locator("[data-restore]").nth(1).click(); pg.wait_for_timeout(1200)                           # the oldest = what was there originally
     now = json.loads(urllib.request.urlopen(f"{D}/dvr/collections/channels/{slug}").read())["items"]
     ok([str(x) for x in now] == [str(x) for x in orig], "restore puts the original back on the DVR")

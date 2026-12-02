@@ -19,6 +19,6 @@ with sync_playwright() as p:
     top = pg.evaluate("document.getElementById('help-rules').getBoundingClientRect().top")
     ok(pg.is_visible("#help.show") and 0 <= top < 200, f"Rules ? opens help at Rules (top {round(top)})")
     ok(pg.evaluate("document.elementFromPoint(1200, 400).closest('#help') !== null"), "help is above the dialog")
-    pg.screenshot(path="/home/claude/help.png")
+    pg.screenshot(path="/tmp/help.png")
     pg.click('#helpBody a[data-help="getting-started"]') if pg.locator('#helpBody a[data-help="getting-started"]').count() else None
     print("errors:", errs); b.close()
