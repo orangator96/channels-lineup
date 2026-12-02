@@ -18,15 +18,15 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with:
-          python-version: |
-            3.8
-            3.12
+          python-version: "3.12"
       - name: channels_lineup.py is built from src/ and docs/
         run: python3.12 build.py --check
       - name: Runs on Python 3.8 (the oldest supported)
         run: |
-          python3.8 -m py_compile channels_lineup.py
-          python3.8 -c "import importlib.util as u; s=u.spec_from_file_location('cl','channels_lineup.py'); m=u.module_from_spec(s); s.loader.exec_module(m); print(m.APP_VERSION, len(m.SEED_RULES), 'default rules')"
+          python3.12 -m pip install -q uv && python3.12 -m uv python install 3.8
+          PY38=$(python3.12 -m uv python find 3.8)
+          $PY38 -m py_compile channels_lineup.py
+          $PY38 -c "import importlib.util as u; s=u.spec_from_file_location('cl','channels_lineup.py'); m=u.module_from_spec(s); s.loader.exec_module(m); print(m.APP_VERSION, len(m.SEED_RULES), 'default rules')"
       - name: Release tag matches the app's version
         if: startsWith(github.ref, 'refs/tags/v')
         run: |
