@@ -30,8 +30,16 @@ import webbrowser
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-# Where your groups and settings are kept. In Docker, point SORTER_DATA_DIR at a mounted volume.
-DATA_DIR = os.environ.get("LINEUP_DATA_DIR") or os.environ.get("SORTER_DATA_DIR") or HERE
+def env(name):
+    """A setting from the environment. Earlier versions used LINEUP_ / SORTER_ prefixes; those still work."""
+    for n in (name, "LINEUP_" + name, "SORTER_" + name):
+        if os.environ.get(n):
+            return os.environ[n]
+    return None
+
+
+# Where your groups and settings are kept (DATA_DIR; /data, a volume, in Docker)
+DATA_DIR = env("DATA_DIR") or HERE
 os.makedirs(DATA_DIR, exist_ok=True)
 LAYOUT_FILE = os.path.join(DATA_DIR, "channels_layout.json")
 PROXY_PREFIXES = ("/devices", "/dvr/collections/channels")
@@ -1829,7 +1837,7 @@ function renderUpdateSettings() {
   const st = S.upd; if (!st) return;
   const sel = $("#updEvery");
   if (document.activeElement !== sel) sel.value = st.everyFrom === "app" ? String(st.every) : "";
-  sel.options[0].textContent = `Default (${st.everyFrom === "env" ? `${everyText(st.every)}, from LINEUP_UPDATE_EVERY` : "every hour"})`;
+  sel.options[0].textContent = `Default (${st.everyFrom === "env" ? `${everyText(st.every)}, from UPDATE_EVERY` : "every hour"})`;
   $("#updInfo").innerHTML = (st.every ? `Checks ${everyText(st.every)}${st.next ? `; next ${esc(fmtTime(st.next))}` : ""}.` : "Automatic updates are off; use <b>↻ Update Now</b>.") +
     " Channels re-reads M3U playlists once a day by default (each source can be set to refresh more often), so an hourly check picks up new channels soon after the DVR does. A check that finds nothing writes nothing.";
   $("#updHistory").innerHTML = (st.history || []).slice(0, 8).map(r => {
@@ -2081,7 +2089,7 @@ It skips saving, and says why in **⚙ Settings → Automatic Updates**, when:
 to refresh more often, and guide data once a day. An hourly check therefore picks up new channels soon after
 the DVR does. A check that finds nothing writes nothing.
 - **Change the schedule** in **⚙ Settings → Automatic Updates**: Off, 15 minutes up to once a day.
-- **Set the default** with `LINEUP_UPDATE_EVERY`. What you choose in the app wins; pick **Default** there to go
+- **Set the default** with `UPDATE_EVERY`. What you choose in the app wins; pick **Default** there to go
   back to the environment value.
 - **↻ Update Now** in the header runs one immediately.
 - The header shows when the last update ran and when the next is due. Settings lists recent runs: what was
@@ -3687,9 +3695,9 @@ class Scheduler:
         self.dvr = dvr
         self.running = None
         self.started = time.time()
-        env = os.environ.get("LINEUP_UPDATE_EVERY")
+        every = env("UPDATE_EVERY")
         try:
-            self.env_every = parse_every(env) if env is not None else None
+            self.env_every = parse_every(every) if every is not None else None
         except ValueError as e:
             print(f"Warning: {e}; using {self.DEFAULT_EVERY} minutes.", file=sys.stderr)
             self.env_every = None
@@ -4142,7 +4150,7 @@ class Handler(BaseHTTPRequestHandler):
     server_version = "ChannelsLineup/1.0"
 
     def log_message(self, fmt, *args):
-        if os.environ.get("SORTER_VERBOSE"):
+        if env("VERBOSE"):
             super().log_message(fmt, *args)
 
     # --- helpers ---------------------------------------------------------
@@ -4446,10 +4454,10 @@ def main():
     ap.add_argument("dvr", nargs="?", default=None,
                     help="Channels DVR address, e.g. 192.168.1.50 or 192.168.1.50:8089 (default: $CHANNELS_DVR or localhost:8089; "
                          "an address chosen in the app's Settings wins)")
-    ap.add_argument("--port", type=int, default=int(os.environ.get("LINEUP_PORT") or os.environ.get("SORTER_PORT") or "8090"), help="Port for this page (default 8090)")
-    ap.add_argument("--host", default=os.environ.get("LINEUP_HOST") or os.environ.get("SORTER_HOST") or "127.0.0.1",
+    ap.add_argument("--port", type=int, default=int(env("PORT") or "8090"), help="Port for this page (default 8090)")
+    ap.add_argument("--host", default=env("HOST") or "127.0.0.1",
                     help="Interface to listen on (default 127.0.0.1; use 0.0.0.0 to open from other devices, e.g. in Docker)")
-    ap.add_argument("--no-browser", action="store_true", default=bool(os.environ.get("LINEUP_NO_BROWSER") or os.environ.get("SORTER_NO_BROWSER")),
+    ap.add_argument("--no-browser", action="store_true", default=bool(env("NO_BROWSER")),
                     help="Don't open a browser automatically")
     a = ap.parse_args()
     a.dvr_given = a.dvr is not None
@@ -4473,7 +4481,7 @@ def main():
     srv = ThreadingHTTPServer((a.host, a.port), Handler)
     Handler.scheduler.start()
     every, src = Handler.scheduler.every()
-    print(f"Scheduled update: {'every %d min' % every if every else 'off'} ({ {'app': 'set in the app', 'env': 'LINEUP_UPDATE_EVERY', 'default': 'default'}[src] })", flush=True)
+    print(f"Scheduled update: {'every %d min' % every if every else 'off'} ({ {'app': 'set in the app', 'env': 'UPDATE_EVERY', 'default': 'default'}[src] })", flush=True)
     url = f"http://localhost:{a.port}/"
     print(f"Channels Lineup running at {url}  (listening on {a.host}; layout in {LAYOUT_FILE})  (Ctrl+C to stop)", flush=True)
     if not a.no_browser:

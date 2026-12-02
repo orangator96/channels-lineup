@@ -159,7 +159,7 @@ It skips saving, and says why in **⚙ Settings → Automatic Updates**, when:
 to refresh more often, and guide data once a day. An hourly check therefore picks up new channels soon after
 the DVR does. A check that finds nothing writes nothing.
 - **Change the schedule** in **⚙ Settings → Automatic Updates**: Off, 15 minutes up to once a day.
-- **Set the default** with `LINEUP_UPDATE_EVERY`. What you choose in the app wins; pick **Default** there to go
+- **Set the default** with `UPDATE_EVERY`. What you choose in the app wins; pick **Default** there to go
   back to the environment value.
 - **↻ Update Now** in the header runs one immediately.
 - The header shows when the last update ran and when the next is due. Settings lists recent runs: what was

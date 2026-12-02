@@ -1790,7 +1790,7 @@ function renderUpdateSettings() {
   const st = S.upd; if (!st) return;
   const sel = $("#updEvery");
   if (document.activeElement !== sel) sel.value = st.everyFrom === "app" ? String(st.every) : "";
-  sel.options[0].textContent = `Default (${st.everyFrom === "env" ? `${everyText(st.every)}, from LINEUP_UPDATE_EVERY` : "every hour"})`;
+  sel.options[0].textContent = `Default (${st.everyFrom === "env" ? `${everyText(st.every)}, from UPDATE_EVERY` : "every hour"})`;
   $("#updInfo").innerHTML = (st.every ? `Checks ${everyText(st.every)}${st.next ? `; next ${esc(fmtTime(st.next))}` : ""}.` : "Automatic updates are off; use <b>↻ Update Now</b>.") +
     " Channels re-reads M3U playlists once a day by default (each source can be set to refresh more often), so an hourly check picks up new channels soon after the DVR does. A check that finds nothing writes nothing.";
   $("#updHistory").innerHTML = (st.history || []).slice(0, 8).map(r => {

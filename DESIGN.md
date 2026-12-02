@@ -353,12 +353,12 @@ Channels") and the new items differ; never create or recreate collections; no DV
 unchanged since it read the layout, under `_layout_lock`.
 
 Schedule: `lineup_state.json` in the data dir (`every` minutes set in the app; `history` of the last 50 runs).
-Default 60 min (`LINEUP_UPDATE_EVERY` overrides the default; the app's choice overrides both; first check 2 min
+Default 60 min (`UPDATE_EVERY` overrides the default; the app's choice overrides both; first check 2 min
 after start). Reasoning: Channels re-reads M3U playlists daily by default (per-source refresh can be more
 often) and guide data daily; an hourly check is cheap and writes nothing when nothing changed.
 Endpoints: `GET /local/update` (status), `POST` (run now; 409 if running), `PUT {every}` (null = default).
 The page polls status every 30 s and reloads when the layout `rev` moved (not while a dialog/drag is open).
-Env vars renamed `SORTER_*` → `LINEUP_*` (old names still accepted).
+Env vars: `CHANNELS_DVR`, `UPDATE_EVERY`, `PORT`, `DATA_DIR`, `HOST`, `NO_BROWSER`, `TZ` (`env()` also accepts the old `LINEUP_` / `SORTER_` prefixes).
 
 ## Future idea: auto-generated smart collections
 

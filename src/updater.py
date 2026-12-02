@@ -1305,9 +1305,9 @@ class Scheduler:
         self.dvr = dvr
         self.running = None
         self.started = time.time()
-        env = os.environ.get("LINEUP_UPDATE_EVERY")
+        every = env("UPDATE_EVERY")
         try:
-            self.env_every = parse_every(env) if env is not None else None
+            self.env_every = parse_every(every) if every is not None else None
         except ValueError as e:
             print(f"Warning: {e}; using {self.DEFAULT_EVERY} minutes.", file=sys.stderr)
             self.env_every = None

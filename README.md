@@ -55,7 +55,7 @@ services:
       - "8090:8090"
     environment:
       CHANNELS_DVR: "192.168.1.50:8089"   # ← your Channels DVR server
-      # LINEUP_UPDATE_EVERY: "1h"         # 30m, 1h, 6h, 1d or off
+      # UPDATE_EVERY: "1h"                # 30m, 1h, 6h, 1d or off
       # TZ: "America/Chicago"             # your time zone
     volumes:
       - channels-lineup-data:/data
@@ -100,19 +100,19 @@ Open the app and follow [Getting started](docs/USER_GUIDE.md#getting-started) in
 
 ## Configuration
 
-Everything except the DVR address can be left alone. Settings chosen in the app (schedule, filing, display)
-are stored in the data folder and take priority.
+Nothing has to be set: the DVR address can be entered in the app the first time you open it. If you'd rather put
+things in the stack:
 
-| Variable | Default | Meaning |
-|---|---|---|
-| `CHANNELS_DVR` | `localhost:8089` | Your Channels DVR server, e.g. `192.168.1.50:8089` or `http://dvr.local:8089`. An address entered in ⚙ Settings → Channels DVR takes priority |
-| `LINEUP_UPDATE_EVERY` | `1h` | Default update schedule: `30m`, `1h`, `6h`, `1d`, `off` (minimum 5 minutes) |
-| `LINEUP_PORT` | `8090` | Port for the web page |
-| `LINEUP_HOST` | `0.0.0.0` in Docker, `127.0.0.1` otherwise | Interface to listen on |
-| `LINEUP_DATA_DIR` | `/data` in Docker, the script's folder otherwise | Where `channels_layout.json` and `lineup_state.json` live |
-| `TZ` | UTC | Time zone for the log |
+| Variable | Meaning |
+|---|---|
+| `CHANNELS_DVR` | Your Channels DVR, e.g. `192.168.1.50:8089`. ⚙ Settings → Channels DVR can change it |
+| `UPDATE_EVERY` | Starting schedule for automatic updates: `30m`, `1h` (the default), `6h`, `1d` or `off`. ⚙ Settings → Automatic Updates can change it |
+| `TZ` | Your time zone, e.g. `America/Chicago`, so times in the log read right |
 
-**Files in the data folder:**
+Your groups and settings are kept in the `channels-lineup-data` volume. To use a different port, change the left
+side of `ports:` (e.g. `"8091:8090"`).
+
+**Files in the volume:**
 - `channels_layout.json`: your groups, their order and your choices.
 - `lineup_state.json`: the schedule and the update history.
 
