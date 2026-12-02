@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Channels Collection Sorter</title>
+<title>Channels Lineup</title>
 <style>
 :root{
   --bg:#0f1115; --panel:#171a21; --panel2:#1e222b; --line:#2a2f3a; --text:#e6e8ee; --dim:#8b93a5;
@@ -83,6 +83,11 @@ button.danger{color:var(--bad);border-color:#5a2a2a}
 .chip{font-size:12px;padding:3px 9px;border-radius:999px;border:1px solid var(--line);background:var(--panel);cursor:pointer;color:var(--dim)}
 .chip.on{color:var(--text);border-color:var(--accent);background:#1b2740}
 .dirty{color:var(--warn);font-size:12px}
+#updateBtn{white-space:nowrap} #updateBtn.busy{opacity:.7;cursor:progress}
+.setcol{display:block;padding:10px 0;border-bottom:1px solid var(--line)} .setcol select{margin-top:8px;width:100%}
+.updrow{padding:7px 0;border-bottom:1px solid var(--line);font-size:12px}
+.updrow .t{color:var(--dim)} .updrow .sk{color:var(--warn)} .updrow .er{color:var(--bad,#ef5b5b)}
+.updrow ul{margin:4px 0 0 16px;padding:0;color:var(--dim)}
 .board{display:flex;gap:12px;padding:12px 16px;overflow-x:auto;overflow-y:hidden;align-items:stretch}
 .col{flex:0 0 280px;display:flex;flex-direction:column;background:var(--panel);border:1px solid var(--line);border-radius:var(--radius);min-height:0;max-height:100%}
 .col.special{background:#14161c}
@@ -192,8 +197,10 @@ kbd{font-size:11px;background:var(--panel2);border:1px solid var(--line);border-
 <body>
 <div class="app">
   <header>
-    <h1>Channels Collection Sorter</h1>
+    <h1>Channels Lineup</h1>
     <button class="ghost status" id="dataBtn" title="What was loaded from your DVR"><span class="dot" id="dvrDot"></span><span id="dvrStatus">Connecting…</span><span id="dataWarn" style="display:none" class="warnbadge">!</span> ▾</button>
+    <button id="updateBtn" title="Check the DVR now for new and removed channels, file new ones by your rules, and save your collections">↻ Update Now</button>
+    <span class="status" id="updStatus" title="Automatic updates: change in Settings"></span>
     <span class="spacer"></span>
     <label class="status" for="collSel">Collection</label>
     <select id="collSel" title="Channel collection to write to"></select>
@@ -264,6 +271,12 @@ kbd{font-size:11px;background:var(--panel2);border:1px solid var(--line);border-
     <label class="setrow"><input type="checkbox" id="autoNew" checked><span><b>Auto-file new channels</b><br><span class="k">When a source adds channels, file them by the rules. They stay flagged for review.</span></span></label>
     <div class="setrow" style="cursor:default"><span style="flex:1"><b>Channels stacks duplicates by</b><br><span class="k" id="stackInfo">Match the "Stack Duplicates" setting in your Channels apps. Copies that Channels stacks into one guide entry aren't treated as duplicates to review.</span></span>
       <select id="stackMode"><option value="number">Channel number</option><option value="guide">Guide data</option></select></div>
+    <h4>Automatic Updates</h4>
+    <div class="setcol"><b>Check the DVR for changes</b><br><span class="k">Files new channels by your rules (flagged for review), keeps event sources current, and saves your collections. It never overwrites a collection that was edited in Channels, and doesn't save while you have unsaved changes here.</span>
+      <select id="updEvery"><option value="">Default</option><option value="0">Off</option><option value="15">Every 15 minutes</option><option value="30">Every 30 minutes</option><option value="60">Every hour</option><option value="180">Every 3 hours</option><option value="360">Every 6 hours</option><option value="720">Every 12 hours</option><option value="1440">Once a day</option></select></div>
+    <p class="k" id="updInfo"></p>
+    <div id="updHistory"></div>
+    <h4>Display</h4>
     <label class="setrow"><input type="checkbox" id="compactCols"><span><b>Compact columns</b><br><span class="k">Narrower columns and rows, so more groups fit on screen.</span></span></label>
     <h4>Layout file</h4>
     <div class="setbtns"><button id="exportBtn">Export layout…</button><button id="importBtn">Import layout…</button></div>
@@ -885,8 +898,22 @@ function placeNewArrivals() {
 let saveTimer = null;
 function persistLayout() {
   clearTimeout(saveTimer);
-  saveTimer = setTimeout(() => api("/local/layout", { method: "PUT", body: JSON.stringify(S.layout) }).catch(e => toast("Couldn't save layout: " + e.message, "err")), 400);
+  saveTimer = setTimeout(writeLayout, 400);
 }
+// The layout carries a revision; the server refuses a stale write (the scheduled update changed it meanwhile).
+async function writeLayout() {
+  clearTimeout(saveTimer); saveTimer = null;
+  if (!S.layout) return;
+  S.layout.unsaved = !!S.dirty; // the scheduled update won't write to the DVR while you have unsaved changes
+  try {
+    const r = await api("/local/layout", { method: "PUT", body: JSON.stringify(S.layout) });
+    if (r?.rev) S.layout.rev = r.rev;
+  } catch (e) {
+    if (/→ 409/.test(e.message)) { toast("Your channels were just updated in the background. Reloading…", "err"); return reloadAfterUpdate(); }
+    toast("Couldn't save layout: " + e.message, "err");
+  }
+}
+async function flushLayout() { if (saveTimer) await writeLayout(); }
 function touch() { S.dirty = true; persistLayout(); render(); }
 
 /* ---------- Grouping helpers ---------- */
@@ -1863,7 +1890,7 @@ $("#jumpSel").addEventListener("change", e => { const gid = e.target.value; e.ta
   const g = S.layout.groups.find(g => g.id === gid); if (g?.collapsed) { g.collapsed = false; persistLayout(); render(); } scrollToGroup(gid); });
 $("#fileIn").addEventListener("change", async e => {
   const f = e.target.files[0]; if (!f) return;
-  try { const lay = JSON.parse(await f.text()); if (!lay.groups) throw new Error("Not a layout file"); S.layout = lay; reconcile(); touch(); toast("Layout imported", "ok"); }
+  try { const lay = JSON.parse(await f.text()); if (!lay.groups) throw new Error("Not a layout file"); lay.rev = S.layout?.rev; S.layout = lay; reconcile(); touch(); toast("Layout imported", "ok"); }
   catch (err) { toast("Import failed: " + err.message, "err"); }
   e.target.value = "";
 });
@@ -1958,11 +1985,72 @@ document.addEventListener("keydown", e => {
 });
 window.addEventListener("beforeunload", e => { if (S.dirty) { e.preventDefault(); e.returnValue = ""; } });
 
+/* ---------- Scheduled / manual update (runs on the server, see "Automatic Updates" in Settings) ---------- */
+const fmtTime = t => { if (!t) return ""; const d = new Date(t * 1000), today = d.toDateString() === new Date().toDateString();
+  return d.toLocaleString([], today ? { hour: "numeric", minute: "2-digit" } : { weekday: "short", hour: "numeric", minute: "2-digit" }); };
+const everyText = m => !m ? "off" : m % 1440 === 0 ? (m === 1440 ? "once a day" : `every ${m / 1440} days`) : m % 60 === 0 ? (m === 60 ? "every hour" : `every ${m / 60} hours`) : `every ${m} minutes`;
+S.upd = null;
+async function refreshUpdate(fromPoll = false) {
+  let st; try { st = await api("/local/update"); } catch { return; }
+  S.upd = st;
+  const last = st.history?.[0];
+  $("#updStatus").textContent = st.running ? "Updating…" : [last ? `Updated ${fmtTime(last.finished)}` : "", st.next ? `next ${fmtTime(st.next)}` : "auto-update off"].filter(Boolean).join(" · ");
+  renderUpdateSettings();
+  // the layout changed on the server (scheduled update): reload, unless you're in the middle of something
+  if (fromPoll && S.layout && st.rev > (S.layout.rev || 0) && !st.running && !$("#modalBg").classList.contains("show") && !S.dragUids && !saveTimer) reloadAfterUpdate();
+}
+function renderUpdateSettings() {
+  const st = S.upd; if (!st) return;
+  const sel = $("#updEvery");
+  if (document.activeElement !== sel) sel.value = st.everyFrom === "app" ? String(st.every) : "";
+  sel.options[0].textContent = `Default (${st.everyFrom === "env" ? `${everyText(st.every)}, from LINEUP_UPDATE_EVERY` : "every hour"})`;
+  $("#updInfo").innerHTML = (st.every ? `Checks ${everyText(st.every)}${st.next ? `; next ${esc(fmtTime(st.next))}` : ""}.` : "Automatic updates are off; use <b>↻ Update Now</b>.") +
+    " Channels re-reads M3U playlists once a day by default (each source can be set to refresh more often), so an hourly check picks up new channels soon after the DVR does. A check that finds nothing writes nothing.";
+  $("#updHistory").innerHTML = (st.history || []).slice(0, 8).map(r => {
+    const lines = [
+      ...(r.new || []).map(x => `New: ${esc(x.name)} (${esc(x.source)}) → ${esc(x.group)}${x.why ? ` <span class="t">· ${esc(x.why)}</span>` : ""}`),
+      ...(r.gone || []).map(x => `Ended: ${esc(x.name)} (${esc(x.source)})`),
+      ...(r.saved || []).map(x => `Saved “${esc(x.name)}”: ${x.items} channels (+${x.added} −${x.removed})`),
+      ...(r.skipped || []).map(x => `<span class="sk">Not saved: ${esc(x)}</span>`),
+    ];
+    const cls = r.status === "error" ? "er" : r.status === "skipped" ? "sk" : "";
+    return `<div class="updrow"><span class="t">${esc(fmtTime(r.finished))} · ${r.trigger === "manual" ? "Update Now" : "scheduled"}</span> <span class="${cls}">${esc(r.summary)}</span>${lines.length ? `<ul>${lines.slice(0, 12).map(l => `<li>${l}</li>`).join("")}${lines.length > 12 ? `<li>…and ${lines.length - 12} more</li>` : ""}</ul>` : ""}</div>`;
+  }).join("") || `<p class="k">No updates have run yet.</p>`;
+}
+async function reloadAfterUpdate() {
+  const last = S.upd?.history?.[0];
+  await boot();
+  if (last && last.status !== "skipped") note(`Updated ${fmtTime(last.finished)}: ${last.summary}.${(last.new || []).length ? " New channels are flagged for review." : ""}`, last.status === "error" ? "bad" : "");
+}
+async function updateNow() {
+  const btn = $("#updateBtn"); if (btn.classList.contains("busy")) return;
+  btn.classList.add("busy"); btn.textContent = "↻ Updating…"; $("#updStatus").textContent = "Checking the DVR…";
+  try {
+    await flushLayout();
+    const r = await api("/local/update", { method: "POST" });
+    await refreshUpdate();
+    await boot();
+    const extra = (r.skipped || []).length ? ` Not saved: ${r.skipped.join("; ")}.` : "";
+    note(`Update: ${r.summary}.${extra}`, r.status === "error" ? "bad" : (r.status === "skipped" || extra) ? "warn" : "");
+    toast(r.status === "ok" ? `Update: ${r.summary}` : `Update ${r.status}: ${r.summary}`, r.status === "ok" ? "ok" : "err");
+  } catch (e) { toast(/→ 409/.test(e.message) ? "An update is already running" : "Update failed: " + e.message, "err"); }
+  finally { btn.classList.remove("busy"); btn.textContent = "↻ Update Now"; refreshUpdate(); }
+}
+$("#updateBtn").addEventListener("click", updateNow);
+$("#updEvery").addEventListener("change", async e => {
+  const v = e.target.value;
+  try { S.upd = await api("/local/update", { method: "PUT", body: JSON.stringify({ every: v === "" ? null : Number(v) }) }); renderUpdateSettings(); refreshUpdate();
+    toast(v === "0" ? "Automatic updates off" : `Automatic updates: ${everyText(S.upd.every)}`, "ok"); }
+  catch (err) { toast("Couldn't change the schedule: " + err.message, "err"); }
+});
+setInterval(() => refreshUpdate(true), 30000);
+
 /* ---------- Boot ---------- */
 async function boot() {
   clearNotes();
   try {
     await loadAll(); await loadLayout();
+    S.dirty = !!S.layout.unsaved; // unsaved changes survive a reload
     if (S.layout.refM3U) await loadRefM3U(S.layout.refM3U, true);
     $("#includeUnsorted").checked = S.layout.includeUnsorted !== false;
     $("#autoNew").checked = S.layout.autoNew !== false;
@@ -1989,10 +2077,10 @@ async function boot() {
     if (S.refSummary) note(S.refSummary);
   } catch (e) {
     $("#dvrDot").className = "dot bad"; $("#dvrStatus").textContent = "Can't reach DVR";
-    $("#board").innerHTML = `<div class="loading">Couldn't talk to your Channels DVR.<br><br><code>${esc(e.message)}</code><br><br>Check the address you passed to the script (e.g. <kbd>python3 channels_sorter.py 192.168.1.50</kbd>).</div>`;
+    $("#board").innerHTML = `<div class="loading">Couldn't talk to your Channels DVR.<br><br><code>${esc(e.message)}</code><br><br>Check the address you passed to the script (e.g. <kbd>python3 channels_lineup.py 192.168.1.50</kbd>).</div>`;
   }
 }
-boot();
+boot().then(() => refreshUpdate());
 </script>
 </body>
 </html>

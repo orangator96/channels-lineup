@@ -1,4 +1,4 @@
-# Channels Collection Sorter — Design Notes
+# Channels Lineup — Design Notes
 
 Status as of 2026-12-02. Pick-up notes for continuing this project.
 
@@ -13,10 +13,11 @@ a family of collections (one per group) as a better editor than Channels' own co
 
 ## Current implementation
 
-Single file: `channels_sorter.py` (Python 3 standard library only).
+Single file: `channels_lineup.py` (Python 3 standard library only), built by `build.py` from
+`src/server_template.py` + `src/updater.py` + `src/ui.html`.
 
 ```
-python3 channels_sorter.py <DVR_IP[:port]> [--port 8090] [--host 127.0.0.1] [--no-browser]
+python3 channels_lineup.py <DVR_IP[:port]> [--port 8090] [--host 127.0.0.1] [--no-browser]
 ```
 
 - The Python server serves the web UI (HTML/JS embedded in the file) and **proxies** the UI's API calls to the
@@ -146,18 +147,7 @@ shaped like the API above). Check on the real server, using a **test collection*
    **pinned** (rules only place new / unfiled channels). Keep the rule format general from day one
    (migrating saved layouts later is the expensive part); a crude editor (even JSON) is fine initially.
    The UI calls the server to evaluate rules so UI and background job can never disagree.
-3. **Background job + Docker** (small once step 2 exists). *Done so far:* the UI ships as an image built by
-   GitHub Actions (`ghcr.io/orangator96/channels-lineup`), layout on a `/data` volume, config via env.
-   - Periodically: diff DVR channels vs `known`, file **new channels only** by rules; unmatched → Unsorted
-     (still saved, so they appear in the guide); save; flag everything it placed for review (`pendingNew`).
-   - **Skip missing-channel processing** in the job — missing is determined/shown only in the UI.
-     But build saved `items` from the whole layout, not just what the DVR returned on that run, so an
-     outage never drops channels.
-   - Safety: skip the run if any source failed to load; before saving, verify the collection's `items`
-     still equal what was last saved (if edited in Channels' UI, don't overwrite — flag/notify instead);
-     lock so UI and job don't both write the layout.
-   - Docker: `python:3-slim` + the script; env `CHANNELS_DVR`; volume for `channels_layout.json`;
-     listen on `0.0.0.0` (note: then reachable by anyone on the LAN).
+3. **Background job + Docker: done (2026-12-02),** see *Scheduled update* below.
 4. **Later, as needed:** proper rule editor; distinguish "filed by your rule" vs "filed by built-in guess"
    badges; notifications (ntfy / Pushover / email); channels in multiple groups and **one collection per
    group** (rules make multi-membership natural), i.e. a general editor for families of collections.
@@ -280,6 +270,32 @@ filed automatically from Unsorted; `fileLowerCopies` only ever moves the arrivin
 - Logos: fetched through `/local/img` (same-origin, so they can be analyzed); failures aren't cached and fall
   back to the direct URL; transparent padding is zoomed away; dark logos get `invert + hue-rotate` instead of a
   light box. Status/load messages live in the panel behind the header connection indicator.
+
+## Scheduled update (added 2026-12-02)
+
+`src/updater.py` is a Python port of the page's load path for changed channels: `reconcile()` (new → Unsorted,
+ended dynamic channels dropped into `droppedKeys`, hidden = nonexistent) → `enforceDynamic()` → `placeNewArrivals()`
+(`guessType2`, number-order insertion) → `fileLowerCopies()` (`markStacks`/`markDuplicates`) → save
+(`buildItems`/`groupItems`, item strings kept as the main collection already has them, like `matchCollection`).
+The rule tables (`TYPE_RULES`, `GENRE_RULES`, `GUIDE_RULES`, `GUIDE_SKIP`, `NETWORK_RE`, `PALETTE`) are parsed
+out of the page's script at startup, so the two can't drift; `tests/parity.py` checks every channel's type *and
+reason* against the page, `tests/e2e.py` checks the job's layout equals the page's for the same arrivals.
+Missing-channel marking is left to the page (the job never adds `missing` flags or drops non-dynamic channels).
+
+Safety: skip the run if a non-excluded source fails/empties; skip if the layout has no `known` snapshot (page never
+opened); per collection, write only if `lastSaved[slug]` exists and equals the DVR's current items (else "edited in
+Channels") and the new items differ; never create or recreate collections; no DVR writes while
+`layout.unsaved` (the page persists `S.dirty` there; it also restores it on reload). Layout writes carry
+`rev`; the server refuses a page PUT with a stale `rev` (409 → page reloads); the job commits only if `rev` is
+unchanged since it read the layout, under `_layout_lock`.
+
+Schedule: `lineup_state.json` in the data dir (`every` minutes set in the app; `history` of the last 50 runs).
+Default 60 min (`LINEUP_UPDATE_EVERY` overrides the default; the app's choice overrides both; first check 2 min
+after start). Reasoning: Channels re-reads M3U playlists daily by default (per-source refresh can be more
+often) and guide data daily; an hourly check is cheap and writes nothing when nothing changed.
+Endpoints: `GET /local/update` (status), `POST` (run now; 409 if running), `PUT {every}` (null = default).
+The page polls status every 30 s and reloads when the layout `rev` moved (not while a dialog/drag is open).
+Env vars renamed `SORTER_*` → `LINEUP_*` (old names still accepted).
 
 ## Future idea: auto-generated smart collections
 

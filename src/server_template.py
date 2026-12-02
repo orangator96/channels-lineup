@@ -1,23 +1,18 @@
 #!/usr/bin/env python3
 """
-Channels Collection Sorter
---------------------------
-A small local web app for arranging your Channels DVR channels into groups
-(News, Sports, Movies, ...) and writing them, in that order, into a Channel
-Collection.
+Channels Lineup
+---------------
+Group and order your Channels DVR channels (News, Sports, Movies, ...) and keep
+channel collections such as "All Channels" in that order, including new channels
+that show up later.
 
 Usage:
-    python3 channels_sorter.py [DVR_ADDRESS] [--port 8090]
+    python3 channels_lineup.py [DVR_ADDRESS] [--port 8090]
 
-    DVR_ADDRESS  defaults to localhost:8089. Examples: 192.168.1.50
-                 192.168.1.50:8089   http://media-server:8089
+    DVR_ADDRESS  defaults to localhost:8089, e.g. 192.168.1.50:8089 or http://dvr.local:8089
 
-Then open http://localhost:8090 in your browser.
-
-Only the Python 3 standard library is needed. The script serves the page and
-forwards the page's API calls to your DVR (which avoids browser CORS limits).
-Your groupings are saved next to this script in channels_layout.json.
-Nothing changes on the DVR until you click "Save to DVR".
+Then open http://localhost:8090. Only the Python 3 standard library is needed.
+See README.md for Docker, settings and how the scheduled update works.
 """
 import argparse
 import json
@@ -35,7 +30,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 # Where your groups and settings are kept. In Docker, point SORTER_DATA_DIR at a mounted volume.
-DATA_DIR = os.environ.get("SORTER_DATA_DIR") or HERE
+DATA_DIR = os.environ.get("LINEUP_DATA_DIR") or os.environ.get("SORTER_DATA_DIR") or HERE
 os.makedirs(DATA_DIR, exist_ok=True)
 LAYOUT_FILE = os.path.join(DATA_DIR, "channels_layout.json")
 PROXY_PREFIXES = ("/devices", "/dvr/collections/channels")
@@ -128,7 +123,7 @@ def _urlopen(req, timeout):
 
 
 def _http_get(url, timeout=30):
-    req = urllib.request.Request(url, headers={"User-Agent": "ChannelsSorter/1.0", "Accept": "*/*"})
+    req = urllib.request.Request(url, headers={"User-Agent": "ChannelsLineup/1.0", "Accept": "*/*"})
     with _urlopen(req, timeout) as r:
         return r.read().decode("utf-8", "replace")
 
@@ -288,13 +283,15 @@ def guide_profiles(dvr, hours=24):
         return data
 
 
+# __UPDATER__
+
 _img_cache = {}
 
 
 class Handler(BaseHTTPRequestHandler):
     dvr = "http://localhost:8089"
     img_error = ""
-    server_version = "ChannelsSorter/1.0"
+    server_version = "ChannelsLineup/1.0"
 
     def log_message(self, fmt, *args):
         if os.environ.get("SORTER_VERBOSE"):
@@ -337,19 +334,20 @@ class Handler(BaseHTTPRequestHandler):
         if path == "/local/config" and method == "GET":
             return self._send(200, json.dumps({"dvr": self.dvr, "imgError": Handler.img_error}))
         if path == "/local/layout":
-            if method == "GET":
-                if os.path.exists(LAYOUT_FILE):
-                    with open(LAYOUT_FILE, "rb") as f:
-                        return self._send(200, f.read())
-                return self._send(200, "null")
-            if method == "PUT":
-                data = self._body() or b"null"
-                json.loads(data)  # validate
-                tmp = LAYOUT_FILE + ".tmp"
-                with open(tmp, "wb") as f:
-                    f.write(data)
-                os.replace(tmp, LAYOUT_FILE)
-                return self._send(200, '{"ok":true}')
+            with _layout_lock:
+                if method == "GET":
+                    if os.path.exists(LAYOUT_FILE):
+                        with open(LAYOUT_FILE, "rb") as f:
+                            return self._send(200, f.read())
+                    return self._send(200, "null")
+                if method == "PUT":
+                    lay = json.loads(self._body() or b"null")
+                    if not isinstance(lay, dict):
+                        return self._send(400, '{"error":"layout must be an object"}')
+                    cur = (read_layout() or {}).get("rev") or 0
+                    if "rev" in lay and (lay.get("rev") or 0) != cur:  # changed by the scheduled update since the page loaded it
+                        return self._send(409, json.dumps({"error": "layout changed by the scheduled update", "rev": cur}))
+                    return self._send(200, json.dumps({"ok": True, "rev": write_layout(lay)}))
         if path.startswith("/local/m3u/") and method == "GET":
             dev = urllib.parse.unquote(path[len("/local/m3u/"):])
             entries, origin, notes = m3u_for_device(self.dvr, dev)
@@ -367,7 +365,7 @@ class Handler(BaseHTTPRequestHandler):
                 hit = (b"", "")
                 for attempt in range(2):  # retry once; failures are never cached
                     try:
-                        req = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0 (ChannelsSorter)"})
+                        req = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0 (ChannelsLineup)"})
                         with _urlopen(req, 15) as r:
                             hit = (r.read(2_000_000), r.headers.get("Content-Type", "image/png"))
                         break
@@ -394,6 +392,24 @@ class Handler(BaseHTTPRequestHandler):
         if path == "/local/parse-m3u" and method == "POST":
             text = (self._body() or b"").decode("utf-8", "replace")
             return self._send(200, json.dumps({"entries": parse_m3u(text), "origin": "uploaded file"}))
+        if path == "/local/update":
+            sch = Handler.scheduler
+            if method == "GET":
+                return self._send(200, json.dumps(sch.status()))
+            if method == "POST":  # Update now
+                rec = sch.run("manual")
+                if rec is None:
+                    return self._send(409, json.dumps({"error": "an update is already running"}))
+                return self._send(200, json.dumps(rec))
+            if method == "PUT":  # {"every": minutes, 0 = off, null = back to the default}
+                body = json.loads(self._body() or b"{}")
+                st = read_state()
+                if body.get("every") is None:
+                    st.pop("every", None)
+                else:
+                    st["every"] = max(0, int(body["every"]))
+                write_state(st)
+                return self._send(200, json.dumps(sch.status()))
         if path == "/settings":  # read-only: used for the DVR's source priority
             return self._proxy("GET") if method == "GET" else self._send(405, '{"error":"read only"}')
         if path.startswith(PROXY_PREFIXES):
@@ -414,17 +430,18 @@ class Handler(BaseHTTPRequestHandler):
 
 
 def main():
-    ap = argparse.ArgumentParser(description="Group and order Channels DVR channels into a Channel Collection.")
+    ap = argparse.ArgumentParser(description="Channels Lineup: group and order Channels DVR channels into channel collections.")
     ap.add_argument("dvr", nargs="?", default=os.environ.get("CHANNELS_DVR", "localhost:8089"),
                     help="DVR address, e.g. 192.168.1.50 or 192.168.1.50:8089 (default localhost:8089)")
-    ap.add_argument("--port", type=int, default=int(os.environ.get("SORTER_PORT", "8090")), help="Port for this page (default 8090)")
-    ap.add_argument("--host", default=os.environ.get("SORTER_HOST", "127.0.0.1"),
+    ap.add_argument("--port", type=int, default=int(os.environ.get("LINEUP_PORT") or os.environ.get("SORTER_PORT") or "8090"), help="Port for this page (default 8090)")
+    ap.add_argument("--host", default=os.environ.get("LINEUP_HOST") or os.environ.get("SORTER_HOST") or "127.0.0.1",
                     help="Interface to listen on (default 127.0.0.1; use 0.0.0.0 to open from other devices, e.g. in Docker)")
-    ap.add_argument("--no-browser", action="store_true", default=bool(os.environ.get("SORTER_NO_BROWSER")),
+    ap.add_argument("--no-browser", action="store_true", default=bool(os.environ.get("LINEUP_NO_BROWSER") or os.environ.get("SORTER_NO_BROWSER")),
                     help="Don't open a browser automatically")
     a = ap.parse_args()
 
     Handler.dvr = normalise_dvr(a.dvr)
+    Handler.scheduler = Scheduler(Handler.dvr)
     try:
         with _urlopen(Handler.dvr + "/devices", 5) as r:
             n = len(json.load(r))
@@ -434,8 +451,11 @@ def main():
         print("The page will still start; check the address if channels don't load.", file=sys.stderr)
 
     srv = ThreadingHTTPServer((a.host, a.port), Handler)
+    Handler.scheduler.start()
+    every, src = Handler.scheduler.every()
+    print(f"Scheduled update: {'every %d min' % every if every else 'off'} ({ {'app': 'set in the app', 'env': 'LINEUP_UPDATE_EVERY', 'default': 'default'}[src] })", flush=True)
     url = f"http://localhost:{a.port}/"
-    print(f"Channels Collection Sorter running at {url}  (listening on {a.host}; layout in {LAYOUT_FILE})  (Ctrl+C to stop)", flush=True)
+    print(f"Channels Lineup running at {url}  (listening on {a.host}; layout in {LAYOUT_FILE})  (Ctrl+C to stop)", flush=True)
     if not a.no_browser:
         try:
             webbrowser.open(url)
