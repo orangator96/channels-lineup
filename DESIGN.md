@@ -358,7 +358,7 @@ after start). Reasoning: Channels re-reads M3U playlists daily by default (per-s
 often) and guide data daily; an hourly check is cheap and writes nothing when nothing changed.
 Endpoints: `GET /local/update` (status), `POST` (run now; 409 if running), `PUT {every}` (null = default).
 The page polls status every 30 s and reloads when the layout `rev` moved (not while a dialog/drag is open).
-Env vars: `CHANNELS_DVR`, `UPDATE_EVERY`, `PORT`, `DATA_DIR`, `HOST`, `NO_BROWSER`, `TZ` (`env()` also accepts the old `LINEUP_` / `SORTER_` prefixes).
+Env vars: `CHANNELS_DVR`, `UPDATE_EVERY`, `PORT`, `DATA_DIR`, `HOST`, `NO_BROWSER` (`env()` also accepts the old `LINEUP_` / `SORTER_` prefixes). No TZ: the page shows times in the browser's zone; server-side times are UTC.
 
 ## Future idea: auto-generated smart collections
 

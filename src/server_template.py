@@ -374,7 +374,7 @@ def diagnostics(dvr):
     sch = Handler.scheduler.status() if getattr(Handler, "scheduler", None) else {}
     out.append(f"Automatic updates: {'every %d min' % sch['every'] if sch.get('every') else 'off'} ({sch.get('everyFrom')})")
     for r in (sch.get("history") or [])[:8]:
-        out.append(f"  {time.strftime('%Y-%m-%d %H:%M', time.localtime(r.get('finished') or 0))} {r.get('trigger')}: {r.get('status')}: {r.get('summary')}"
+        out.append(f"  {time.strftime('%Y-%m-%d %H:%M UTC', time.gmtime(r.get('finished') or 0))} {r.get('trigger')}: {r.get('status')}: {r.get('summary')}"
                    + "".join(f"\n      not saved: {x}" for x in r.get("skipped") or []))
     return "\n".join(out) + "\n"
 

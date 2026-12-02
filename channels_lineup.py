@@ -3665,7 +3665,7 @@ class Updater:
                 return self.result("skipped", "Your layout changed while updating; will try again next time.")
             lu.save_collections()
             if json.dumps(lu.L, sort_keys=True) != before:
-                lu.L["lastAuto"] = time.strftime("%Y-%m-%dT%H:%M:%S")
+                lu.L["lastAuto"] = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
                 write_layout(lu.L)
         return self.result("ok", self.summary())
 
@@ -4139,7 +4139,7 @@ def diagnostics(dvr):
     sch = Handler.scheduler.status() if getattr(Handler, "scheduler", None) else {}
     out.append(f"Automatic updates: {'every %d min' % sch['every'] if sch.get('every') else 'off'} ({sch.get('everyFrom')})")
     for r in (sch.get("history") or [])[:8]:
-        out.append(f"  {time.strftime('%Y-%m-%d %H:%M', time.localtime(r.get('finished') or 0))} {r.get('trigger')}: {r.get('status')}: {r.get('summary')}"
+        out.append(f"  {time.strftime('%Y-%m-%d %H:%M UTC', time.gmtime(r.get('finished') or 0))} {r.get('trigger')}: {r.get('status')}: {r.get('summary')}"
                    + "".join(f"\n      not saved: {x}" for x in r.get("skipped") or []))
     return "\n".join(out) + "\n"
 

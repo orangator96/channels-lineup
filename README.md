@@ -56,7 +56,6 @@ services:
     environment:
       CHANNELS_DVR: "192.168.1.50:8089"   # ← your Channels DVR server
       # UPDATE_EVERY: "1h"                # 30m, 1h, 6h, 1d or off
-      # TZ: "America/Chicago"             # your time zone
     volumes:
       - channels-lineup-data:/data
 volumes:
@@ -107,7 +106,6 @@ things in the stack:
 |---|---|
 | `CHANNELS_DVR` | Your Channels DVR, e.g. `192.168.1.50:8089`. ⚙ Settings → Channels DVR can change it |
 | `UPDATE_EVERY` | Starting schedule for automatic updates: `30m`, `1h` (the default), `6h`, `1d` or `off`. ⚙ Settings → Automatic Updates can change it |
-| `TZ` | Your time zone, e.g. `America/Chicago`, so times in the log read right |
 
 Your groups and settings are kept in the `channels-lineup-data` volume. To use a different port, change the left
 side of `ports:` (e.g. `"8190:8189"`).

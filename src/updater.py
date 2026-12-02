@@ -1275,7 +1275,7 @@ class Updater:
                 return self.result("skipped", "Your layout changed while updating; will try again next time.")
             lu.save_collections()
             if json.dumps(lu.L, sort_keys=True) != before:
-                lu.L["lastAuto"] = time.strftime("%Y-%m-%dT%H:%M:%S")
+                lu.L["lastAuto"] = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
                 write_layout(lu.L)
         return self.result("ok", self.summary())
 
