@@ -585,12 +585,261 @@ def analyze_dups(ch, prio, L, stack_found=None):
     return {"stackOf": stack_of, "stackN": stack_n, "sets": out}
 
 
-class Updater:
-    """One update run against the DVR. Mirrors the page's data model (see DESIGN.md)."""
+DEFAULT_GROUPS = ["Locals", "News", "Sports", "Entertainment", "Movies", "Kids & Family", "Documentary & Learning",
+                  "Lifestyle", "Classic TV", "Music", "Spanish", "Religious"]
 
-    def __init__(self, dvr):
-        self.dvr = dvr
-        self.log = {"new": [], "gone": [], "saved": [], "skipped": [], "notes": []}
+
+def new_layout():
+    groups = [{"id": _new_id(), "name": TYPE_DEFAULT_NAMES.get(n, n), "color": PALETTE[i % len(PALETTE)]} for i, n in enumerate(DEFAULT_GROUPS)]
+    return {"groups": groups, "members": {}, "collection": None, "includeUnsorted": True,
+            "typeGroups": {n: groups[i]["id"] for i, n in enumerate(DEFAULT_GROUPS)}}
+
+
+def coll_name(c):
+    return c.get("name") or c.get("title") or c.get("slug")
+
+
+class Lineup:
+    """Your groups (the layout) applied to the DVR's channels (a Snapshot). Everything that changes the layout by
+    rule lives here, used by both the page (through /local/engine/...) and the scheduled update:
+    new and missing channels, event sources, filing, duplicates, sorting, and what gets saved where.
+    Channels in self.ch include missing ones (in the layout but not on the DVR), shaped like the page's."""
+
+    def __init__(self, snap, L=None):
+        self.snap, self.dvr = snap, snap.dvr
+        self.L = L if L and L.get("groups") else new_layout()
+        self.L.setdefault("members", {})
+        for c in (self.L.get("dynamicSources") or {}).values():  # older layouts kept this on the source
+            g = next((g for g in self.L["groups"] if g["id"] == c.get("group")), None)
+            if g and not g.get("saveTo"):
+                g["saveTo"] = "main" if c.get("saveTo") == "main" else "own"
+                if c.get("collSlug"):
+                    g["collSlug"], g["collName"] = c["collSlug"], c.get("collName")
+            for k in ("saveTo", "collSlug", "collName"):
+                c.pop(k, None)
+        self.devices, self.prio, self.hidden_uids = snap.devices, snap.prio, snap.hidden_uids
+        self.stack_found = (snap.stack_found or {}).get("value")
+        self.ch = dict(snap.ch)
+        self.missing = {}
+        self.key_override = {}
+        self.collections = None
+        self.log = {"new": [], "gone": [], "removed": [], "saved": [], "skipped": [], "notes": []}
+        self.notices = {}
+
+    def add_missing(self, uid, k, reason):
+        dev = uid[:uid.index("|")]
+        d = next((d for d in self.devices if d["DeviceID"] == dev), None)
+        c = {"uid": uid, "key": _jstr(k.get("key") if k.get("key") is not None else uid[uid.index("|") + 1:]), "altKeys": [],
+             "number": _jstr(k.get("number")), "name": k.get("name") or uid[uid.index("|") + 1:], "callsign": "", "logo": k.get("logo") or "",
+             "hidden": False, "categories": [], "source": (d.get("FriendlyName") or dev) if d else (k.get("source") or dev),
+             "deviceId": dev, "hdhr": bool(k.get("hdhr")), "raw": {}, "m3uGroup": "", "m3uGenres": "", "missing": True, "reason": reason,
+             "favorite": False, "hd": False}
+        self.ch[uid] = self.missing[uid] = c
+
+    def reconcile(self):
+        """New channels → Unsorted (flagged), vanished ones stay in place marked missing (ended event-source
+        channels are forgotten), the snapshot of known channels is updated."""
+        L, sn = self.L, self.snap
+        first_run = not isinstance(L.get("known"), list)
+        known = set(L.get("known") or [])
+        info = L.get("knownInfo") or {}
+        offline = sn.offline
+        self.offline_kept, self.removed = 0, []
+        dropped = L.setdefault("droppedKeys", [])
+        for u in L.get("known") or []:
+            if u in self.ch or u in self.hidden_uids:
+                continue
+            dev = u[:u.index("|")] if "|" in u else u
+            if self.dyn_cfg(dev) and dev not in offline:  # ended event: forget it, ignore its key if still in a collection
+                k = info.get(u, {}).get("key")
+                if k is not None and _jstr(k) not in dropped:
+                    dropped.append(_jstr(k))
+                self.log["gone"].append({"uid": u, "name": info.get(u, {}).get("name", u), "source": info.get(u, {}).get("source", "")})
+                continue
+            was_missing = bool(info.get(u, {}).get("missing"))
+            self.add_missing(u, info.get(u) or {}, "source didn't load" if dev in offline else (info.get(u, {}).get("reason") or "no longer on the DVR"))
+            if dev in offline:
+                self.offline_kept += 1
+            elif not was_missing:
+                self.removed.append(u)
+        L["pendingNew"] = [u for u in (L.get("pendingNew") or []) if u in self.ch and not self.dyn_cfg(u.split("|")[0])]
+        seen, all_g = set(), [UNSORTED, EXCLUDED] + [g["id"] for g in L["groups"]]
+        for gid in list(L["members"]):
+            if gid not in all_g:
+                del L["members"][gid]
+        for gid in all_g:
+            out = []
+            for u in L["members"].get(gid) or []:
+                if u in self.ch and u not in seen:
+                    seen.add(u); out.append(u)
+            L["members"][gid] = out
+        self.just_arrived = []
+        for u, c in self.ch.items():
+            if u not in seen:
+                L["members"][UNSORTED].append(u)
+                if not first_run and u not in known and not self.dyn_cfg(c["deviceId"]):
+                    self.just_arrived.append(u)
+        live_keys = {_jstr(c["key"]) for c in self.ch.values() if not c.get("missing")}
+        L["droppedKeys"] = [k for k in dropped if k not in live_keys][-1000:]
+        self.enforce_dynamic()
+        for u in self.just_arrived:
+            if u not in L["pendingNew"]:
+                L["pendingNew"].append(u)
+        self.removed_names = [info.get(u, {}).get("name") or (L.get("knownNames") or {}).get(u) or u.split("|")[-1] for u in self.removed]
+        for u, nm in zip(self.removed, self.removed_names):
+            self.log["removed"].append({"uid": u, "name": nm, "source": info.get(u, {}).get("source", "")})
+        self.snapshot_known()
+        L.pop("knownNames", None)
+        self.sort_list(UNSORTED, "number")
+
+    def snapshot_known(self):
+        self.L["known"] = list(self.ch)
+        self.L["knownInfo"] = {u: dict({"name": c["name"], "number": c["number"], "key": c["key"], "hdhr": c["hdhr"], "logo": c["logo"],
+                                        "source": c["source"]}, **({"missing": True, "reason": c["reason"]} if c.get("missing") else {}))
+                               for u, c in self.ch.items()}
+
+    def enforce_dynamic(self):
+        """Each dynamic (event) source: its group exists, its channels are in it, sorted."""
+        L = self.L
+        for dev, cfg in (L.get("dynamicSources") or {}).items():
+            g = next((g for g in L["groups"] if g["id"] == cfg.get("group")), None)
+            if not g:
+                g = self.ensure_group(cfg.get("groupName") or next((d.get("FriendlyName") or dev for d in self.devices if d["DeviceID"] == dev), dev))
+                cfg["group"] = g["id"]
+            cfg["groupName"] = g["name"]
+            target, excl = self.members(g["id"]), set(self.members(EXCLUDED))
+            mine = [u for u, c in self.ch.items() if c["deviceId"] == dev and not c.get("hidden")]
+            elsewhere = [u for u in mine if u not in target and u not in excl]
+            if elsewhere:
+                self.move(elsewhere, g["id"])
+            self.sort_list(g["id"], cfg.get("sort") or "number")
+
+    def load_collections(self):
+        if self.collections is None:
+            c = self.get("/dvr/collections/channels")
+            self.collections = c if isinstance(c, list) else []
+        return self.collections
+
+    def main_collection(self):
+        L, colls = self.L, self.load_collections()
+        main = next((c for c in colls if c.get("slug") == L.get("collection")), None)
+        if not main and L.get("collectionName"):
+            same = [c for c in colls if coll_name(c) == L["collectionName"]]
+            main = same[0] if len(same) == 1 else None
+        return main
+
+    def match_collection(self):
+        """Match the main collection's items back to channels, remembering the exact item string each one uses
+        (so saving keeps the DVR's identifiers). Items not on the DVR are kept, as missing channels."""
+        main = self.main_collection()
+        by_key, by_alt = {}, {}
+        for u, c in self.ch.items():
+            by_key.setdefault(_jstr(c["key"]), u)
+            for a in c.get("altKeys") or []:
+                by_alt.setdefault(a, u)
+        self.key_override, rank, added = {}, {}, False
+        dropped, hidden_keys = set(self.L.get("droppedKeys") or []), self.snap.hidden_keys
+        for i, k in enumerate((main or {}).get("items") or []):
+            k = _jstr(k)
+            u = by_key.get(k) or by_alt.get(k)
+            if not u and (k in dropped or k in hidden_keys):
+                continue  # an ended event (next save drops it) / hidden on the DVR
+            if not u:
+                u = f"missing|{k}"
+                if u not in self.ch:
+                    self.add_missing(u, {"key": k, "name": k, "source": "unknown source"}, "in this collection but not on the DVR")
+                    added = True
+                by_key[k] = u
+            if u not in rank:
+                rank[u], self.key_override[u] = i, k
+        if added:
+            placed = {u for l in self.L["members"].values() for u in l}
+            for u in self.ch:
+                if u.startswith("missing|") and u not in placed:
+                    self.members(UNSORTED).append(u)
+            self.snapshot_known()
+        return rank
+
+    def reconcile_managed(self):
+        """Separate collections: relink renamed ones, flag deleted ones (never recreated silently)."""
+        colls, flagged = self.load_collections(), []
+        for g in self.L["groups"]:
+            if not g.get("collSlug") or g.get("collState") == "deleted":
+                continue
+            same = next((c for c in colls if c.get("slug") == g["collSlug"]), None)
+            if same:
+                g["collName"] = coll_name(same); continue
+            by_name = [c for c in colls if coll_name(c) == g.get("collName")]
+            if len(by_name) == 1:
+                g["collSlug"] = by_name[0]["slug"]; continue
+            g["collState"] = "deleted"; flagged.append(g.get("collName") or g["name"])
+        if flagged:
+            self.notices["deleted"] = flagged
+        return flagged
+
+    def attach(self):
+        """Bring back the missing channels the layout knows about, without changing anything (for page operations)."""
+        info = self.L.get("knownInfo") or {}
+        for u in self.L.get("known") or []:
+            if u not in self.ch and u not in self.hidden_uids and "|" in u:
+                self.add_missing(u, info.get(u) or {}, info.get(u, {}).get("reason") or "no longer on the DVR")
+        return self
+
+    def open(self):
+        """What the page does on load, minus filing (which waits for guide data): see file_new."""
+        self.reconcile()
+        self.reconcile_managed()
+        self.match_collection()
+        return self
+
+    def file_new(self, uids, auto=None):
+        """File channels that just arrived (still in Unsorted) by the rules, then set lower-priority copies aside."""
+        L = self.L
+        auto = L.get("autoNew") is not False if auto is None else auto
+        arrived = [u for u in uids if u in self.members(UNSORTED)]
+        for u in arrived:
+            c = self.ch[u]
+            self.log["new"].append({"uid": u, "name": c["name"], "source": c["source"], "group": "Unsorted", "why": ""})
+        placed = 0
+        if not auto or not arrived:
+            return placed
+        todo = [u for u in arrived if not self.src_off(self.ch[u]) and not self.dyn_cfg(self.ch[u]["deviceId"])]
+        if todo and not all(self.ch[u]["m3uGroup"] or self.ch[u]["m3uGenres"] for u in todo):
+            self.snap.load_guide()  # some have no playlist category: guide data helps
+        for u in todo:
+            c = self.ch[u]
+            r = c.get("guess")
+            if not r:
+                continue
+            g = self.ensure_group(r[0])
+            self.insert_by_number(u, g["id"])
+            placed += 1
+            for x in self.log["new"]:
+                if x["uid"] == u:
+                    x.update(group=g["name"], why=r[1])
+        self.file_lower_copies(arrived)
+        return placed
+
+    def insert_by_number(self, uid, gid):
+        """Move into a group; if the group is in channel-number order, at its place in that order."""
+        l = self.members(gid)
+        nums = [num_val(self.number_of(x)) for x in l]
+        before = None
+        if all(nums[i - 1] <= nums[i] for i in range(1, len(nums))):
+            before = next((x for x in l if num_val(self.number_of(x)) > num_val(self.ch[uid]["number"])), None)
+        self.move([uid], gid, before)
+
+    def page_json(self):
+        """What the page needs after a layout operation."""
+        return {"layout": self.L, "missing": list(self.missing.values()), "keyOverride": self.key_override}
+
+    def commit(self, rev0=None):
+        """Write the layout, unless the page or an update changed it since it was read (rev0)."""
+        with _layout_lock:
+            if rev0 is not None and ((read_layout() or {}).get("rev") or 0) != rev0:
+                return False
+            write_layout(self.L)
+            return True
 
     # --- DVR I/O
     def get(self, path, timeout=30):
@@ -706,7 +955,7 @@ class Updater:
         return better_key(c, self.prio)
 
     def mark_dups(self):
-        r = analyze_dups(self.ch, self.prio, self.L, self.stack_found)
+        r = analyze_dups(self.snap.ch, self.prio, self.L, self.stack_found)
         for c in self.ch.values():
             c["stackOf"] = r["stackOf"].get(c["uid"])
         self.dup_set = {u: [self.ch[x] for x in st["uids"]] for st in r["sets"] for u in st["uids"]}
@@ -730,117 +979,6 @@ class Updater:
         return n
 
     # --- the run
-    def run(self):
-        L = self.L = read_layout()
-        if not L or not L.get("groups") or not isinstance(L.get("known"), list):
-            return self.result("skipped", "Open the app once first, so it can take a snapshot of your channels.")
-        rev0 = L.get("rev") or 0
-        sn = self.snap = Snapshot(self.dvr)
-        sn.load(L)
-        self.devices, self.prio, self.ch, self.hidden_uids = sn.devices, sn.prio, sn.ch, sn.hidden_uids
-        self.stack_found = (sn.stack_found or {}).get("value")
-        excluded = set(L.get("excludedSources") or [])
-        offline = [n for d, n in sn.offline.items() if d not in excluded]
-        if offline:
-            return self.result("skipped", f"Couldn't load channels from {', '.join(offline)}; will try again next time.")
-        known = set(L["known"])
-        info = L.setdefault("knownInfo", {})
-        dropped = L.setdefault("droppedKeys", [])
-        changed = False
-        # ended channels of dynamic sources are forgotten; hidden channels don't exist
-        for u in list(known):
-            if u in self.ch:
-                continue
-            dev = u[:u.index("|")] if "|" in u else u
-            if self.dyn_cfg(dev) or u in self.hidden_uids:
-                if self.dyn_cfg(dev):
-                    k = info.get(u, {}).get("key")
-                    if k is not None and _jstr(k) not in dropped:
-                        dropped.append(_jstr(k))
-                    self.log["gone"].append({"uid": u, "name": info.get(u, {}).get("name", u), "source": info.get(u, {}).get("source", "")})
-                known.discard(u)
-                for l in L["members"].values():
-                    if u in l:
-                        l.remove(u); changed = True
-        L["pendingNew"] = [u for u in (L.get("pendingNew") or []) if (u in self.ch or u in known) and not self.dyn_cfg(u.split("|")[0])]
-        placed = {u for l in L["members"].values() for u in l}
-        arrived = []
-        for u, c in self.ch.items():
-            if u in placed:
-                continue
-            self.members(UNSORTED).append(u); changed = True
-            if u not in known and not self.dyn_cfg(c["deviceId"]):
-                arrived.append(u)
-        live_keys = {c["key"] for c in self.ch.values()}
-        L["droppedKeys"] = [k for k in dropped if k not in live_keys][-1000:]
-        # dynamic sources: their channels live in their group, kept sorted
-        for dev, cfg in (L.get("dynamicSources") or {}).items():
-            g = next((g for g in L["groups"] if g["id"] == cfg.get("group")), None)
-            if not g:
-                g = self.ensure_group(cfg.get("groupName") or next((d.get("FriendlyName") or dev for d in self.devices if d["DeviceID"] == dev), dev))
-                cfg["group"] = g["id"]
-            cfg["groupName"] = g["name"]
-            target, excl = self.members(g["id"]), set(self.members(EXCLUDED))
-            mine = [u for u, c in self.ch.items() if c["deviceId"] == dev]
-            new_dyn = [u for u in mine if u not in known]
-            for u in new_dyn:
-                self.log["new"].append({"uid": u, "name": self.ch[u]["name"], "source": self.ch[u]["source"], "group": g["name"], "why": "event source"})
-            elsewhere = [u for u in mine if u not in target and u not in excl]
-            if elsewhere:
-                self.move(elsewhere, g["id"])
-            self.sort_list(g["id"], cfg.get("sort") or "number")
-        for u in arrived:
-            if u not in L["pendingNew"]:
-                L["pendingNew"].append(u)
-        self.sort_list(UNSORTED, "number")
-        # file new arrivals by the rules (Settings → Auto-file new channels)
-        if arrived:
-            changed = True
-            todo = [u for u in arrived if not self.src_off(self.ch[u])]
-            for u in arrived:
-                self.log["new"].append({"uid": u, "name": self.ch[u]["name"], "source": self.ch[u]["source"], "group": "Unsorted", "why": ""})
-            if L.get("autoNew") is not False and todo:
-                if not all(self.ch[u]["m3uGroup"] or self.ch[u]["m3uGenres"] for u in todo):
-                    sn.load_guide()  # some new channel has no playlist category: guide data helps
-                for u in todo:
-                    c = self.ch[u]
-                    r = c["guess"]
-                    if not r:
-                        continue
-                    g = self.ensure_group(r[0])
-                    l = self.members(g["id"])
-                    nums = [num_val(self.number_of(x)) for x in l]
-                    before = None
-                    if all(nums[i - 1] <= nums[i] for i in range(1, len(nums))):
-                        before = next((x for x in l if num_val(self.number_of(x)) > num_val(c["number"])), None)
-                    self.move([u], g["id"], before)
-                    for x in self.log["new"]:
-                        if x["uid"] == u:
-                            x.update(group=g["name"], why=r[1])
-                self.file_lower_copies(arrived)
-        # snapshot (missing channels are left for the page to show)
-        for u in self.ch:
-            known.add(u)
-        old = set(L["known"])
-        L["known"] = [u for u in L["known"] if u in known] + [u for u in self.ch if u not in old]
-        for u, c in self.ch.items():
-            prev = info.get(u, {})
-            info[u] = {"name": c["name"], "number": c["number"], "key": c["key"], "hdhr": c["hdhr"], "logo": c["logo"], "source": c["source"]}
-            if prev.get("missing"):
-                changed = True
-        for u in list(info):
-            if u not in known:
-                del info[u]
-        # save to the DVR, then commit the layout (unless the page changed it meanwhile)
-        with _layout_lock:
-            if ((read_layout() or {}).get("rev") or 0) != rev0:
-                return self.result("skipped", "Your layout changed while updating; will try again next time.")
-            self.save_collections()
-            if changed or self.log["saved"]:
-                L["lastAuto"] = time.strftime("%Y-%m-%dT%H:%M:%S")
-                write_layout(L)
-        return self.result("ok", self.summary())
-
     def items_for(self, gids, override):
         items, used = [], set()
         for gid in gids:
@@ -870,7 +1008,9 @@ class Updater:
             self.log["skipped"].append("no collection is chosen in the app yet" if not L.get("collection")
                                        else "the collection you save to isn't on the DVR any more; open the app to pick one")
         # the exact item strings the main collection already uses (matchCollection in the page)
-        by_key, by_alt, override = {}, {}, {}
+        self.match_collection()
+        override = self.key_override
+        by_key, by_alt = {}, {}
         for u in list(self.ch) + [u for u in L["known"] if u not in self.ch]:
             k, alts = self.key_of(u)
             by_key.setdefault(k, u)
@@ -923,6 +1063,8 @@ class Updater:
         ev = [x for x in lg["new"] if x.get("why") == "event source"]
         if lin:
             parts.append(f"{len(lin)} new channel{'s' if len(lin) != 1 else ''}")
+        if lg.get("removed"):
+            parts.append(f"{len(lg['removed'])} no longer on the DVR (marked missing)")
         if ev or lg["gone"]:
             parts.append(f"events: {len(ev)} added, {len(lg['gone'])} ended")
         if lg["saved"]:
@@ -930,6 +1072,49 @@ class Updater:
         if lg["skipped"]:
             parts.append(f"{len(lg['skipped'])} not saved")
         return "; ".join(parts) if parts else "No changes"
+
+    def result(self, status, summary):
+        return {"status": status, "summary": summary, **self.log}
+
+
+
+class Updater:
+    """One scheduled (or Update Now) run."""
+
+    def __init__(self, dvr):
+        self.dvr = dvr
+        self.log = {"new": [], "gone": [], "removed": [], "saved": [], "skipped": [], "notes": []}
+
+    def run(self):
+        """The scheduled update: the page's load path (reconcile, filing new channels), then save."""
+        L0 = read_layout()
+        if not L0 or not L0.get("groups") or not isinstance(L0.get("known"), list):
+            return self.result("skipped", "Open the app once first, so it can take a snapshot of your channels.")
+        rev0 = L0.get("rev") or 0
+        before = json.dumps(L0, sort_keys=True)
+        sn = Snapshot(self.dvr)
+        sn.load(L0)
+        excluded = set(L0.get("excludedSources") or [])
+        offline = [n for d, n in sn.offline.items() if d not in excluded]
+        if offline:
+            return self.result("skipped", f"Couldn't load channels from {', '.join(offline)}; will try again next time.")
+        lu = Lineup(sn, L0)
+        lu.log = self.log
+        lu.open()
+        lu.file_new(lu.just_arrived)
+        for g in lu.notices.get("deleted") or []:
+            self.log["skipped"].append(f"“{g}” was deleted in Channels, so it isn't saved any more (the app flags the group)")
+        with _layout_lock:
+            if ((read_layout() or {}).get("rev") or 0) != rev0:
+                return self.result("skipped", "Your layout changed while updating; will try again next time.")
+            lu.save_collections()
+            if json.dumps(lu.L, sort_keys=True) != before:
+                lu.L["lastAuto"] = time.strftime("%Y-%m-%dT%H:%M:%S")
+                write_layout(lu.L)
+        return self.result("ok", self.summary())
+
+    def summary(self):
+        return Lineup.summary(self)
 
     def result(self, status, summary):
         return {"status": status, "summary": summary, **self.log}

@@ -20,7 +20,7 @@ with sync_playwright() as p:
     b = p.chromium.launch(); pg = b.new_page(viewport={"width": 1400, "height": 850}); errs = []; pg.on("pageerror", lambda e: errs.append(str(e)))
     pg.goto(B); pg.wait_for_selector(".ch")
     # dynamic event source in its own collection, then a first save from the app
-    pg.evaluate("""async () => { await guidePromise; S.layout.dynamicSources = {"M3U-Events": {sort: "name"}}; enforceDynamic();
+    pg.evaluate("""async () => { await guidePromise; S.layout.dynamicSources = {"M3U-Events": {sort: "name"}}; await reapplyLayout();
         const g = S.layout.groups.find(g => g.id === S.layout.dynamicSources["M3U-Events"].group); g.saveTo = "own"; S.dirty = true;
         await saveToDVR(savePlan()); await flushLayout(); }""")
     pg.wait_for_timeout(500)

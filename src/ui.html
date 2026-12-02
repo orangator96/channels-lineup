@@ -534,30 +534,24 @@ async function loadRefM3U(url, quiet = false) {
 }
 
 /* ---------- Layout persistence ---------- */
-async function loadLayout() {
-  let lay = null;
-  try { lay = await api("/local/layout"); } catch {}
-  if (!lay || !lay.groups) {
-    lay = { groups: DEFAULT_GROUPS.map((n, i) => ({ id: newId(), name: TYPE_DEFAULT_NAMES[n] || n, color: PALETTE[i % PALETTE.length] })), members: {}, collection: null, includeUnsorted: true };
-    lay.typeGroups = Object.fromEntries(DEFAULT_GROUPS.map((n, i) => [n, lay.groups[i].id]));
-  }
-  lay.members ||= {};
-  for (const [, c] of Object.entries(lay.dynamicSources || {})) { // older layouts kept this on the source
-    const g = lay.groups.find(g => g.id === c.group);
-    if (g && !g.saveTo) { g.saveTo = c.saveTo === "main" ? "main" : "own"; if (c.collSlug) { g.collSlug = c.collSlug; g.collName = c.collName; } }
-    delete c.saveTo; delete c.collSlug; delete c.collName;
-  }
-  S.layout = lay;
-  reconcile();
+// The server applies the layout to the DVR's channels (new / missing channels, event sources, the collection's
+// items: Lineup in src/updater.py) and hands back the result; we show it.
+function adoptLayout(r) {
+  const dirty = S.dirty;
+  S.layout = r.layout;
+  for (const [u, c] of [...S.channels]) if (c.missing) S.channels.delete(u);
+  for (const c of r.missing || []) S.channels.set(c.uid, c);
+  S.keyOverride = new Map(Object.entries(r.keyOverride || {}));
+  S.dirty = dirty;
+  if (r.deleted?.length) S.deletedWarn = `${fmtList(r.deleted.map(n => `“${n}”`))} ${r.deleted.length === 1 ? "was" : "were"} deleted in Channels, so the app stopped saving ${r.deleted.length === 1 ? "it" : "them"}. Use the group's ⋯ menu to recreate or stop.`;
+  return r;
 }
-function addMissing(uid, k, reason) {
-  const dev = uid.slice(0, uid.indexOf("|"));
-  const dname = S.devices.find(d => d.DeviceID === dev);
-  S.channels.set(uid, { uid, key: String(k.key ?? uid.slice(uid.indexOf("|") + 1)), altKeys: [], number: k.number ?? "",
-    name: k.name || uid.slice(uid.indexOf("|") + 1), callsign: "", logo: k.logo || "", hidden: false, categories: [],
-    source: dname ? (dname.FriendlyName || dev) : (k.source || dev), deviceId: dev, hdhr: !!k.hdhr, raw: {}, m3uGroup: "", m3uGenres: "",
-    missing: true, reason });
+async function engineOp(op, body = {}) {
+  await flushLayout();
+  return adoptLayout(await api("/local/engine/" + op, { method: "POST", body: JSON.stringify(body) }));
 }
+// After a change that affects which channels belong where (sources, import, reset): let the server re-apply the layout
+async function reapplyLayout() { S.dirty = true; persistLayout(); await engineOp("open"); render(); }
 // Forget missing channels entirely (they stop being saved)
 function forgetMissing(uids) {
   uids = uids.filter(u => S.channels.get(u)?.missing);
@@ -571,20 +565,6 @@ function forgetMissing(uids) {
 const dynCfg = devId => S.layout?.dynamicSources?.[devId];
 const isDyn = c => !!(c && dynCfg(c.deviceId));
 function devName(id) { const d = S.devices.find(d => d.DeviceID === id); return d ? (d.FriendlyName || id) : id; }
-// Make sure each dynamic source has its group, its channels are in it, and it's sorted.
-function enforceDynamic() {
-  for (const [dev, cfg] of Object.entries(S.layout.dynamicSources || {})) {
-    let g = S.layout.groups.find(g => g.id === cfg.group);
-    if (!g) { g = ensureGroup(cfg.groupName || devName(dev)); cfg.group = g.id; }
-    cfg.groupName = g.name;
-    const mine = [...S.channels.values()].filter(c => c.deviceId === dev && !c.hidden).map(c => c.uid);
-    const target = S.layout.members[g.id] ||= [];
-    const excluded = new Set(S.layout.members[EXCLUDED] || []);
-    const elsewhere = mine.filter(u => !target.includes(u) && !excluded.has(u));
-    if (elsewhere.length) moveUids(elsewhere, g.id, null, false);
-    sortList(g.id, cfg.sort || "number");
-  }
-}
 function dynamicGroupInfo(gid) {
   const g = S.layout.groups.find(g => g.id === gid); const lines = [];
   const srcs = Object.entries(S.layout.dynamicSources || {}).filter(([, c]) => c.group === gid);
@@ -597,49 +577,6 @@ function dynamicGroupInfo(gid) {
   else if (st === "own") lines.push(`Saved only to separate collection “${cname}”`);
   else if (st === "both") lines.push(`Also saved to separate collection “${cname}”`);
   return lines.join("<br>");
-}
-function reconcile() {
-  // drop vanished channels (reported), put new ones in Unsorted (or Excluded if hidden)
-  const firstRun = !Array.isArray(S.layout.known);
-  const known = new Set(S.layout.known || []);
-  // Channels we knew about that the DVR no longer lists stay in place, marked missing (like Channels' own UI)
-  const info = S.layout.knownInfo || {};
-  S.offlineKept = 0; S.removed = [];
-  S.layout.droppedKeys ||= [];
-  for (const u of known) {
-    if (S.channels.has(u) || S.hiddenUids?.has(u)) continue;
-    const dev = u.slice(0, u.indexOf("|"));
-    if (dynCfg(dev) && !S.offline?.has(dev)) { // ended event etc.: forget it, and ignore its key if still in the collection
-      const k = info[u]?.key; if (k != null && !S.layout.droppedKeys.includes(String(k))) S.layout.droppedKeys.push(String(k));
-      continue;
-    }
-    const wasMissing = !!info[u]?.missing;
-    addMissing(u, info[u] || {}, S.offline?.has(dev) ? "source didn't load" : (info[u]?.reason || "no longer on the DVR"));
-    if (S.offline?.has(dev)) S.offlineKept++; else if (!wasMissing) S.removed.push(u);
-  }
-  S.layout.pendingNew = (S.layout.pendingNew || []).filter(u => S.channels.has(u) && !dynCfg(u.slice(0, u.indexOf("|"))));
-  const seen = new Set();
-  const all = [UNSORTED, EXCLUDED, ...S.layout.groups.map(g => g.id)];
-  for (const gid of Object.keys(S.layout.members)) if (!all.includes(gid)) delete S.layout.members[gid];
-  for (const gid of all) {
-    S.layout.members[gid] = (S.layout.members[gid] || []).filter(u => S.channels.has(u) && !seen.has(u) && seen.add(u));
-  }
-  // new channels: hidden-on-DVR ones start in Excluded, the rest in Unsorted
-  S.justArrived = [];
-  for (const [uid, c] of S.channels) if (!seen.has(uid)) {
-    S.layout.members[c.hidden ? EXCLUDED : UNSORTED].push(uid);
-    if (!firstRun && !known.has(uid) && !dynCfg(c.deviceId)) S.justArrived.push(uid);
-  }
-  // a key that is live again shouldn't be ignored; keep the list bounded
-  const liveKeys = new Set([...S.channels.values()].filter(c => !c.missing).map(c => String(c.key)));
-  S.layout.droppedKeys = S.layout.droppedKeys.filter(k => !liveKeys.has(k)).slice(-1000);
-  enforceDynamic();
-  for (const u of S.justArrived) if (!S.layout.pendingNew.includes(u)) S.layout.pendingNew.push(u);
-  S.removedNames = S.removed.map(u => (S.layout.knownInfo || {})[u]?.name || (S.layout.knownNames || {})[u] || u.split("|").pop());
-  S.layout.known = [...S.channels.keys()];
-  S.layout.knownInfo = Object.fromEntries([...S.channels].map(([u, c]) => [u, { name: c.name, number: c.number, key: c.key, hdhr: c.hdhr, logo: c.logo, source: c.source, ...(c.missing ? { missing: true, reason: c.reason } : {}) }]));
-  delete S.layout.knownNames;
-  sortList(UNSORTED, "number");
 }
 const isNew = uid => S.layout?.pendingNew?.includes(uid);
 // Pinned = placed by you; rules (re-file, auto-group) never move it. Moving to Unsorted unpins.
@@ -671,21 +608,6 @@ function markReviewed(uids) {
 function isNumberSorted(l) {
   for (let i = 1; i < l.length; i++) if (numVal(S.channels.get(l[i - 1]).number) > numVal(S.channels.get(l[i]).number)) return false;
   return true;
-}
-// File channels that just arrived (needs M3U / category playlist / guide data loaded first)
-function placeNewArrivals() {
-  const arrived = (S.justArrived || []).filter(u => (S.layout.members[UNSORTED] || []).includes(u));
-  S.justArrived = [];
-  let placed = 0;
-  if ($("#autoNew").checked) for (const u of arrived) {
-    const c = S.channels.get(u); if (srcOff(c) || isDyn(c)) continue; const t = guessType(c); if (!t) continue;
-    const g = ensureGroup(t); const l = S.layout.members[g.id] ||= [];
-    let before = null;
-    if (isNumberSorted(l)) before = l.find(x => numVal(S.channels.get(x).number) > numVal(c.number)) || null;
-    moveUids([u], g.id, before, false); placed++;
-  }
-  if ($("#autoNew").checked && arrived.length) fileLowerCopies(arrived);
-  return { arrived: arrived.length, placed };
 }
 let saveTimer = null;
 function persistLayout() {
@@ -802,8 +724,7 @@ function fillCollSel() {
   if (S.coll && (S.layout.collection !== S.coll.slug || S.layout.collectionName !== collName(S.coll))) {
     S.layout.collection = S.coll.slug; S.layout.collectionName = collName(S.coll); persistLayout();
   }
-  reconcileManaged();
-  matchCollection(); updateSaveBtn();
+  updateSaveBtn();
 }
 // dynamic group saved to its own collection? -> {name, slug} config on the source(s) that feed it
 // ---- Where each group is saved: group.saveTo = "main" (default) | "own" | "both".
@@ -816,20 +737,6 @@ function ownCollFor(gid) {
   return g && saveToOf(g) !== "main" && g.collState !== "deleted" ? { collName: g.collName || g.name, collSlug: g.collSlug } : null;
 }
 function mainName() { return S.coll ? collName(S.coll) : "the main collection"; }
-// Check managed collections against the DVR's list: relink renamed ones, flag deleted ones (never recreate silently)
-function reconcileManaged() {
-  const flagged = [];
-  for (const g of S.layout.groups) {
-    if (!g.collSlug || g.collState === "deleted") continue;
-    const same = S.collections.find(c => c.slug === g.collSlug);
-    if (same) { g.collName = collName(same); continue; }
-    const byName = S.collections.filter(c => collName(c) === g.collName);
-    if (byName.length === 1) { g.collSlug = byName[0].slug; continue; }
-    g.collState = "deleted"; flagged.push(g);
-  }
-  if (flagged.length) { persistLayout(); S.deletedWarn = `${fmtList(flagged.map(g => `“${g.collName}”`))} ${flagged.length === 1 ? "was" : "were"} deleted in Channels, so the sorter stopped saving ${flagged.length === 1 ? "it" : "them"}. Use the group's ⋯ menu to recreate or stop.`; }
-  return flagged;
-}
 function setSaveTo(g, v) {
   g.saveTo = v;
   if (v !== "main" && g.collState === "deleted") { delete g.collState; delete g.collSlug; } // choosing separate again = recreate
@@ -857,44 +764,6 @@ function buildItems() {
     sections.push({ gid, rows });
   }
   return { items, sections };
-}
-// Match the collection's stored items back to channels. Remember the exact item string
-// each matched channel uses, so re-saving keeps the DVR's own identifiers.
-function matchCollection() {
-  const byKey = new Map(), byAlt = new Map();
-  for (const c of S.channels.values()) { if (!byKey.has(c.key)) byKey.set(c.key, c.uid); for (const k of c.altKeys) if (!byAlt.has(k)) byAlt.set(k, c.uid); }
-  const rank = new Map(); S.keyOverride = new Map();
-  let added = 0;
-  (S.coll?.items || []).forEach((k, i) => {
-    k = String(k); let u = byKey.get(k) || byAlt.get(k);
-    if (!u && S.layout?.droppedKeys?.includes(k)) return; // an ended dynamic channel: let the next save drop it
-    if (!u && S.hiddenKeys?.has(k)) return;              // hidden on the DVR: doesn't exist for us
-    if (!u) { // in the collection but not on the DVR: keep it, marked missing, so saving doesn't drop it
-      u = `missing|${k}`;
-      if (!S.channels.has(u)) { addMissing(u, { key: k, name: k, source: "unknown source" }, "in this collection but not on the DVR"); added++; }
-      byKey.set(k, u);
-    }
-    if (!rank.has(u)) { rank.set(u, i); S.keyOverride.set(u, k); }
-  });
-  if (added && S.layout) {
-    const inGroup = new Set(Object.values(S.layout.members).flat());
-    for (const u of S.channels.keys()) if (u.startsWith("missing|") && !inGroup.has(u)) S.layout.members[UNSORTED].push(u);
-    S.layout.known = [...S.channels.keys()];
-    S.layout.knownInfo = { ...(S.layout.knownInfo || {}), ...Object.fromEntries([...S.channels].filter(([u]) => u.startsWith("missing|")).map(([u, c]) => [u, { name: c.name, key: c.key, source: c.source, missing: true, reason: c.reason }])) };
-    persistLayout();
-  }
-  return rank;
-}
-function pullOrder() {
-  if (!S.coll) return toast("Pick a collection first", "err");
-  const rank = matchCollection();
-  for (const gid of Object.keys(S.layout.members)) {
-    const l = S.layout.members[gid];
-    const pos = new Map(l.map((u, i) => [u, i]));
-    l.sort((a, b) => (rank.has(a) ? rank.get(a) : 1e9 + pos.get(a)) - (rank.has(b) ? rank.get(b) : 1e9 + pos.get(b)));
-  }
-  toast(`Re-ordered to match “${collName(S.coll)}” (${rank.size} of ${(S.coll.items || []).length} items matched)`, "ok");
-  touch();
 }
 async function saveToDVR(plan) {
   if (!S.coll) return toast("Pick or create a collection first", "err");
@@ -1389,7 +1258,7 @@ $("#sourcesBtn").addEventListener("click", () => {
       if (v && v !== autoSrcLabel(id)) S.layout.srcLabels[id] = v; }
     S.sources = new Set([...S.sources].filter(d => !off.includes(d)));
     S.layout.pendingNew = (S.layout.pendingNew || []).filter(u => !nd[u.slice(0, u.indexOf("|"))]);
-    enforceDynamic(); renderChips(); touch();
+    renderChips(); reapplyLayout();
     const parts = [];
     if (Object.keys(nd).length) parts.push(`dynamic: ${fmtList(Object.keys(nd).map(devName))}`);
     if (off.length) parts.push(`excluded: ${fmtList(off.map(devName))}`);
@@ -1434,12 +1303,11 @@ $("#autoNew").addEventListener("change", e => { S.layout.autoNew = e.target.chec
 
 $("#includeUnsorted").addEventListener("change", e => { S.layout.includeUnsorted = e.target.checked; touch(); });
 $("#sourceChips").addEventListener("click", e => { const c = e.target.closest(".chip"); if (!c) return; const d = c.dataset.dev; S.sources.has(d) ? S.sources.delete(d) : S.sources.add(d); renderChips(); render(); });
-$("#collSel").addEventListener("change", e => { S.coll = S.collections.find(c => c.slug === e.target.value) || null; S.layout.collection = S.coll?.slug || null; S.layout.collectionName = S.coll ? collName(S.coll) : null; matchCollection(); persistLayout(); S.dirty = true; render(); });
+$("#collSel").addEventListener("change", e => { S.coll = S.collections.find(c => c.slug === e.target.value) || null; S.layout.collection = S.coll?.slug || null; S.layout.collectionName = S.coll ? collName(S.coll) : null; S.dirty = true; engineOp("match").then(render).catch(err => toast(err.message, "err")); });
 $("#newColl").addEventListener("click", () => prompt2("New channel collection", "Creates an empty collection on your DVR. Your grouped order is written to it when you click Save.", "All Channels", "Create", n => createCollection(n).catch(e => toast(e.message, "err"))));
-const pullOrderPrompt = () => (S.coll ? confirm2("Copy order from collection", `Re-order channels inside each group to match how they're currently ordered in “${esc(collName(S.coll))}”? Group assignments don't change.`, "Copy order", pullOrder) : toast("Pick a collection first", "err"));
 $("#saveBtn").addEventListener("click", async () => {
   try { S.collections = await api("/dvr/collections/channels"); } catch {}
-  const del = reconcileManaged(); if (del.length) { render(); toast(S.deletedWarn, "err"); S.deletedWarn = null; }
+  await engineOp("match"); if (S.deletedWarn) { render(); toast(S.deletedWarn, "err"); S.deletedWarn = null; }
   const plan = savePlan();
   const li = plan.map(p => `<li><b>${esc(p.name)}</b>: ${p.items.length} channels${p.main ? " (your grouped lineup)" : ` (group “${esc(p.group.name)}”)`}${p.create ? " · <i>will be created</i>" : ""}${p.adopt ? ` · <span style="color:var(--warn)">already exists in Channels; its channels will be replaced</span>` : ""}${p.edited ? ` · <span style="color:var(--warn)">edited in Channels since your last save; will be overwritten</span>` : ""}</li>`).join("");
   const anyEdited = plan.some(p => p.edited || p.adopt);
@@ -1622,8 +1490,7 @@ const TOOL_ITEMS = () => [
   { label: "Mark everything as reviewed", run: () => { markAllReviewed([...S.channels.keys()].filter(u => needsReview(S.channels.get(u)))); persistLayout(); render(); toast("Everything marked reviewed", "ok"); } },
   { label: "Reload channels from DVR", run: () => boot() },
   { label: "Re-read guide data", run: () => loadGuide(true) },
-  { label: "Reset layout (everything → Unsorted)", danger: true, run: () => confirm2("Reset layout", "Moves every channel back to Unsorted and restores the default groups. Nothing changes on the DVR until you Save.", "Reset", () => { S.layout = { groups: DEFAULT_GROUPS.map((n, i) => ({ id: newId(), name: TYPE_DEFAULT_NAMES[n] || n, color: PALETTE[i % PALETTE.length] })), members: {}, collection: S.layout.collection, includeUnsorted: true };
-        S.layout.typeGroups = Object.fromEntries(DEFAULT_GROUPS.map((n, i) => [n, S.layout.groups[i].id])); reconcile(); touch(); }) },
+  { label: "Reset layout (everything → Unsorted)", danger: true, run: () => confirm2("Reset layout", "Moves every channel back to Unsorted and restores the default groups. Nothing changes on the DVR until you Save.", "Reset", async () => { S.dirty = true; await engineOp("reset"); render(); }) },
 ];
 const tool = prefix => TOOL_ITEMS().find(it => it !== "-" && it.label.startsWith(prefix));
 const MORE_KEEP = ["Re-file every channel", "Auto-group unsorted using M3U", "Sort every group by", "Remove empty groups", "Remove missing channels"];
@@ -1649,7 +1516,7 @@ $("#jumpSel").addEventListener("change", e => { const gid = e.target.value; e.ta
   const g = S.layout.groups.find(g => g.id === gid); if (g?.collapsed) { g.collapsed = false; persistLayout(); render(); } scrollToGroup(gid); });
 $("#fileIn").addEventListener("change", async e => {
   const f = e.target.files[0]; if (!f) return;
-  try { const lay = JSON.parse(await f.text()); if (!lay.groups) throw new Error("Not a layout file"); lay.rev = S.layout?.rev; S.layout = lay; reconcile(); touch(); toast("Layout imported", "ok"); }
+  try { const lay = JSON.parse(await f.text()); if (!lay.groups) throw new Error("Not a layout file"); lay.rev = S.layout?.rev; S.layout = lay; await reapplyLayout(); toast("Layout imported", "ok"); }
   catch (err) { toast("Import failed: " + err.message, "err"); }
   e.target.value = "";
 });
@@ -1808,25 +1675,30 @@ setInterval(() => refreshUpdate(true), 30000);
 async function boot() {
   clearNotes();
   try {
-    await loadAll(); await loadLayout(); await refreshAnalysis();
+    await loadAll();
+    const opened = adoptLayout(await api("/local/engine/open", { method: "POST", body: "{}" }));
+    await refreshAnalysis();
     S.dirty = !!S.layout.unsaved; // unsaved changes survive a reload
     $("#includeUnsorted").checked = S.layout.includeUnsorted !== false;
     $("#autoNew").checked = S.layout.autoNew !== false;
     S.status = "";
-    fillCollSel(); renderChips(); render();
-    const removed = S.removed || [];
+    const matchedFor = S.layout.collection;
+    fillCollSel(); if (S.layout.collection !== matchedFor) await engineOp("match");
+    renderChips(); render();
+    const removed = opened.removed || [], removedNames = opened.removedNames || [];
     loadGuide().then(async () => {
       await refreshAnalysis();
-      const { arrived, placed } = placeNewArrivals();
+      const arrived = (opened.arrived || []).length;
+      const placed = arrived ? (await engineOp("file-new", { uids: opened.arrived })).placed : 0;
       const msgs = [];
       if (arrived) msgs.push(`${arrived} new channel${arrived === 1 ? "" : "s"} found` + (placed ? ` — ${placed} filed into groups` : "") + (arrived - placed ? `, ${arrived - placed} in Unsorted` : "") + ". Review, then Save.");
-      if (removed.length) msgs.push(`${removed.length} channel${removed.length === 1 ? " is" : "s are"} no longer on the DVR and now marked missing: ${S.removedNames.slice(0, 6).join(", ")}${S.removedNames.length > 6 ? "…" : ""}.`);
+      if (removed.length) msgs.push(`${removed.length} channel${removed.length === 1 ? " is" : "s are"} no longer on the DVR and now marked missing: ${removedNames.slice(0, 6).join(", ")}${removedNames.length > 6 ? "…" : ""}.`);
       if (arrived || removed.length) { S.dirty = true; persistLayout(); render(); note(msgs.join(" "), "warn"); }
       if (!S.layout.tipSeen) toast("Tip: drag channels to move them · right-click a channel for actions · ⌘/Ctrl- or Shift-click to select several");
       else persistLayout();
     });
     if (!S.channels.size) note("The DVR returned no channels.", "bad");
-    if (S.offline?.size) note(`Couldn't load channels from ${fmtList([...S.offline.values()])}. ${S.offlineKept ? `${S.offlineKept} of their channels are marked missing but keep their places and are still saved.` : ""} Try Reload channels.`, "bad");
+    if (S.offline?.size) note(`Couldn't load channels from ${fmtList([...S.offline.values()])}. ${opened.offlineKept ? `${opened.offlineKept} of their channels are marked missing but keep their places and are still saved.` : ""} Try Reload channels.`, "bad");
     if (S.deletedWarn) { note(S.deletedWarn, "warn"); S.deletedWarn = null; }
     if (S.missingWarn) { note(S.missingWarn, "bad"); S.missingWarn = null; }
     if (S.m3uSummary) {
