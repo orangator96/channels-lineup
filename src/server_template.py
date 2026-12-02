@@ -298,6 +298,26 @@ class Handler(BaseHTTPRequestHandler):
             super().log_message(fmt, *args)
 
     # --- helpers ---------------------------------------------------------
+    def _engine(self, op, method):
+        """The page's view of the channels (see Snapshot in the update section)."""
+        q = urllib.parse.parse_qs(urllib.parse.urlsplit(self.path).query)
+        if op == "channels" and method == "GET":  # every channel, with playlist categories and the rules' guesses
+            return self._send(200, json.dumps(current_snapshot(self.dvr, reload="reload" in q).to_json()))
+        snap = current_snapshot(self.dvr)
+        if op == "guide" and method == "GET":  # adds guide data (slow the first time: the DVR's XMLTV export)
+            info = snap.load_guide(refresh="refresh" in q)
+            return self._send(200, json.dumps({"guide": info, "channels": snap.derived_json()}))
+        if op == "ref-m3u" and method == "POST":  # category playlist
+            url = (json.loads(self._body() or b"{}") or {}).get("url") or ""
+            ok = snap.load_ref(url)
+            snap.guess_all()
+            return self._send(200 if ok else 502, json.dumps({"summary": snap.ref_summary, "error": snap.ref_error, "channels": snap.derived_json()}))
+        if op == "import-m3u" and method == "POST":  # a playlist file picked in the page
+            entries = parse_m3u((self._body() or b"").decode("utf-8", "replace"))
+            matched, with_group = snap.import_m3u(entries)
+            return self._send(200, json.dumps({"entries": len(entries), "matched": matched, "withGroup": with_group, "channels": snap.derived_json()}))
+        return self._send(404, '{"error":"unknown engine call"}')
+
     def _send(self, code, body=b"", ctype="application/json"):
         if isinstance(body, str):
             body = body.encode()
@@ -348,6 +368,8 @@ class Handler(BaseHTTPRequestHandler):
                     if "rev" in lay and (lay.get("rev") or 0) != cur:  # changed by the scheduled update since the page loaded it
                         return self._send(409, json.dumps({"error": "layout changed by the scheduled update", "rev": cur}))
                     return self._send(200, json.dumps({"ok": True, "rev": write_layout(lay)}))
+        if path.startswith("/local/engine/"):
+            return self._engine(path[len("/local/engine/"):], method)
         if path.startswith("/local/m3u/") and method == "GET":
             dev = urllib.parse.unquote(path[len("/local/m3u/"):])
             entries, origin, notes = m3u_for_device(self.dvr, dev)

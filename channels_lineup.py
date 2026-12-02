@@ -333,80 +333,7 @@ kbd{font-size:11px;background:var(--panel2);border:1px solid var(--line);border-
 /* ---------- Constants ---------- */
 const UNSORTED = "__unsorted", EXCLUDED = "__excluded";
 const PALETTE = ["#4f8cff","#3ecf8e","#f5a524","#ef5b5b","#b67cff","#2fc6d6","#ff7ab6","#a3d35a","#ff9156","#8f9bb3","#5ad1a3","#e3c65b"];
-const TYPE_RULES = [
-  ["News",          /\b(news|cnn|hln|msnbc|cnbc|fox business|bloomberg|bbc|c-?span|newsmax|newsnation|weather|accuweather|abc news|cbs news|nbc news|sky news|al jazeera|euronews|france 24|dw|i24|cheddar|reuters|scripps news|livenow|court tv|nhk)(?![a-z])/i],
-  ["Sports",        /\b(espn|sec network|acc ?n|big ten|btn|fs1|fs2|fox sports|nfl|nba|mlb|nhl|golf|tennis|bein|cbs sports|nbc sports|sportsnet|stadium|wwe|ufc|olympic|racing|motor ?trend|speed|outdoor channel|sportsman|fubo sports|pac-?12|longhorn|marquee|yes network|nesn|msg|bally|sny|root sports|redzone|willow|dazn|pga|fight|boxing|horse|tvg|fanduel)(?![a-z])/i],
-  ["Movies",        /\b(hbo|cinemax|max|showtime|starz|encore|tcm|turner classic|amc|ifc|sundance|fxm|fx movie|movie|movies|cinema|mgm|epix|flix|hallmark movies|lifetime movie|lmn|retroplex|indieplex|sony movie|great american|reelz|film|grit)(?![a-z])/i],
-  ["Kids & Family", /\b(disney|nick|nickelodeon|nicktoons|teennick|cartoon|boomerang|pbs kids|universal kids|babyfirst|baby|kids|discovery family|toons|sprout|ryan|pocket\.?watch|lego|sesame|pok[eé]mon|duck ?tv)(?![a-z])/i],
-  ["Music",         /\b(mtv|vh1|cmt|music|stingray|bet jams|revolt|axs|vevo|qello|qwest|radio|hits|country|jazz|classical|karaoke)(?![a-z])/i],
-  ["Documentary & Learning", /\b(discovery|history|nat ?geo|national geographic|science|smithsonian|animal planet|military|ahc|american heroes|investigation|id\b|curiosity|magellan|pbs|create|world channel|nasa|love nature|wild|documentar)/i],
-  ["Lifestyle",     /\b(hgtv|food|cooking|travel|tlc|diy|magnolia|bravo|e!|lifetime|oxygen|own|we tv|wetv|hallmark|up tv|fyi|tastemade|bon app[eé]tit|home|garden|fashion|style|real ?estate|ion|qvc|hsn|shop)(?![a-z])/i],
-  ["Spanish",       /\b(univision|telemundo|unimas|galavision|estrella|azteca|cnn en espa[ñn]ol|espn deportes|tudn|fox deportes|discovery en espa[ñn]ol|universo|canal|cine|novelas|latino|espa[ñn]ol|en vivo|pura|vix)(?![a-z])/i],
-  ["Religious",     /\b(ewtn|tbn|daystar|church|gospel|god|faith|catholic|christian|bible|byu|inspiration|jewish|hillsong)(?![a-z])/i],
-  ["Classic TV",    /\b(me ?tv|metv|antenna|cozi|decades|buzzr|catchy|retro|classic|tv land|heroes & icons|h&i|story television|rewind|start tv|movies!|charge|comet|laff|bounce|court tv mystery|ion mystery|dabl|gettv|circle)(?![a-z])/i],
-  ["Entertainment", /\b(usa|tnt|tbs|fx|fxx|syfy|a&e|paramount|comedy|e!|freeform|bet|vice|trutv|cw|abc|cbs|nbc|fox|mynetwork|pop|ovation|bravo|logo|reelz|game show|gsn|nat|adult swim|tv one|cleo)(?![a-z])/i],
-];
-// Generic words that show up in M3U group-title / tvc-guide-genres values
-const GENRE_RULES = [
-  ["Locals", /^(local|locals|antenna|ota|over the air|local channels|local stations)$/i],
-  ["News", /news|weather|politic|business|finance/i],
-  ["Sports", /sport|football|soccer|basketball|baseball|hockey|racing|fight|ppv|league/i],
-  ["Kids & Family", /kid|child|family|cartoon|anim|junior|teen/i],
-  ["Movies", /movie|film|cinema|premium/i],
-  ["Music", /music|radio|concert/i],
-  ["Documentary & Learning", /docu|science|nature|history|learn|educat|knowledge|discover/i],
-  ["Lifestyle", /lifestyle|food|cook|home|travel|reality|shopping|fashion|outdoor/i],
-  ["Spanish", /spanish|latino|latin|espa[ñn]ol|en espa|hispan/i],
-  ["Religious", /relig|faith|christian|gospel|church|spiritual/i],
-  ["Classic TV", /classic|retro|vintage|oldies|westerns?/i],
-  ["Entertainment", /entertain|comedy|drama|series|general|variety|crime|mystery|game show|tv shows?/i],
-];
-function mapLabel(text) {
-  if (!text) return null;
-  // multi-valued tags ("Entertainment;Movies", "News | Weather"): first part that maps wins
-  for (const part of String(text).split(/[;|,/]/).map(x => x.trim()).filter(Boolean))
-    for (const [type, re] of GENRE_RULES) if (re.test(part)) return type;
-  return null;
-}
-const firstGroup = g => String(g || "").split(/;/)[0].trim();
-// Gracenote guide categories/genres -> type
-const GUIDE_RULES = [
-  ["Movies", /^(movie|feature film|tv movie|short film)$/i],
-  ["Sports", /sport/i],
-  ["News", /news|weather|public affairs|politic|business|consumer|law/i],
-  ["Kids & Family", /child|animated|anime|cartoon|kids|family/i],
-  ["Music", /music|concert/i],
-  ["Documentary & Learning", /documentary|science|nature|history|educational|biography|technology|animals|environment|military/i],
-  ["Lifestyle", /cooking|food|home|garden|travel|reality|shopping|fashion|auto|outdoor|fishing|hunting|house|how-to|health|fitness|exercise|parenting|self improvement/i],
-  ["Religious", /religio|spiritual/i],
-  ["Entertainment", /comedy|drama|sitcom|crime|mystery|suspense|action|adventure|game show|talk|soap|variety|horror|science fiction|fantasy|romance|western|thriller|awards|entertainment|standup/i],
-];
-const GUIDE_SKIP = /^(series|special|episode|paid programming|sports non-event|sports event|miniseries|theatre event)$/i;
-function typeFromGuide(g) {
-  if (!g || !g.total) return null;
-  if ((g.langs?.es || 0) / g.total >= 0.5) return { type: "Spanish", share: g.langs.es / g.total };
-  const score = {};
-  for (const [cat, sec] of Object.entries(g.cats)) {
-    let t = null;
-    if (/^sports (non-)?event$/i.test(cat)) t = "Sports";
-    else if (!GUIDE_SKIP.test(cat)) for (const [type, re] of GUIDE_RULES) if (re.test(cat)) { t = type; break; }
-    if (t) score[t] = Math.max(score[t] || 0, 0) + sec;
-  }
-  // Movies/Sports are show *types*; their airings also carry genres (Drama, Action…), so let them win outright
-  for (const t of ["Movies", "Sports"]) if ((score[t] || 0) / g.total >= 0.5) return { type: t, share: score[t] / g.total };
-  const order = GUIDE_RULES.map(r => r[0]);
-  const best = Object.entries(score).sort((a, b) => b[1] - a[1] || order.indexOf(a[0]) - order.indexOf(b[0]))[0];
-  if (!best) return null;
-  const share = Math.min(1, best[1] / g.total);
-  return share >= 0.35 ? { type: best[0], share } : null;
-}
-function guideSummary(g) {
-  if (!g) return "";
-  return Object.entries(g.cats).filter(([c]) => !GUIDE_SKIP.test(c) || /sports/i.test(c)).sort((a, b) => b[1] - a[1]).slice(0, 4)
-    .map(([c, s]) => `${Math.round(100 * s / g.total)}% ${c}`).join(", ");
-}
-// broadcast networks; digits may follow ("FOX28", "CBS12"), letters may not ("Foxtel", "Ionic")
-const NETWORK_RE = /\b(abc|cbs|nbc|fox|pbs|cw|my ?network ?tv|mntv|mytv|ion|telemundo|univision|unimas)(?![a-z])/i;
+// (filing rules, guide categories and playlist matching live on the server: src/updater.py)
 const affiliateOf = c => String(c.raw?.Affiliate ?? c.raw?.affiliate ?? c.raw?.AffiliateName ?? "").trim();
 // Rule "types" are internal keys; the group a type files into is remembered by id (layout.typeGroups),
 // so renaming a group doesn't break auto-filing. New layouts name the Locals group "Local Stations".
@@ -425,7 +352,6 @@ const S = {
 const $ = s => document.querySelector(s);
 const fmtList = (xs, n = 3) => xs.length <= n ? xs.join(", ") : `${xs.slice(0, n).join(", ")} and ${xs.length - n} more`;
 const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
-const uidOf = (dev, ch) => `${dev.DeviceID}|${ch.ID ?? ch.GuideNumber}`;
 const numVal = n => { const f = parseFloat(n); return isNaN(f) ? 1e9 : f; };
 const newId = () => "g" + Math.random().toString(36).slice(2, 9);
 
@@ -604,7 +530,7 @@ function openDupDialog(uid) {
     ["Name", c => esc(c.name) + (c.callsign && c.callsign !== c.name ? ` <span class="k">(${esc(c.callsign)})</span>` : "")],
     ["Gracenote ID", c => esc(c.raw?.Station || "—")],
     ["Affiliate", c => esc(affiliateOf(c) || "—")],
-    ["Guide (24h)", c => c.guide ? esc(guideSummary(c.guide)) : "—"],
+    ["Guide (24h)", c => c.guide ? esc(c.guideSummary || "") : "—"],
     ["Playlist group", c => esc(c.m3uGroup || "—")],
     ["Description", c => c.m3uDesc ? `<span class="k">${esc(c.m3uDesc.slice(0, 120))}${c.m3uDesc.length > 120 ? "…" : ""}</span>` : "—"],
     ["Source priority", c => prio(c) + (c === best ? " <b>(top)</b>" : "")],
@@ -631,70 +557,29 @@ function openDupDialog(uid) {
     if (n) { $("#modalBg").classList.remove("show"); notADuplicate(n.dataset.notdup); }
   };
 }
-function isHDHR(dev) {
-  const id = String(dev.DeviceID || ""), prov = String(dev.Provider || "").toLowerCase();
-  if (/^[a-z]+-/i.test(id)) return false;                  // TVE-…, M3U-…, etc.
-  if (prov && !/hdhr|hdhomerun|silicondust/.test(prov)) return false;
-  return /^[0-9a-f]{8}$/i.test(id) || /hdhr|hdhomerun|silicondust/.test(prov);
-}
-
 async function loadAll() {
-  const [devices, collections, cfg] = await Promise.all([api("/devices"), api("/dvr/collections/channels"), api("/local/config")]);
-  S.devices = devices || [];
-  // Source priority as set in the DVR web admin (settings "device.priority.<DeviceID>"); fallback: /devices order
-  S.priority = new Map(); S.priorityFrom = "source list order";
-  try {
-    const st = await api("/settings");
-    // a HIGHER stored number means HIGHER priority (confirmed on a real DVR), so rank = -value (lower rank wins)
-    S.priorityRaw = new Map();
-    for (const [k, v] of Object.entries(st || {})) { const m = k.match(/^device\.priority\.(.+)$/); if (m && isFinite(parseFloat(v))) { S.priority.set(m[1], -parseFloat(v)); S.priorityRaw.set(m[1], parseFloat(v)); } }
-    if (S.priority.size) S.priorityFrom = "your DVR's source priority";
-    S.stackFound = null;
-    for (const [k, v] of Object.entries(st || {})) if (/stack/i.test(k) && typeof v === "string" && /guide|program|number|channel/i.test(v)) { S.stackFound = { key: k, value: /guide|program/i.test(v) ? "guide" : "number" }; break; }
-  } catch {}
-  // The DVR lists sources in priority order (highest first), including ones with no stored number,
-  // so that order is the ranking; the stored numbers are only shown for reference.
+  // channels, playlist categories and the rules' guesses all come from the server, in one call
+  const [snap, collections, cfg] = await Promise.all([api("/local/engine/channels?reload=1"), api("/dvr/collections/channels"), api("/local/config")]);
+  S.devices = snap.devices || [];
+  // The DVR lists sources in priority order (highest first): that order is the ranking. The numbers it stores
+  // ("device.priority.<id>") are only shown for reference.
   S.priority = new Map(S.devices.map((d, i) => [d.DeviceID, i])); S.priorityFrom = "your DVR's source order";
+  S.priorityRaw = new Map(Object.entries(snap.priorityRaw || {}));
+  S.stackFound = snap.stackFound || null;
   S.collections = Array.isArray(collections) ? collections : [];
   $("#dvrDot").className = "dot ok";
   $("#dvrStatus").textContent = `${cfg.dvr.replace(/^https?:\/\//, "")} · ${S.devices.length} source${S.devices.length === 1 ? "" : "s"}`; S.dvrAddr = cfg.dvr;
-  $("#dataConn").innerHTML = `<b>Connected</b> to ${esc(cfg.dvr)}: ${S.devices.length} sources, ${[...S.channels.values()].length || "…"} channels`;
-
-  const chanLists = await Promise.all(S.devices.map(d =>
-    api(`/devices/${encodeURIComponent(d.DeviceID)}/channels`).catch(e => { console.warn("channels failed", d.DeviceID, e); return null; })));
-  // A source that errors or returns no channels is treated as temporarily offline, not emptied
-  S.offline = new Map();
-  // (an empty source only counts as offline if it had channels last time; some feeds are legitimately empty)
-  let prevKnown = []; try { prevKnown = (await api("/local/layout"))?.known || []; } catch {}
-  const hadChannels = id => prevKnown.some(u => u.startsWith(id + "|"));
-  S.devices.forEach((d, i) => {
-    const l = chanLists[i];
-    if (!Array.isArray(l) || (!l.length && hadChannels(d.DeviceID))) S.offline.set(d.DeviceID, d.FriendlyName || d.DeviceID);
-  });
-  S.channels.clear(); S.hiddenUids = new Set(); S.hiddenKeys = new Set();
-  const nameCount = new Map();
-  S.devices.forEach((dev, i) => {
-    const hdhr = isHDHR(dev);
-    for (const ch of chanLists[i] || []) {
-      const uid = uidOf(dev, ch);
-      const key = String(hdhr ? (ch.GuideNumber ?? ch.ID) : (ch.ID ?? ch.GuideNumber));
-      if (ch.Hidden) { // hidden on the DVR = treated as if it doesn't exist
-        S.hiddenUids.add(uid); [key, ch.ID, ch.GuideNumber].filter(v => v != null).forEach(k => S.hiddenKeys.add(String(k))); continue;
-      }
-      const c = {
-        uid, key, altKeys: [ch.ID, ch.GuideNumber].filter(v => v != null).map(String),
-        number: ch.GuideNumber ?? "", name: ch.GuideName || ch.CallSign || ch.Callsign || ch.Name || String(ch.ID),
-        callsign: ch.CallSign || ch.Callsign || "", logo: ch.Logo || ch.LogoURL || ch.Image || "",
-        hidden: !!ch.Hidden, hd: !!ch.HD, favorite: !!ch.Favorite,
-        categories: [].concat(ch.Categories || ch.Tags || ch.Genres || []),
-        source: dev.FriendlyName || dev.Provider || dev.DeviceID, deviceId: dev.DeviceID, hdhr, raw: ch,
-        m3uGroup: String(ch.GroupTitle ?? ch.Group ?? ch.group ?? ch["group-title"] ?? ""), m3uGenres: "",
-      };
-      S.channels.set(uid, c);
-      const nk = c.name.toLowerCase(); nameCount.set(nk, (nameCount.get(nk) || 0) + 1);
-    }
-  });
-  await loadM3U();
+  S.offline = new Map(Object.entries(snap.offline || {})); // a source that errors or comes back empty is offline, not emptied
+  S.hiddenUids = new Set(snap.hiddenUids || []); S.hiddenKeys = new Set(snap.hiddenKeys || []); // hidden on the DVR = doesn't exist
+  S.channels.clear();
+  for (const c of snap.channels || []) S.channels.set(c.uid, { ...c, hidden: false });
+  $("#dataConn").innerHTML = `<b>Connected</b> to ${esc(cfg.dvr)}: ${S.devices.length} sources, ${S.channels.size} channels`;
+  S.m3uSummary = snap.m3uSummary || ""; S.refSummary = snap.refSummary || "";
+  if (snap.refError) toast("Category playlist failed: " + snap.refError, "err");
+}
+// Playlist / guide results recomputed on the server: copy them onto our channel objects
+function mergeDerived(byUid) {
+  for (const [u, d] of Object.entries(byUid || {})) { const c = S.channels.get(u); if (c) Object.assign(c, d); }
 }
 // Profile every channel from the DVR's Gracenote guide data (what it airs over the next 24h)
 let guidePromise = null;
@@ -702,80 +587,23 @@ function loadGuide(refresh = false) {
   guidePromise = (async () => {
     $("#guideStatus").textContent = "Reading guide data…";
     try {
-      const r = await api("/local/guide-profile" + (refresh ? "?refresh=1" : ""));
-      const idx = new Map();
-      for (const p of r.profiles || []) for (const k of p.keys) { const kk = String(k).toLowerCase(); if (kk && !idx.has(kk)) idx.set(kk, p); }
-      let n = 0, typed = 0;
-      for (const c of S.channels.values()) {
-        const r0 = c.raw;
-        const p = [r0.Station, r0.ID, c.number, c.callsign, c.name].map(v => v == null || v === "" ? null : idx.get(String(v).toLowerCase())).find(Boolean);
-        c.guide = p || null;
-      }
-      // Same Gracenote ID = same station = same schedule: every copy uses the most complete listing among them
-      // (the DVR's guide export can be cut short, so one copy may have fewer hours than another)
-      const bestBySt = new Map();
-      for (const c of S.channels.values()) { const st = c.raw?.Station; if (!st || !c.guide) continue;
-        const b = bestBySt.get(st); if (!b || c.guide.total > b.total) bestBySt.set(st, c.guide); }
-      for (const c of S.channels.values()) {
-        const st = c.raw?.Station; if (st && bestBySt.has(st)) c.guide = bestBySt.get(st);
-        c.guideType = c.guide ? typeFromGuide(c.guide) : null;
-        if (c.guide) n++; if (c.guideType) typed++;
-      }
-      $("#guideStatus").textContent = r.profiles?.length ? `Listings found for ${n} channels; ${typed} of them air mostly one kind of program, which was used to categorize them.` : "Guide data unavailable. Channels are categorized by playlists and names only.";
-      if (!r.profiles?.length) console.warn("guide profile notes", r.notes);
+      const r = await api("/local/engine/guide" + (refresh ? "?refresh=1" : ""));
+      mergeDerived(r.channels);
+      const g = r.guide || {};
+      $("#guideStatus").textContent = g.available ? `Listings found for ${g.withListings} channels; ${g.typed} of them air mostly one kind of program, which was used to categorize them.` : "Guide data unavailable. Channels are categorized by playlists and names only.";
+      if (!g.available) console.warn("guide profile notes", g.notes);
       render();
     } catch (e) { $("#guideStatus").textContent = "Guide data unavailable"; console.warn(e); }
   })();
   return guidePromise;
 }
-const isM3U = d => /^m3u-/i.test(d.DeviceID || "") || /m3u/i.test(d.Provider || "");
-async function loadM3U() {
-  const devs = S.devices.filter(isM3U); if (!devs.length) return;
-  const results = await Promise.all(devs.map(d => api(`/local/m3u/${encodeURIComponent(d.DeviceID)}`).catch(e => ({ entries: [], notes: [e.message] }))));
-  let matched = 0, withGroup = 0; const misses = [];
-  devs.forEach((d, i) => {
-    const r = results[i];
-    if (!r.entries.length) { misses.push(d.FriendlyName || d.DeviceID); console.warn("M3U lookup failed for", d.DeviceID, r.notes); return; }
-    const n = applyM3U(r.entries, c => c.deviceId === d.DeviceID);
-    matched += n.matched; withGroup += n.withGroup;
-    // same Gracenote station on another source (e.g. native TVE) → borrow the category
-    applyM3U(r.entries.filter(e => e.station), c => !c.hdhr && c.deviceId !== d.DeviceID && !c.m3uGroup && !c.m3uGenres, true);
-  });
-  S.m3uSummary = `Read M3U groups for ${withGroup} channel${withGroup === 1 ? "" : "s"}` + (misses.length ? ` · couldn't read: ${fmtList(misses)} (use ••• → Import M3U file)` : "");
-}
-// A "category playlist" (e.g. a FastChannels feed): used only to label channels that have
-// no group yet, on any source. Matches by Gracenote station ID, then channel name.
+// A "category playlist" (e.g. a FastChannels feed): labels channels that have no group yet, on any source.
 async function loadRefM3U(url, quiet = false) {
   try {
-    const r = await api(`/local/fetch-m3u?url=${encodeURIComponent(url)}`);
-    const scope = c => !c.hdhr && !c.m3uGroup && !c.m3uGenres;
-    const byStation = applyM3U(r.entries.filter(e => e.station), scope, true);
-    const named = r.entries.map(e => ({ ...e, id: "", tvgId: "", number: "", station: "" })); // names only
-    const byName = applyM3U(named, scope);
-    S.refSummary = `Category playlist: labelled ${byStation.withGroup} channels by Gracenote ID, ${byName.withGroup} by name`;
+    const r = await api("/local/engine/ref-m3u", { method: "POST", body: JSON.stringify({ url }) });
+    mergeDerived(r.channels); S.refSummary = r.summary;
     if (!quiet) { toast(S.refSummary + ". Run Auto-group to use them.", "ok"); render(); }
   } catch (e) { toast("Category playlist failed: " + e.message, "err"); }
-}
-// Attach group-title / genres from playlist entries to matching channels.
-function applyM3U(entries, scope, stationOnly = false) {
-  const idx = new Map(); const put = (k, e) => { if (k && !k.endsWith(":") && !idx.has(k)) idx.set(k, e); };
-  const get = k => k.endsWith(":") ? undefined : idx.get(k);
-  for (const e of entries) { put("st:" + (e.station || ""), e); put("id:" + e.id.toLowerCase(), e); put("id:" + e.tvgId.toLowerCase(), e); put("num:" + e.number, e); put("name:" + e.name.toLowerCase(), e); put("name:" + e.tvgName.toLowerCase(), e); }
-  let matched = 0, withGroup = 0;
-  for (const c of S.channels.values()) {
-    if (!scope(c)) continue;
-    const r = c.raw;
-    const e = stationOnly ? get("st:" + String(r.Station ?? "")) : get("st:" + String(r.Station ?? "")) || get("id:" + String(r.ID ?? "").toLowerCase()) || get("id:" + String(r.Station ?? "").toLowerCase())
-      || get("num:" + c.number) || get("name:" + c.name.toLowerCase()) || get("name:" + c.callsign.toLowerCase());
-    if (!e) continue;
-    matched++;
-    if (e.group) c.m3uGroup = e.group;
-    if (e.tvgId && !stationOnly) c.tvgId = e.tvgId;
-    if (e.description && !c.m3uDesc) c.m3uDesc = e.description; // also fills TVE channels via a category playlist
-    if (e.genres) c.m3uGenres = e.genres;
-    if (c.m3uGroup || c.m3uGenres) withGroup++;
-  }
-  return { matched, withGroup };
 }
 
 /* ---------- Layout persistence ---------- */
@@ -955,43 +783,9 @@ function touch() { S.dirty = true; persistLayout(); render(); }
 
 /* ---------- Grouping helpers ---------- */
 function groupOf(uid) { for (const [g, l] of Object.entries(S.layout.members)) if (l.includes(uid)) return g; return UNSORTED; }
+// The category the server's rules give this channel (and why); asIs = use M3U group names unchanged
 function guessType(c, asIs = false) {
-  const r = guessType2(c, asIs); c.why = r ? r[1] : "no rule matched"; return r ? r[0] : null;
-}
-function guessType2(c, asIs) {
-  const t = (type, why) => type ? [type, why] : null;
-  if (c.hdhr) {
-    // Antenna: decide by network affiliation, not by subchannel number (a FOX affiliate can be on .2,
-    // a sports network can be on .1). The generic Entertainment rule is skipped: it contains network names.
-    const aff = affiliateOf(c);
-    if (aff && NETWORK_RE.test(aff)) return t("Locals", `antenna: ${aff} affiliate`);
-    const nameRule = hay => { for (const [type, re] of TYPE_RULES) { if (type === "Entertainment") continue; const m = hay.match(re); if (m) return [type, m[0]]; } return null; };
-    const byAff = aff && nameRule(aff);
-    if (byAff) return t(byAff[0], `antenna: ${aff} network`);
-    const byName = nameRule(`${c.name} ${c.callsign}`);
-    if (byName) return t(byName[0], `antenna, name matches “${byName[1]}”`);
-    const net = `${c.name} ${c.callsign}`.match(NETWORK_RE);
-    if (net) return t("Locals", `antenna: ${net[1].toUpperCase()} station`);
-    if (c.guideType && c.guideType.share >= 0.55) return t(c.guideType.type, `antenna, guide data: ${Math.round(100 * c.guideType.share)}% of the next 24h`);
-    return t("Locals", "antenna channel, no network or content match");
-  }
-  if (c.m3uGroup || c.m3uGenres) {
-    if (asIs && c.m3uGroup) return t(firstGroup(c.m3uGroup), `M3U group “${c.m3uGroup}”`);
-    const m = mapLabel(c.m3uGroup) || mapLabel(c.m3uGenres);
-    if (m) return t(m, c.m3uGroup ? `M3U group “${c.m3uGroup}”` : `M3U genres “${c.m3uGenres}”`);
-    if (c.m3uGroup && !/^(undefined|none|other|misc|all|channels?)$/i.test(firstGroup(c.m3uGroup))) return t(firstGroup(c.m3uGroup), `M3U group “${c.m3uGroup}”`);
-  }
-  if (c.guideType) return t(c.guideType.type, `guide data: ${Math.round(100 * c.guideType.share)}% of the next 24h`);
-  const cats = c.categories.join(" ").toLowerCase();
-  const w = "channel categories from the DVR";
-  if (/news/.test(cats)) return t("News", w);
-  if (/sport/.test(cats)) return t("Sports", w);
-  if (/movie|film/.test(cats)) return t("Movies", w);
-  if (/kid|child|family|animation/.test(cats)) return t("Kids & Family", w);
-  if (/music/.test(cats)) return t("Music", w);
-  const hay = `${c.name} ${c.callsign}`;
-  for (const [type, re] of TYPE_RULES) { const m = hay.match(re); if (m) return t(type, `name matches “${m[0]}”`); }
-  return null;
+  const r = asIs ? c.guessAsIs : c.guess; c.why = r ? r[1] : "no rule matched"; return r ? r[0] : null;
 }
 function ensureGroup(type) {
   const tg = S.layout.typeGroups ||= {};
@@ -1317,7 +1111,7 @@ function cardHTML(c) {
     ${row("Source", `<span style="display:inline-block;width:8px;height:8px;border-radius:50%;background:${srcColor(c.deviceId)}"></span> ${esc(c.source)}`)}
     ${row("Placed by", esc(c.why))}
     ${row("M3U group", esc(c.m3uGroup))}${row("Genres", esc(c.m3uGenres))}
-    ${c.guide ? row("Guide (24h)", esc(guideSummary(c.guide)) + (c.guideType ? ` → ${esc(c.guideType.type)}` : "")) : ""}
+    ${c.guide ? row("Guide (24h)", esc(c.guideSummary || "") + (c.guideType ? ` → ${esc(c.guideType.type)}` : "")) : ""}
     ${row("Gracenote ID", esc(c.raw?.Station))}${row("Affiliate", esc(affiliateOf(c)))}
 
     ${c.stackN ? (() => { const rep0 = c.stackOf ? S.channels.get(c.stackOf) : c, all = [rep0, ...[...S.channels.values()].filter(x => x.stackOf === rep0.uid)];
@@ -1934,10 +1728,10 @@ $("#fileIn").addEventListener("change", async e => {
 $("#m3uIn").addEventListener("change", async e => {
   const f = e.target.files[0]; if (!f) return;
   try {
-    const r = await api("/local/parse-m3u", { method: "POST", body: await f.text() });
-    if (!r.entries.length) throw new Error("no #EXTINF entries found");
-    const n = applyM3U(r.entries, c => !c.hdhr);
-    toast(`${f.name}: ${r.entries.length} entries, matched ${n.matched} channels (${n.withGroup} with a group). Run Auto-group to use them.`, "ok"); render();
+    const r = await api("/local/engine/import-m3u", { method: "POST", body: await f.text() });
+    if (!r.entries) throw new Error("no #EXTINF entries found");
+    mergeDerived(r.channels);
+    toast(`${f.name}: ${r.entries} entries, matched ${r.matched} channels (${r.withGroup} with a group). Run Auto-group to use them.`, "ok"); render();
   } catch (err) { toast("M3U import failed: " + err.message, "err"); }
   e.target.value = "";
 });
@@ -2088,7 +1882,6 @@ async function boot() {
   try {
     await loadAll(); await loadLayout();
     S.dirty = !!S.layout.unsaved; // unsaved changes survive a reload
-    if (S.layout.refM3U) await loadRefM3U(S.layout.refM3U, true);
     $("#includeUnsorted").checked = S.layout.includeUnsorted !== false;
     $("#autoNew").checked = S.layout.autoNew !== false;
     S.status = "";
@@ -2372,7 +2165,6 @@ def guide_profiles(dvr, hours=24):
 # ---------------------------------------------------------------- Background update
 # A Python port of what the page does on load when channels have appeared or gone:
 #   reconcile() → enforceDynamic() → placeNewArrivals() → fileLowerCopies() → save.
-# The rule tables are read out of the page's own code (PAGE), so both always use the same rules.
 # Missing (removed) channels are left for the page to show; nothing is ever dropped from a collection
 # except ended channels of dynamic (event) sources, exactly as the page does.
 
@@ -2383,27 +2175,52 @@ _layout_lock = threading.RLock()     # guards channels_layout.json (page PUTs an
 _run_lock = threading.Lock()         # one update at a time
 
 
-def _js_table(name):
-    """Read `const NAME = [["Label", /regex/flags], ...];` from the page's script."""
-    m = re.search(r"const %s = \[(.*?)\n?\];" % name, PAGE, re.S)
-    if not m:
-        raise RuntimeError(f"rule table {name} not found in page")
-    out = []
-    for label, pat, flags in re.findall(r'\[\s*"([^"]+)",\s*/((?:\\.|[^/\\\n])+)/([a-z]*)\s*\]', m.group(1)):
-        out.append((label, re.compile(pat, re.I if "i" in flags else 0)))
-    return out
-
-
-def _js_regex(name):
-    m = re.search(r"const %s = /((?:\\.|[^/\\\n])+)/([a-z]*);" % name, PAGE)
-    if not m:
-        raise RuntimeError(f"regex {name} not found in page")
-    return re.compile(m.group(1), re.I if "i" in m.group(2) else 0)
-
-
-TYPE_RULES, GENRE_RULES, GUIDE_RULES = _js_table("TYPE_RULES"), _js_table("GENRE_RULES"), _js_table("GUIDE_RULES")
-GUIDE_SKIP, NETWORK_RE = _js_regex("GUIDE_SKIP"), _js_regex("NETWORK_RE")
-PALETTE = json.loads(re.search(r"const PALETTE = (\[.*?\]);", PAGE).group(1))
+# ---------------------------------------------------------------- Filing rules (the only copy)
+# Channel-name rules, in priority order: first match wins (Entertainment last: it names networks).
+TYPE_RULES = [
+    ('News', re.compile(r"\b(news|cnn|hln|msnbc|cnbc|fox business|bloomberg|bbc|c-?span|newsmax|newsnation|weather|accuweather|abc news|cbs news|nbc news|sky news|al jazeera|euronews|france 24|dw|i24|cheddar|reuters|scripps news|livenow|court tv|nhk)(?![a-z])", re.I)),
+    ('Sports', re.compile(r"\b(espn|sec network|acc ?n|big ten|btn|fs1|fs2|fox sports|nfl|nba|mlb|nhl|golf|tennis|bein|cbs sports|nbc sports|sportsnet|stadium|wwe|ufc|olympic|racing|motor ?trend|speed|outdoor channel|sportsman|fubo sports|pac-?12|longhorn|marquee|yes network|nesn|msg|bally|sny|root sports|redzone|willow|dazn|pga|fight|boxing|horse|tvg|fanduel)(?![a-z])", re.I)),
+    ('Movies', re.compile(r"\b(hbo|cinemax|max|showtime|starz|encore|tcm|turner classic|amc|ifc|sundance|fxm|fx movie|movie|movies|cinema|mgm|epix|flix|hallmark movies|lifetime movie|lmn|retroplex|indieplex|sony movie|great american|reelz|film|grit)(?![a-z])", re.I)),
+    ('Kids & Family', re.compile(r"\b(disney|nick|nickelodeon|nicktoons|teennick|cartoon|boomerang|pbs kids|universal kids|babyfirst|baby|kids|discovery family|toons|sprout|ryan|pocket\.?watch|lego|sesame|pok[eé]mon|duck ?tv)(?![a-z])", re.I)),
+    ('Music', re.compile(r"\b(mtv|vh1|cmt|music|stingray|bet jams|revolt|axs|vevo|qello|qwest|radio|hits|country|jazz|classical|karaoke)(?![a-z])", re.I)),
+    ('Documentary & Learning', re.compile(r"\b(discovery|history|nat ?geo|national geographic|science|smithsonian|animal planet|military|ahc|american heroes|investigation|id\b|curiosity|magellan|pbs|create|world channel|nasa|love nature|wild|documentar)", re.I)),
+    ('Lifestyle', re.compile(r"\b(hgtv|food|cooking|travel|tlc|diy|magnolia|bravo|e!|lifetime|oxygen|own|we tv|wetv|hallmark|up tv|fyi|tastemade|bon app[eé]tit|home|garden|fashion|style|real ?estate|ion|qvc|hsn|shop)(?![a-z])", re.I)),
+    ('Spanish', re.compile(r"\b(univision|telemundo|unimas|galavision|estrella|azteca|cnn en espa[ñn]ol|espn deportes|tudn|fox deportes|discovery en espa[ñn]ol|universo|canal|cine|novelas|latino|espa[ñn]ol|en vivo|pura|vix)(?![a-z])", re.I)),
+    ('Religious', re.compile(r"\b(ewtn|tbn|daystar|church|gospel|god|faith|catholic|christian|bible|byu|inspiration|jewish|hillsong)(?![a-z])", re.I)),
+    ('Classic TV', re.compile(r"\b(me ?tv|metv|antenna|cozi|decades|buzzr|catchy|retro|classic|tv land|heroes & icons|h&i|story television|rewind|start tv|movies!|charge|comet|laff|bounce|court tv mystery|ion mystery|dabl|gettv|circle)(?![a-z])", re.I)),
+    ('Entertainment', re.compile(r"\b(usa|tnt|tbs|fx|fxx|syfy|a&e|paramount|comedy|e!|freeform|bet|vice|trutv|cw|abc|cbs|nbc|fox|mynetwork|pop|ovation|bravo|logo|reelz|game show|gsn|nat|adult swim|tv one|cleo)(?![a-z])", re.I)),
+]
+# Generic words that show up in M3U group-title / tvc-guide-genres values
+GENRE_RULES = [
+    ('Locals', re.compile(r"^(local|locals|antenna|ota|over the air|local channels|local stations)$", re.I)),
+    ('News', re.compile(r"news|weather|politic|business|finance", re.I)),
+    ('Sports', re.compile(r"sport|football|soccer|basketball|baseball|hockey|racing|fight|ppv|league", re.I)),
+    ('Kids & Family', re.compile(r"kid|child|family|cartoon|anim|junior|teen", re.I)),
+    ('Movies', re.compile(r"movie|film|cinema|premium", re.I)),
+    ('Music', re.compile(r"music|radio|concert", re.I)),
+    ('Documentary & Learning', re.compile(r"docu|science|nature|history|learn|educat|knowledge|discover", re.I)),
+    ('Lifestyle', re.compile(r"lifestyle|food|cook|home|travel|reality|shopping|fashion|outdoor", re.I)),
+    ('Spanish', re.compile(r"spanish|latino|latin|espa[ñn]ol|en espa|hispan", re.I)),
+    ('Religious', re.compile(r"relig|faith|christian|gospel|church|spiritual", re.I)),
+    ('Classic TV', re.compile(r"classic|retro|vintage|oldies|westerns?", re.I)),
+    ('Entertainment', re.compile(r"entertain|comedy|drama|series|general|variety|crime|mystery|game show|tv shows?", re.I)),
+]
+# Gracenote guide categories/genres -> type
+GUIDE_RULES = [
+    ('Movies', re.compile(r"^(movie|feature film|tv movie|short film)$", re.I)),
+    ('Sports', re.compile(r"sport", re.I)),
+    ('News', re.compile(r"news|weather|public affairs|politic|business|consumer|law", re.I)),
+    ('Kids & Family', re.compile(r"child|animated|anime|cartoon|kids|family", re.I)),
+    ('Music', re.compile(r"music|concert", re.I)),
+    ('Documentary & Learning', re.compile(r"documentary|science|nature|history|educational|biography|technology|animals|environment|military", re.I)),
+    ('Lifestyle', re.compile(r"cooking|food|home|garden|travel|reality|shopping|fashion|auto|outdoor|fishing|hunting|house|how-to|health|fitness|exercise|parenting|self improvement", re.I)),
+    ('Religious', re.compile(r"religio|spiritual", re.I)),
+    ('Entertainment', re.compile(r"comedy|drama|sitcom|crime|mystery|suspense|action|adventure|game show|talk|soap|variety|horror|science fiction|fantasy|romance|western|thriller|awards|entertainment|standup", re.I)),
+]
+GUIDE_SKIP = re.compile(r"^(series|special|episode|paid programming|sports non-event|sports event|miniseries|theatre event)$", re.I)
+# broadcast networks; digits may follow ("FOX28", "CBS12"), letters may not ("Foxtel", "Ionic")
+NETWORK_RE = re.compile(r"\b(abc|cbs|nbc|fox|pbs|cw|my ?network ?tv|mntv|mytv|ion|telemundo|univision|unimas)(?![a-z])", re.I)
+PALETTE = ["#4f8cff","#3ecf8e","#f5a524","#ef5b5b","#b67cff","#2fc6d6","#ff7ab6","#a3d35a","#ff9156","#8f9bb3","#5ad1a3","#e3c65b"]
 
 
 def _jstr(v):
@@ -2498,8 +2315,9 @@ def type_from_guide(g):
     return {"type": best[0], "share": share} if share >= 0.35 else None
 
 
-def guess_type(c):
-    """Port of guessType2 (asIs = false). Returns (type, why) or None."""
+def guess_type(c, as_is=False):
+    """The category the rules give a channel, and why: (type, why) or None. as_is: use M3U group names
+    unchanged (••• → Auto-group using M3U group names as-is)."""
     if c["hdhr"]:
         aff = str(_first(c["raw"].get("Affiliate"), c["raw"].get("affiliate"), c["raw"].get("AffiliateName"), "") or "").strip()
         if aff and NETWORK_RE.search(aff):
@@ -2527,6 +2345,8 @@ def guess_type(c):
             return gt["type"], f"antenna, guide data: {round(100 * gt['share'])}% of the next 24h"
         return "Locals", "antenna channel, no network or content match"
     if c["m3uGroup"] or c["m3uGenres"]:
+        if as_is and c["m3uGroup"]:
+            return first_group(c["m3uGroup"]), f"M3U group “{c['m3uGroup']}”"
         m = map_label(c["m3uGroup"]) or map_label(c["m3uGenres"])
         if m:
             return m, (f"M3U group “{c['m3uGroup']}”" if c["m3uGroup"] else f"M3U genres “{c['m3uGenres']}”")
@@ -2586,6 +2406,252 @@ def write_layout(lay):
         json.dump(lay, f)
     os.replace(tmp, LAYOUT_FILE)
     return lay["rev"]
+
+
+def guide_summary(g):
+    if not g or not g.get("total"):
+        return ""
+    cats = [(c, v) for c, v in (g.get("cats") or {}).items() if not GUIDE_SKIP.search(c) or re.search(r"sports", c, re.I)]
+    cats.sort(key=lambda kv: (-kv[1], kv[0].lower()))
+    return ", ".join(f"{round(100 * v / g['total'])}% {c}" for c, v in cats[:4])
+
+
+class Snapshot:
+    """Every channel on the DVR, with what's known about it: playlist groups, guide data and the category
+    the rules give it. Built from the DVR on page load / Reload channels / a scheduled update; nothing in it
+    is stored, so it can always be rebuilt."""
+
+    def __init__(self, dvr):
+        self.dvr = dvr
+        self.guide_loaded = False
+        self.guide_info = None
+        self.m3u_summary = self.ref_summary = ""
+        self.lock = threading.Lock()
+
+    def get(self, path, timeout=30):
+        return json.loads(_http_get(self.dvr + path, timeout) or "null")
+
+    def load(self, layout):
+        """Channels plus playlist categories (no guide data yet: see load_guide)."""
+        L = layout or {}
+        self.devices = self.get("/devices") or []
+        self.prio = {d["DeviceID"]: i for i, d in enumerate(self.devices)}
+        self.stack_found, self.priority_raw = None, {}
+        try:
+            st = self.get("/settings") or {}
+            for k, v in st.items():
+                m = re.match(r"^device\.priority\.(.+)$", k)
+                if m:
+                    try:
+                        self.priority_raw[m.group(1)] = float(v)
+                    except (TypeError, ValueError):
+                        pass
+            for k, v in st.items():
+                if re.search(r"stack", k, re.I) and isinstance(v, str) and re.search(r"guide|program|number|channel", v, re.I):
+                    self.stack_found = {"key": k, "value": "guide" if re.search(r"guide|program", v, re.I) else "number"}
+                    break
+        except Exception:
+            pass
+        prev_known = L.get("known") or []
+        self.ch, self.hidden_uids, self.hidden_keys, self.offline = {}, set(), set(), {}
+        lists = {}
+
+        def fetch(did):
+            try:
+                lists[did] = self.get(f"/devices/{urllib.parse.quote(did)}/channels", 60)
+            except Exception:
+                lists[did] = None
+        ts = [threading.Thread(target=fetch, args=(d["DeviceID"],)) for d in self.devices]
+        [t.start() for t in ts]; [t.join() for t in ts]
+        for dev in self.devices:
+            did = dev["DeviceID"]
+            lst = lists.get(did)
+            if not isinstance(lst, list) or (not lst and any(u.startswith(did + "|") for u in prev_known)):
+                self.offline[did] = dev.get("FriendlyName") or did
+                continue
+            hd = is_hdhr(dev)
+            for chn in lst:
+                cid = chn.get("ID") if chn.get("ID") is not None else chn.get("GuideNumber")
+                uid = f"{did}|{_jstr(cid)}"
+                gn, iid = chn.get("GuideNumber"), chn.get("ID")
+                key = _jstr((gn if gn is not None else iid) if hd else (iid if iid is not None else gn))
+                if chn.get("Hidden"):  # hidden on the DVR = treated as if it doesn't exist
+                    self.hidden_uids.add(uid)
+                    self.hidden_keys.update(_jstr(v) for v in (key, iid, gn) if v is not None)
+                    continue
+                self.ch[uid] = {
+                    "uid": uid, "key": key, "altKeys": [_jstr(v) for v in (iid, gn) if v is not None],
+                    "number": _jstr(gn), "raw": chn,
+                    "name": _first(chn.get("GuideName"), chn.get("CallSign"), chn.get("Callsign"), chn.get("Name"), _jstr(iid)),
+                    "callsign": chn.get("CallSign") or chn.get("Callsign") or "",
+                    "logo": chn.get("Logo") or chn.get("LogoURL") or chn.get("Image") or "",
+                    "hd": bool(chn.get("HD")), "favorite": bool(chn.get("Favorite")),
+                    "categories": (lambda v: v if isinstance(v, list) else [v])(_first(chn.get("Categories"), chn.get("Tags"), chn.get("Genres"), [])),
+                    "source": dev.get("FriendlyName") or dev.get("Provider") or did, "deviceId": did, "hdhr": hd,
+                    "m3uGroup": _jstr(next((chn[k] for k in ("GroupTitle", "Group", "group", "group-title") if chn.get(k) is not None), "")),
+                    "m3uGenres": "", "m3uDesc": "", "tvgId": "", "guide": None, "guideType": None,
+                }
+        self.load_m3u()
+        if L.get("refM3U"):
+            self.load_ref(L["refM3U"])
+        self.guess_all()
+
+    def apply_m3u(self, entries, scope, station_only=False):
+        idx = {}
+
+        def put(k, e):
+            if k and not k.endswith(":") and k not in idx:
+                idx[k] = e
+        for e in entries:
+            put("st:" + (e.get("station") or ""), e); put("id:" + e["id"].lower(), e); put("id:" + e["tvgId"].lower(), e)
+            put("num:" + e["number"], e); put("name:" + e["name"].lower(), e); put("name:" + e["tvgName"].lower(), e)
+        get = lambda k: None if k.endswith(":") else idx.get(k)
+        matched = with_group = 0
+        for c in self.ch.values():
+            if not scope(c):
+                continue
+            r = c["raw"]
+            e = get("st:" + _jstr(r.get("Station")))
+            if not station_only:
+                e = e or get("id:" + _jstr(r.get("ID")).lower()) or get("id:" + _jstr(r.get("Station")).lower()) \
+                    or get("num:" + c["number"]) or get("name:" + c["name"].lower()) or get("name:" + c["callsign"].lower())
+            if not e:
+                continue
+            matched += 1
+            if e.get("group"):
+                c["m3uGroup"] = e["group"]
+            if e.get("tvgId") and not station_only:
+                c["tvgId"] = e["tvgId"]
+            if e.get("description") and not c["m3uDesc"]:
+                c["m3uDesc"] = e["description"]
+            if e.get("genres"):
+                c["m3uGenres"] = e["genres"]
+            if c["m3uGroup"] or c["m3uGenres"]:
+                with_group += 1
+        return matched, with_group
+
+    def load_m3u(self):
+        devs = [d for d in self.devices if is_m3u(d)]
+        res = {}
+
+        def fetch(did):
+            try:
+                res[did] = m3u_for_device(self.dvr, did)[0]
+            except Exception:
+                res[did] = []
+        ts = [threading.Thread(target=fetch, args=(d["DeviceID"],)) for d in devs]
+        [t.start() for t in ts]; [t.join() for t in ts]
+        with_group, misses = 0, []
+        for d in devs:
+            did, entries = d["DeviceID"], res.get(d["DeviceID"]) or []
+            if not entries:
+                misses.append(d.get("FriendlyName") or did)
+                continue
+            with_group += self.apply_m3u(entries, lambda c: c["deviceId"] == did)[1]
+            # same Gracenote station on another source (e.g. native TVE) → borrow the category
+            self.apply_m3u([e for e in entries if e.get("station")],
+                           lambda c: not c["hdhr"] and c["deviceId"] != did and not c["m3uGroup"] and not c["m3uGenres"], True)
+        self.m3u_summary = (f"Read M3U groups for {with_group} channel{'' if with_group == 1 else 's'}" if devs else "") + \
+            (f" · couldn't read: {', '.join(misses)}" if misses else "")
+        self.m3u_misses = misses
+
+    def load_ref(self, url):
+        """A category playlist (e.g. a FastChannels feed): labels channels that have no group yet, by Gracenote ID, then name."""
+        try:
+            entries = parse_m3u(_http_get(url, 60))
+        except Exception as e:
+            self.ref_summary = ""
+            self.ref_error = f"{type(e).__name__}: {e}"
+            return False
+        scope = lambda c: not c["hdhr"] and not c["m3uGroup"] and not c["m3uGenres"]
+        by_st = self.apply_m3u([e for e in entries if e.get("station")], scope, True)[1]
+        by_name = self.apply_m3u([dict(e, id="", tvgId="", number="", station="") for e in entries], scope)[1]
+        self.ref_summary = f"Category playlist: labelled {by_st} channels by Gracenote ID, {by_name} by name"
+        self.ref_error = None
+        return True
+
+    def import_m3u(self, entries):
+        """Playlist file read in the page (Sources… → Advanced): groups for non-antenna channels."""
+        r = self.apply_m3u(entries, lambda c: not c["hdhr"])
+        self.guess_all()
+        return r
+
+    def load_guide(self, refresh=False):
+        """Profile every channel from the DVR's Gracenote guide data (what it airs over the next 24h)."""
+        with self.lock:
+            if self.guide_loaded and not refresh:
+                return self.guide_info
+            try:
+                if refresh:
+                    _guide_cache["at"] = 0
+                r = guide_profiles(self.dvr)
+                profiles = r.get("profiles") or []
+            except Exception as e:
+                profiles, r = [], {"notes": [str(e)]}
+            idx = {}
+            for p in profiles:
+                for k in p["keys"]:
+                    kk = str(k).lower()
+                    if kk and kk not in idx:
+                        idx[kk] = p
+            best = {}
+            for c in self.ch.values():
+                rr = c["raw"]
+                c["guide"] = next((idx[_jstr(v).lower()] for v in (rr.get("Station"), rr.get("ID"), c["number"], c["callsign"], c["name"])
+                                   if v is not None and v != "" and _jstr(v).lower() in idx), None)
+                st = rr.get("Station")
+                if st and c["guide"] and (st not in best or c["guide"]["total"] > best[st]["total"]):
+                    best[st] = c["guide"]
+            n = typed = 0
+            for c in self.ch.values():
+                st = c["raw"].get("Station")
+                if st and st in best:  # same Gracenote ID = same schedule: use the most complete listing
+                    c["guide"] = best[st]
+                c["guideType"] = type_from_guide(c["guide"]) if c["guide"] else None
+                n += bool(c["guide"]); typed += bool(c["guideType"])
+            self.guess_all()
+            self.guide_loaded = True
+            self.guide_info = {"available": bool(profiles), "withListings": n, "typed": typed, "notes": r.get("notes") or []}
+            return self.guide_info
+
+    def guess_all(self):
+        for c in self.ch.values():
+            g, a = guess_type(c), guess_type(c, as_is=True)
+            c["guess"] = list(g) if g else None
+            c["guessAsIs"] = list(a) if a else None
+
+    def channel_json(self, c):
+        out = {k: v for k, v in c.items() if k not in ("stackOf",)}
+        out["guideSummary"] = guide_summary(c.get("guide"))
+        return out
+
+    DERIVED = ("m3uGroup", "m3uGenres", "m3uDesc", "tvgId", "guide", "guideType", "guess", "guessAsIs")
+
+    def derived_json(self):
+        """What changes when playlists or guide data are (re)read: per channel."""
+        return {u: dict({k: c.get(k) for k in self.DERIVED}, guideSummary=guide_summary(c.get("guide"))) for u, c in self.ch.items()}
+
+    def to_json(self):
+        return {"devices": self.devices, "priorityRaw": self.priority_raw, "stackFound": self.stack_found,
+                "offline": self.offline, "hiddenUids": sorted(self.hidden_uids), "hiddenKeys": sorted(self.hidden_keys),
+                "m3uSummary": self.m3u_summary, "m3uMisses": getattr(self, "m3u_misses", []), "refSummary": self.ref_summary,
+                "refError": getattr(self, "ref_error", None), "guideLoaded": self.guide_loaded, "guide": self.guide_info,
+                "channels": [self.channel_json(c) for c in self.ch.values()]}
+
+
+_snapshot = {"snap": None}
+_snapshot_lock = threading.Lock()
+
+
+def current_snapshot(dvr, reload=False):
+    """The shared snapshot the page works from; rebuilt on request (page load, Reload channels)."""
+    with _snapshot_lock:
+        if reload or _snapshot["snap"] is None:
+            s = Snapshot(dvr)
+            s.load(read_layout())
+            _snapshot["snap"] = s
+        return _snapshot["snap"]
+
 
 
 class Updater:
@@ -2802,136 +2868,20 @@ class Updater:
             self.log["new"] = [dict(x, group="Excluded", why=f"duplicate of {k['source']}'s copy") if x["uid"] == u else x for x in self.log["new"]]
         return n
 
-    # --- channel data
-    def load_channels(self):
-        self.devices = self.get("/devices") or []
-        self.prio = {d["DeviceID"]: i for i, d in enumerate(self.devices)}
-        self.stack_found = None
-        try:
-            for k, v in (self.get("/settings") or {}).items():
-                if re.search(r"stack", k, re.I) and isinstance(v, str) and re.search(r"guide|program|number|channel", v, re.I):
-                    self.stack_found = "guide" if re.search(r"guide|program", v, re.I) else "number"
-                    break
-        except Exception:
-            pass
-        prev_known = self.L.get("known") or []
-        excluded = set(self.L.get("excludedSources") or [])
-        self.ch, self.hidden_uids, self.offline = {}, set(), []
-        for dev in self.devices:
-            did = dev["DeviceID"]
-            try:
-                lst = self.get(f"/devices/{urllib.parse.quote(did)}/channels", 60)
-            except Exception:
-                lst = None
-            if not isinstance(lst, list) or (not lst and any(u.startswith(did + "|") for u in prev_known)):
-                if did not in excluded:
-                    self.offline.append(dev.get("FriendlyName") or did)
-                continue
-            hd = is_hdhr(dev)
-            for chn in lst:
-                cid = chn.get("ID") if chn.get("ID") is not None else chn.get("GuideNumber")
-                uid = f"{did}|{_jstr(cid)}"
-                gn, iid = chn.get("GuideNumber"), chn.get("ID")
-                key = _jstr((gn if gn is not None else iid) if hd else (iid if iid is not None else gn))
-                if chn.get("Hidden"):
-                    self.hidden_uids.add(uid)
-                    continue
-                self.ch[uid] = {
-                    "uid": uid, "key": key, "altKeys": [_jstr(v) for v in (iid, gn) if v is not None],
-                    "number": _jstr(gn), "raw": chn,
-                    "name": _first(chn.get("GuideName"), chn.get("CallSign"), chn.get("Callsign"), chn.get("Name"), _jstr(iid)),
-                    "callsign": chn.get("CallSign") or chn.get("Callsign") or "",
-                    "logo": chn.get("Logo") or chn.get("LogoURL") or chn.get("Image") or "",
-                    "hd": bool(chn.get("HD")), "favorite": bool(chn.get("Favorite")),
-                    "categories": (lambda v: v if isinstance(v, list) else [v])(_first(chn.get("Categories"), chn.get("Tags"), chn.get("Genres"), [])),
-                    "source": dev.get("FriendlyName") or dev.get("Provider") or did, "deviceId": did, "hdhr": hd,
-                    "m3uGroup": _jstr(next((chn[k] for k in ("GroupTitle", "Group", "group", "group-title") if chn.get(k) is not None), "")),
-                    "m3uGenres": "",
-                }
-
-    def apply_m3u(self, entries, scope, station_only=False, chans=None):
-        idx = {}
-
-        def put(k, e):
-            if k and not k.endswith(":") and k not in idx:
-                idx[k] = e
-        for e in entries:
-            put("st:" + (e.get("station") or ""), e); put("id:" + e["id"].lower(), e); put("id:" + e["tvgId"].lower(), e)
-            put("num:" + e["number"], e); put("name:" + e["name"].lower(), e); put("name:" + e["tvgName"].lower(), e)
-        get = lambda k: None if k.endswith(":") else idx.get(k)
-        for c in (chans or self.ch.values()):
-            if not scope(c):
-                continue
-            r = c["raw"]
-            e = get("st:" + _jstr(r.get("Station")))
-            if not station_only:
-                e = e or get("id:" + _jstr(r.get("ID")).lower()) or get("id:" + _jstr(r.get("Station")).lower()) \
-                    or get("num:" + c["number"]) or get("name:" + c["name"].lower()) or get("name:" + c["callsign"].lower())
-            if not e:
-                continue
-            if e.get("group"):
-                c["m3uGroup"] = e["group"]
-            if e.get("tvgId") and not station_only:
-                c["tvgId"] = e["tvgId"]
-            if e.get("genres"):
-                c["m3uGenres"] = e["genres"]
-
-    def load_categories(self, todo):
-        for d in [d for d in self.devices if is_m3u(d)]:
-            try:
-                entries = m3u_for_device(self.dvr, d["DeviceID"])[0]
-            except Exception:
-                entries = []
-            if not entries:
-                continue
-            did = d["DeviceID"]
-            self.apply_m3u(entries, lambda c: c["deviceId"] == did)
-            self.apply_m3u([e for e in entries if e.get("station")],
-                           lambda c: not c["hdhr"] and c["deviceId"] != did and not c["m3uGroup"] and not c["m3uGenres"], True)
-        if self.L.get("refM3U"):
-            try:
-                entries = parse_m3u(_http_get(self.L["refM3U"], 60))
-                scope = lambda c: not c["hdhr"] and not c["m3uGroup"] and not c["m3uGenres"]
-                self.apply_m3u([e for e in entries if e.get("station")], scope, True)
-                self.apply_m3u([dict(e, id="", tvgId="", number="", station="") for e in entries], scope)
-            except Exception as e:
-                self.log["notes"].append(f"category playlist: {e}")
-        if all(self.ch[u]["m3uGroup"] or self.ch[u]["m3uGenres"] for u in todo):
-            return  # every new channel has a playlist category: no need for guide data
-        try:
-            profiles = guide_profiles(self.dvr).get("profiles") or []
-        except Exception as e:
-            self.log["notes"].append(f"guide data: {e}")
-            profiles = []
-        idx = {}
-        for p in profiles:
-            for k in p["keys"]:
-                kk = str(k).lower()
-                if kk and kk not in idx:
-                    idx[kk] = p
-        best = {}
-        for c in self.ch.values():
-            r = c["raw"]
-            c["guide"] = next((idx.get(_jstr(v).lower()) for v in (r.get("Station"), r.get("ID"), c["number"], c["callsign"], c["name"])
-                               if v is not None and v != "" and idx.get(_jstr(v).lower())), None)
-            st = r.get("Station")
-            if st and c["guide"] and (st not in best or c["guide"]["total"] > best[st]["total"]):
-                best[st] = c["guide"]
-        for c in self.ch.values():
-            st = c["raw"].get("Station")
-            if st and st in best:
-                c["guide"] = best[st]
-            c["guideType"] = type_from_guide(c["guide"]) if c.get("guide") else None
-
     # --- the run
     def run(self):
         L = self.L = read_layout()
         if not L or not L.get("groups") or not isinstance(L.get("known"), list):
             return self.result("skipped", "Open the app once first, so it can take a snapshot of your channels.")
         rev0 = L.get("rev") or 0
-        self.load_channels()
-        if self.offline:
-            return self.result("skipped", f"Couldn't load channels from {', '.join(self.offline)}; will try again next time.")
+        sn = self.snap = Snapshot(self.dvr)
+        sn.load(L)
+        self.devices, self.prio, self.ch, self.hidden_uids = sn.devices, sn.prio, sn.ch, sn.hidden_uids
+        self.stack_found = (sn.stack_found or {}).get("value")
+        excluded = set(L.get("excludedSources") or [])
+        offline = [n for d, n in sn.offline.items() if d not in excluded]
+        if offline:
+            return self.result("skipped", f"Couldn't load channels from {', '.join(offline)}; will try again next time.")
         known = set(L["known"])
         info = L.setdefault("knownInfo", {})
         dropped = L.setdefault("droppedKeys", [])
@@ -2989,10 +2939,11 @@ class Updater:
             for u in arrived:
                 self.log["new"].append({"uid": u, "name": self.ch[u]["name"], "source": self.ch[u]["source"], "group": "Unsorted", "why": ""})
             if L.get("autoNew") is not False and todo:
-                self.load_categories(todo)
+                if not all(self.ch[u]["m3uGroup"] or self.ch[u]["m3uGenres"] for u in todo):
+                    sn.load_guide()  # some new channel has no playlist category: guide data helps
                 for u in todo:
                     c = self.ch[u]
-                    r = guess_type(c)
+                    r = c["guess"]
                     if not r:
                         continue
                     g = self.ensure_group(r[0])
@@ -3215,6 +3166,26 @@ class Handler(BaseHTTPRequestHandler):
             super().log_message(fmt, *args)
 
     # --- helpers ---------------------------------------------------------
+    def _engine(self, op, method):
+        """The page's view of the channels (see Snapshot in the update section)."""
+        q = urllib.parse.parse_qs(urllib.parse.urlsplit(self.path).query)
+        if op == "channels" and method == "GET":  # every channel, with playlist categories and the rules' guesses
+            return self._send(200, json.dumps(current_snapshot(self.dvr, reload="reload" in q).to_json()))
+        snap = current_snapshot(self.dvr)
+        if op == "guide" and method == "GET":  # adds guide data (slow the first time: the DVR's XMLTV export)
+            info = snap.load_guide(refresh="refresh" in q)
+            return self._send(200, json.dumps({"guide": info, "channels": snap.derived_json()}))
+        if op == "ref-m3u" and method == "POST":  # category playlist
+            url = (json.loads(self._body() or b"{}") or {}).get("url") or ""
+            ok = snap.load_ref(url)
+            snap.guess_all()
+            return self._send(200 if ok else 502, json.dumps({"summary": snap.ref_summary, "error": snap.ref_error, "channels": snap.derived_json()}))
+        if op == "import-m3u" and method == "POST":  # a playlist file picked in the page
+            entries = parse_m3u((self._body() or b"").decode("utf-8", "replace"))
+            matched, with_group = snap.import_m3u(entries)
+            return self._send(200, json.dumps({"entries": len(entries), "matched": matched, "withGroup": with_group, "channels": snap.derived_json()}))
+        return self._send(404, '{"error":"unknown engine call"}')
+
     def _send(self, code, body=b"", ctype="application/json"):
         if isinstance(body, str):
             body = body.encode()
@@ -3265,6 +3236,8 @@ class Handler(BaseHTTPRequestHandler):
                     if "rev" in lay and (lay.get("rev") or 0) != cur:  # changed by the scheduled update since the page loaded it
                         return self._send(409, json.dumps({"error": "layout changed by the scheduled update", "rev": cur}))
                     return self._send(200, json.dumps({"ok": True, "rev": write_layout(lay)}))
+        if path.startswith("/local/engine/"):
+            return self._engine(path[len("/local/engine/"):], method)
         if path.startswith("/local/m3u/") and method == "GET":
             dev = urllib.parse.unquote(path[len("/local/m3u/"):])
             entries, origin, notes = m3u_for_device(self.dvr, dev)
