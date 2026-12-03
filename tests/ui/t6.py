@@ -4,7 +4,7 @@ def grp(pg,name): return pg.locator(f'.col:has(.name:text-is("{name}")) .nm').al
 with sync_playwright() as p:
     b=p.chromium.launch(); pg=b.new_page(viewport={"width":1500,"height":850})
     errs=[]; pg.on("pageerror",lambda e:errs.append(str(e)))
-    pg.goto("http://localhost:18090/"); pg.wait_for_selector(".ch"); pg.wait_for_timeout(700)
+    pg.goto("http://localhost:18090/"); pg.wait_for_selector(".ch"); pg.select_option("#collSel", "all"); pg.wait_for_timeout(700)
     pg.click('[data-act="autofile"]'); pg.wait_for_selector('#modalBg.show'); pg.click('#modal [data-ok]'); pg.wait_for_timeout(1200)
     print("News before:", grp(pg,"News"))
     open("/tmp/fail_TVE-Comcast","w").close()
