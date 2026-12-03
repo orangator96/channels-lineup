@@ -2511,26 +2511,14 @@ def log(msg):
     print(f"{time.strftime('%Y-%m-%d %H:%M:%S')} {msg}", flush=True)
 
 
-def host_alias():
-    """The name a container uses for the machine it runs on, if it's in one."""
-    for name, marker in (("host.containers.internal", "/run/.containerenv"), ("host.docker.internal", "/.dockerenv")):
-        if os.path.exists(marker):
-            try:
-                socket.getaddrinfo(name, None)
-                return name
-            except OSError:
-                return ""
-    return ""
-
-
-def host_alias_url(url):
-    alias = host_alias()
-    if not alias:
-        return ""
+def on_dvr_host(url):
+    """The same address on the DVR's machine (the DVR address you set, with the URL's own port and path)."""
+    dvr = urllib.parse.urlsplit(Handler.dvr or "")
     p = urllib.parse.urlsplit(url)
-    if not p.hostname or p.hostname == alias:
+    if not dvr.hostname or not p.hostname or p.hostname == dvr.hostname:
         return ""
-    return urllib.parse.urlunsplit((p.scheme, alias + (f":{p.port}" if p.port else ""), p.path, p.query, p.fragment))
+    host = f"[{dvr.hostname}]" if ":" in dvr.hostname else dvr.hostname
+    return urllib.parse.urlunsplit((p.scheme, host + (f":{p.port}" if p.port else ""), p.path, p.query, p.fragment))
 
 
 def bareaddr(url):
@@ -4672,8 +4660,8 @@ class Handler(BaseHTTPRequestHandler):
             hit = _img_cache.get(url)
             if hit is None:
                 hit = (b"", "")
-                # In a container, a logo served from this same machine by its LAN name may not be reachable
-                # (Podman maps that address to the container itself): then try the host alias.
+                # A logo this server can't reach by its own address (e.g. a playlist's logos, served by a program on
+                # the DVR's machine, while this runs in a container) is tried on the DVR's machine, same port and path.
                 import errno
                 tries = [url, url]
                 while tries:
@@ -4690,8 +4678,8 @@ class Handler(BaseHTTPRequestHandler):
                             log(f"Logo couldn't be fetched ({urllib.parse.urlsplit(url).netloc}): {type(e).__name__}: {e}")
                         Handler.img_error = f"{type(e).__name__}: {e}"[:300]
                         code = getattr(getattr(e, "reason", None), "errno", None)
-                        if code in (errno.ENETUNREACH, errno.EHOSTUNREACH, errno.ECONNREFUSED) and host_alias_url(url):
-                            tries = [host_alias_url(url)]  # unreachable by name: try the host alias instead
+                        if code in (errno.ENETUNREACH, errno.EHOSTUNREACH, errno.ECONNREFUSED) and on_dvr_host(url):
+                            tries = [on_dvr_host(url)]  # unreachable: try the DVR's machine instead
                         else:
                             time.sleep(0.2)
                 if hit[0]:
