@@ -90,7 +90,7 @@ def xmltv():
         out.append(f'<channel id="{st}"><display-name>{st}</display-name><display-name>{num}</display-name></channel>')
         for h in range(0, 24, 4):
             c = "".join(f"<category>{x}</category>" for x in cats)
-            out.append(f'<programme channel="{st}" start="20261202{h:02d}0000 +0000" stop="20261202{h + 4:02d}0000 +0000"><title lang="en">Show</title>{c}</programme>')
+            out.append(f'<programme channel="{st}" start="20261202{h:02d}0000 +0000" stop="{"20261203000000" if h + 4 == 24 else f"20261202{h + 4:02d}0000"} +0000"><title lang="en">Show</title>{c}</programme>')
     out.append("</tv>")
     return "\n".join(out)
 

@@ -1,0 +1,523 @@
+#!/usr/bin/env node
+// Channels Lineup server: serves the page, forwards the page's requests to the Channels DVR, keeps your layout
+// and settings in DATA_DIR, and runs the scheduled update (the same engine the page uses: src/engine.js).
+//
+//   node server.js [DVR_ADDRESS] [--port 8189] [--host 127.0.0.1] [--no-browser]
+//
+// DVR_ADDRESS (or CHANNELS_DVR) is optional: without it the page asks for the address. Node 18 or newer, no packages.
+"use strict";
+const http = require("node:http"), fs = require("node:fs"), fsp = require("node:fs/promises"), path = require("node:path");
+const os = require("node:os"), dgram = require("node:dgram"), dns = require("node:dns").promises, { execFileSync, spawn } = require("node:child_process");
+const E = require("./src/engine.js");
+const { DvrNotSetUp, bareAddr, normaliseDvr, why, errCode, request, dvrIo, reachDetail } = require("./src/dvr_io.js");
+
+const HERE = __dirname;
+const APP_VERSION = require("./package.json").version;
+// A setting from the environment. Earlier versions used LINEUP_ / SORTER_ prefixes; those still work.
+const env = name => { for (const n of [name, "LINEUP_" + name, "SORTER_" + name]) if (process.env[n]) return process.env[n]; return null; };
+
+// ---------------------------------------------------------------- command line
+const args = process.argv.slice(2), opt = { port: Number(env("PORT") || 8189), host: env("HOST") || "127.0.0.1", noBrowser: !!env("NO_BROWSER"), dvr: null };
+for (let i = 0; i < args.length; i++) {
+  const a = args[i];
+  if (a === "--port") opt.port = Number(args[++i]);
+  else if (a === "--host") opt.host = args[++i];
+  else if (a === "--no-browser") opt.noBrowser = true;
+  else if (a === "-h" || a === "--help") {
+    console.log("Usage: node server.js [DVR_ADDRESS] [--port 8189] [--host 127.0.0.1] [--no-browser]\n" +
+      "  DVR_ADDRESS  e.g. 192.168.1.50:8089 (default: $CHANNELS_DVR; if neither is given, the page asks for it.\n" +
+      "               An address chosen in the app's Settings wins)\n  --host 0.0.0.0  to open the page from other devices (Docker sets this)");
+    process.exit(0);
+  } else if (!a.startsWith("-")) opt.dvr = a;
+}
+
+// ---------------------------------------------------------------- files (DATA_DIR; /data, a volume, in Docker)
+const DATA_DIR = env("DATA_DIR") || HERE;
+fs.mkdirSync(DATA_DIR, { recursive: true });
+const LAYOUT_FILE = path.join(DATA_DIR, "channels_layout.json"), STATE_FILE = path.join(DATA_DIR, "lineup_state.json");
+const BACKUP_DIR = path.join(DATA_DIR, "backups"), BACKUPS_KEPT = 10;
+const readJson = f => { try { return JSON.parse(fs.readFileSync(f, "utf8")); } catch { return null; } };
+const writeJson = (f, x, indent) => { const tmp = f + ".tmp"; fs.writeFileSync(tmp, JSON.stringify(x, null, indent)); fs.renameSync(tmp, f); };
+const readLayout = () => readJson(LAYOUT_FILE);
+const readState = () => readJson(STATE_FILE) || {};
+const writeState = st => writeJson(STATE_FILE, st, 1);
+// Write the layout, bumping its revision (caller holds the layout lock)
+function writeLayout(lay) { lay.rev = Number((readLayout() || {}).rev || 0) + 1; writeJson(LAYOUT_FILE, lay); return lay.rev; }
+// One writer at a time: page saves, scheduled updates and Start over take turns
+let lockChain = Promise.resolve();
+function locked(fn) { const run = lockChain.then(fn, fn); lockChain = run.catch(() => {}); return run; }
+
+const backupFile = slug => path.join(BACKUP_DIR, slug.replace(/[^A-Za-z0-9_.-]/g, "_") + ".json");
+const readBackups = slug => readJson(backupFile(slug)) || [];
+// Keep what a collection held before it's overwritten (newest first, the last few per collection)
+function backupCollection(slug, name, items) {
+  items = (items || []).map(E.jstr);
+  const old = readBackups(slug);
+  if (old.length && JSON.stringify(old[0].items) === JSON.stringify(items)) return;
+  fs.mkdirSync(BACKUP_DIR, { recursive: true });
+  writeJson(backupFile(slug), [{ at: Date.now() / 1000, name, items }, ...old].slice(0, BACKUPS_KEPT));
+}
+
+// ---------------------------------------------------------------- log
+const stamp = () => new Date().toISOString().replace("T", " ").replace(/\.\d+Z$/, "");
+const log = msg => console.log(`${stamp()} ${msg}`);
+const warn = msg => console.error(`${stamp()} ${msg}`);
+
+// ---------------------------------------------------------------- which DVR
+const given = (opt.dvr || "").trim(), fromEnv = (process.env.CHANNELS_DVR || "").trim();
+const S = {
+  dvrDefault: given || fromEnv ? normaliseDvr(given || fromEnv) : "",
+  dvrDefaultFrom: given ? "command line" : fromEnv ? "CHANNELS_DVR" : "",
+  dvr: "", imgError: "", running: null, started: Date.now() / 1000,
+};
+S.dvr = readState().dvr ? normaliseDvr(readState().dvr) : S.dvrDefault;
+// Before a collection on the DVR is overwritten (by the page or an update), keep a copy of what it held
+async function beforePut(slug, body) {
+  try {
+    const cur = await (await request(S.dvr + `/dvr/collections/channels/${E.quote(slug)}`, { accept: "application/json" })).json();
+    const before = (cur.items || []).map(E.jstr);
+    if (before.length && JSON.stringify(before) !== JSON.stringify((body.items || []).map(E.jstr))) backupCollection(slug, cur.name || slug, before);
+  } catch (e) { warn(`Couldn't back up collection ${slug} before saving: ${why(e)}`); }
+}
+const io = dvrIo(() => S.dvr, { beforePut, log });
+
+// The container this runs in, if any, and the name it gives the machine it runs on (only if that name works here)
+const container = fs.existsSync("/run/.containerenv") ? "podman" : fs.existsSync("/.dockerenv") ? "docker" : "";
+let hostAlias = "";
+(async () => {
+  for (const name of container ? ["host.containers.internal", "host.docker.internal"] : []) {
+    try { await dns.lookup(name); hostAlias = name; break; } catch { /* not here */ }
+  }
+})();
+
+// ---------------------------------------------------------------- what's running
+let buildCache = null;
+function buildInfo() {
+  if (buildCache) return buildCache;
+  const b = { ref: process.env.LINEUP_BUILD_REF, commit: process.env.LINEUP_BUILD_COMMIT, built: process.env.LINEUP_BUILD_BUILT };
+  if (b.commit) return (buildCache = { version: APP_VERSION, ref: b.ref || null, commit: b.commit, built: b.built || null, from: "Docker image" });
+  if (fs.existsSync(path.join(HERE, ".git"))) {
+    const git = (...a) => { try { return execFileSync("git", ["-C", HERE, ...a], { encoding: "utf8", timeout: 5000, stdio: ["ignore", "pipe", "ignore"] }).trim() || null; } catch { return null; } };
+    const commit = git("rev-parse", "HEAD");
+    if (commit) {
+      const dirty = !!git("status", "--porcelain", "--untracked-files=no");
+      return (buildCache = { version: APP_VERSION, ref: git("describe", "--tags", "--exact-match") || git("rev-parse", "--abbrev-ref", "HEAD"), commit,
+        built: git("log", "-1", "--format=%cI"), from: "git checkout" + (dirty ? " (with local changes)" : "") });
+    }
+  }
+  return (buildCache = { version: APP_VERSION, ref: null, commit: null, built: null, from: "files" });
+}
+
+// A snapshot for diagnostics (read at most once a minute)
+let diagSnap = { at: 0, snap: null };
+async function snapshot(maxAge = 60) {
+  if (!diagSnap.snap || Date.now() / 1000 - diagSnap.at > maxAge) diagSnap = { at: Date.now() / 1000, snap: await new E.Snapshot(io).load(readLayout()) };
+  return diagSnap.snap;
+}
+// A summary for bug reports: versions, source types and counts, layout shape, recent updates, problems.
+// Leaves out addresses, source names and channel names, so it's safe to paste publicly.
+async function diagnostics() {
+  const b = buildInfo(), out = [`Channels Lineup ${APP_VERSION}${b.ref ? " · " + b.ref : ""}${b.commit ? " @ " + b.commit.slice(0, 7) : ""} (${b.from}) · Node ${process.versions.node} · ${os.platform()} ${os.arch()}${container ? " · " + (container === "podman" ? "Podman" : "Docker") : ""}`];
+  try {
+    if (!S.dvr) throw new Error("no Channels DVR set yet");
+    const snap = await snapshot(), lay = readLayout() || {};
+    const lu = new E.Lineup(snap, lay.groups ? JSON.parse(JSON.stringify(lay)) : null).attach();
+    const kind = d => E.isHdhr(d) ? "antenna (HDHomeRun)" : E.isM3u(d) ? "M3U playlist" : (d.DeviceID || "?").split("-")[0] + " (" + (d.Provider || "other") + ")";
+    out.push("Sources (priority order):");
+    snap.devices.forEach((d, i) => {
+      const n = [...snap.ch.values()].filter(c => c.deviceId === d.DeviceID).length;
+      const flags = [["offline", d.DeviceID in snap.offline], ["dynamic", d.DeviceID in (lay.dynamicSources || {})], ["excluded", (lay.excludedSources || []).includes(d.DeviceID)]].filter(f => f[1]).map(f => f[0]);
+      out.push(`  ${i + 1}. ${kind(d)}: ${n} channels${flags.length ? " · " + flags.join(", ") : ""}`);
+    });
+    const L = lu.L, rules = L.rules || [];
+    lu.markDups();
+    out.push(`Channels: ${snap.ch.size} visible, ${snap.hiddenUids.size} hidden, ${lu.missing.size} missing · ${new Set(lu.dupSet.values()).size} duplicate sets · ${[...snap.ch.values()].filter(c => c.stackOf).length} stacked copies`);
+    out.push(`Layout: ${L.groups.length} groups · rules: ${rules.filter(r => r.default && !r.edited).length} default, ${rules.filter(r => r.edited).length} edited defaults, ${rules.filter(r => !r.default).length} your own · ` +
+      `${((L.members || {}).__unsorted || []).length} in Unsorted · stack mode ${L.stackBy || (snap.stackFound || {}).value || "number"} · auto-file new ${L.autoNew !== false ? "on" : "off"} · unsaved changes ${L.unsaved ? "yes" : "no"}`);
+    const del = L.groups.filter(g => g.collState === "deleted").length;
+    out.push(`Collections managed: ${L.collection ? 1 : 0} main, ${L.groups.filter(g => (g.saveTo || "main") !== "main").length} separate${del ? ` · ${del} deleted in Channels` : ""}`);
+    const g = snap.guideInfo || {};
+    out.push(`Guide data: ${snap.guideLoaded ? "loaded, " + g.withListings + " channels with listings" : "not loaded yet"}${(g.notes || []).length ? " · notes: " + g.notes.join("; ").slice(0, 300) : ""}`);
+    if (snap.m3uMisses.length) out.push(`Playlists that couldn't be read: ${snap.m3uMisses.length}`);
+    if (S.imgError) out.push(`Logo problem: ${S.imgError.slice(0, 200)}`);
+    if (events.seen.size) out.push(`DVR events seen: ${[...events.seen].slice(0, 30).join(", ")}`);
+  } catch (e) { out.push(S.dvr ? `(couldn't read the DVR: ${why(e)})` : `(${e.message})`); }
+  const sch = scheduleStatus();
+  out.push(`Automatic updates: ${sch.every ? `every ${sch.every} min` : "off"} (${sch.everyFrom})`);
+  for (const r of (sch.history || []).slice(0, 8))
+    out.push(`  ${new Date((r.finished || 0) * 1000).toISOString().slice(0, 16).replace("T", " ")} UTC ${r.trigger}: ${r.status}: ${r.summary}` + (r.skipped || []).map(x => `\n      not saved: ${x}`).join(""));
+  return out.join("\n") + "\n";
+}
+
+// ---------------------------------------------------------------- scheduled update
+const DEFAULT_EVERY = 60;
+let envEvery = null;
+if (env("UPDATE_EVERY") !== null) { try { envEvery = E.parseEvery(env("UPDATE_EVERY")); } catch (e) { warn(`Warning: ${e.message}; using ${DEFAULT_EVERY} minutes.`); } }
+function every() {
+  const st = readState();
+  if (st.every !== undefined && st.every !== null) return [Number(st.every), "app"];
+  if (envEvery !== null) return [envEvery, "env"];
+  return [DEFAULT_EVERY, "default"];
+}
+function nextAt() {
+  const [ev] = every();
+  if (!ev) return null;
+  const last = ((readState().history || [])[0] || {}).finished;
+  const base = last && last > S.started ? last : S.started - ev * 60 + 120; // first check 2 min after start
+  return base + ev * 60;
+}
+function scheduleStatus() {
+  const st = readState(), [ev, src] = every();
+  return { every: ev, everyFrom: src, next: S.dvr ? nextAt() : null, running: S.running, history: (st.history || []).slice(0, 20), now: Date.now() / 1000, rev: (readLayout() || {}).rev || 0 };
+}
+// One update (scheduled, Update Now, or a DVR change): null if one is already running
+async function runUpdate(trigger) {
+  if (!S.dvr) return { status: "skipped", summary: "No Channels DVR set yet.", trigger };
+  if (S.running) return null;
+  S.running = { trigger, started: Date.now() / 1000 };
+  const t0 = Date.now() / 1000;
+  let rec;
+  try {
+    rec = await E.runUpdate(io, readLayout(), { locked, revNow: async () => (readLayout() || {}).rev || 0, commit: async L => writeLayout(L) });
+  } catch (e) { rec = { status: "error", summary: why(e).slice(0, 300) }; }
+  rec = { ...rec, trigger, started: t0, finished: Date.now() / 1000 };
+  const st = readState();
+  st.history = [rec, ...(st.history || [])].slice(0, 50);
+  writeState(st);
+  S.running = null;
+  log(`Update (${trigger}): ${rec.status}: ${rec.summary}`);
+  pageEvent({ type: "update", status: rec.status, summary: rec.summary, rev: (readLayout() || {}).rev || 0 });
+  return rec;
+}
+setInterval(() => { const n = nextAt(); if (n && S.dvr && Date.now() / 1000 >= n) runUpdate("schedule"); }, 15000).unref();
+
+// ---------------------------------------------------------------- the DVR's event feed
+// Channels DVR sends events on /dvr/events/subscribe as they happen. Playback activity is ignored; anything else
+// (lineup, guide, source changes) brings an update forward, at most once every few minutes. Each kind of event is
+// logged the first time it's seen, so you can tell which ones your DVR sends.
+const events = { seen: new Set(), abort: null, timer: null, lastRun: 0, dvr: "" };
+const EVENT_DELAY = 90 * 1000, EVENT_MIN_GAP = 10 * 60 * 1000;
+function onDvrEvent(ev) {
+  const type = String(ev.Type || ""), name = String(ev.Name || "");
+  if (!type || type === "hello") return;
+  const kind = type + (name && !/^\d|[-_]\d/.test(name) ? ":" + name : "");
+  if (!events.seen.has(kind)) { events.seen.add(kind); log(`DVR event (first of its kind): ${kind}${ev.Value ? " · " + String(ev.Value).slice(0, 120) : ""}`); }
+  if (/^activities\./.test(type)) return; // someone watching or recording
+  pageEvent({ type: "dvr", event: type, name });
+  if (events.timer || Date.now() - events.lastRun < EVENT_MIN_GAP) return;
+  events.timer = setTimeout(() => { events.timer = null; events.lastRun = Date.now(); runUpdate("dvr change"); }, EVENT_DELAY);
+}
+async function subscribeEvents() {
+  if (events.abort) events.abort.abort();
+  events.dvr = S.dvr;
+  if (!S.dvr) return;
+  const ctl = new AbortController(); events.abort = ctl;
+  for (let wait = 5; !ctl.signal.aborted; wait = Math.min(wait * 2, 300)) {
+    try {
+      const r = await fetch(S.dvr + "/dvr/events/subscribe", { headers: { Accept: "text/event-stream" }, signal: ctl.signal });
+      if (!r.ok || !r.body) throw new Error(`HTTP ${r.status}`);
+      wait = 5;
+      let buf = "";
+      const dec = new TextDecoder();
+      for await (const chunk of r.body) {
+        buf += dec.decode(chunk, { stream: true });
+        let i;
+        while ((i = buf.indexOf("\n")) >= 0) {
+          const line = buf.slice(0, i).trim(); buf = buf.slice(i + 1);
+          const json = line.startsWith("data:") ? line.slice(5).trim() : line;
+          if (json.startsWith("{")) { try { onDvrEvent(JSON.parse(json)); } catch { /* not an event */ } }
+        }
+      }
+    } catch (e) { if (ctl.signal.aborted) return; }
+    await new Promise(res => setTimeout(res, wait * 1000));
+  }
+}
+
+// ---------------------------------------------------------------- events for open pages (/local/events)
+const pageStreams = new Set();
+function pageEvent(obj) { const s = `data: ${JSON.stringify(obj)}\n\n`; for (const res of pageStreams) res.write(s); }
+setInterval(() => { for (const res of pageStreams) res.write(": keep-alive\n\n"); }, 25000).unref();
+
+// ---------------------------------------------------------------- finding a DVR (Welcome screen)
+// mDNS (Bonjour): Channels DVR advertises _channels_dvr._tcp.local. Multicast doesn't leave a container's bridge
+// network, so the host's own addresses are tried too. Every candidate is checked by asking it for /devices.
+function mdnsQuery(timeout = 1500) {
+  return new Promise(resolve => {
+    const found = new Map(); let sock;
+    const done = () => { try { sock.close(); } catch { } resolve([...found.values()]); };
+    try {
+      sock = dgram.createSocket({ type: "udp4", reuseAddr: true });
+      const nm = "_channels_dvr._tcp.local".split(".");
+      const q = Buffer.concat([Buffer.from([0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0]),
+        ...nm.map(p => Buffer.concat([Buffer.from([p.length]), Buffer.from(p)])), Buffer.from([0, 0, 12, 0x80, 1])]); // PTR, unicast reply
+      sock.on("message", (msg, rinfo) => {
+        try {
+          const recs = parseDns(msg), srv = recs.find(r => r.type === 33), a = recs.find(r => r.type === 1), ptr = recs.find(r => r.type === 12);
+          if (!ptr && !srv) return;
+          const ip = a ? a.data : rinfo.address, port = srv ? srv.port : 8089;
+          found.set(`${ip}:${port}`, { address: `${ip}:${port}`, name: ptr ? ptr.data.split("._channels_dvr")[0] : (srv ? srv.target : ""), via: "Bonjour" });
+        } catch { /* not ours */ }
+      });
+      sock.on("error", done);
+      sock.bind(0, () => { sock.send(q, 5353, "224.0.0.251"); setTimeout(done, timeout); });
+    } catch { resolve([]); }
+  });
+}
+function parseDns(b) {
+  let o = 12;
+  const name = (off, depth = 0) => {
+    const parts = [];
+    while (depth < 20) {
+      const len = b[off];
+      if (len === 0) { off++; break; }
+      if ((len & 0xc0) === 0xc0) { const [p] = name(((len & 0x3f) << 8) | b[off + 1], depth + 1); parts.push(p); off += 2; return [parts.join("."), off]; }
+      parts.push(b.toString("utf8", off + 1, off + 1 + len)); off += len + 1;
+    }
+    return [parts.join("."), off];
+  };
+  const qd = b.readUInt16BE(4), n = b.readUInt16BE(6) + b.readUInt16BE(8) + b.readUInt16BE(10), out = [];
+  for (let i = 0; i < qd; i++) { o = name(o)[1] + 4; }
+  for (let i = 0; i < n; i++) {
+    const [nm, o2] = name(o); const type = b.readUInt16BE(o2), len = b.readUInt16BE(o2 + 8), d = o2 + 10;
+    const r = { name: nm, type };
+    if (type === 1) r.data = [...b.subarray(d, d + 4)].join(".");
+    else if (type === 12) r.data = name(d)[0];
+    else if (type === 33) { r.port = b.readUInt16BE(d + 4); r.target = name(d + 6)[0]; }
+    out.push(r); o = d + len;
+  }
+  return out;
+}
+function gateway() { // the default route's gateway: on a bridge network, the machine the container runs on
+  try {
+    for (const line of fs.readFileSync("/proc/net/route", "utf8").split("\n").slice(1)) {
+      const f = line.trim().split(/\s+/);
+      if (f[1] === "00000000" && f[2] && f[2] !== "00000000") { const h = f[2]; return [6, 4, 2, 0].map(i => parseInt(h.slice(i, i + 2), 16)).join("."); }
+    }
+  } catch { /* not Linux */ }
+  return null;
+}
+async function discover() {
+  const cands = new Map(), add = (address, via, name = "") => { if (!cands.has(address)) cands.set(address, { address, via, name }); };
+  for (const f of await mdnsQuery()) add(f.address, f.via, f.name);
+  if (hostAlias) add(`${hostAlias}:8089`, "this server");
+  const gw = gateway(); if (gw && container) add(`${gw}:8089`, "this server's network");
+  add("localhost:8089", "this machine");
+  const checked = await Promise.all([...cands.values()].map(async c => {
+    try { const devs = await (await request(normaliseDvr(c.address) + "/devices", { timeout: 2.5, accept: "application/json" })).json(); return Array.isArray(devs) ? { ...c, sources: devs.length } : null; }
+    catch { return null; }
+  }));
+  return checked.filter(Boolean);
+}
+
+// ---------------------------------------------------------------- logos
+// A same-origin copy of a channel logo, so the page can tell dark logos from light ones. A logo this server can't
+// reach by its own address (e.g. served by a program on the DVR's machine while this runs in a container) is tried
+// on the DVR's machine, same port and path.
+const imgCache = new Map();
+function onDvrHost(url) {
+  try {
+    const d = new URL(S.dvr), p = new URL(url);
+    if (!d.hostname || p.hostname === d.hostname) return "";
+    p.hostname = d.hostname; return p.href;
+  } catch { return ""; }
+}
+async function fetchImg(url) {
+  if (imgCache.has(url)) return imgCache.get(url);
+  let tries = [url, url];
+  while (tries.length) {
+    const u = tries.shift();
+    try {
+      const r = await fetch(u, { headers: { "User-Agent": "Mozilla/5.0 (ChannelsLineup)" }, signal: AbortSignal.timeout(8000) });
+      if (!r.ok) throw new Error(`HTTP ${r.status}`);
+      const buf = Buffer.from(await r.arrayBuffer());
+      const hit = [buf.subarray(0, 2000000), r.headers.get("content-type") || "image/png"];
+      if (imgCache.size > 3000) imgCache.clear();
+      imgCache.set(url, hit);
+      return hit;
+    } catch (e) {
+      if (u !== url) break;
+      const msg = `${new URL(url).host}: ${why(e)}`;
+      if (S.imgError !== msg) log(`Logo couldn't be fetched (${msg})`);
+      S.imgError = msg;
+      if (["ECONNREFUSED", "ENETUNREACH", "EHOSTUNREACH"].includes(errCode(e)) && onDvrHost(url)) tries = [onDvrHost(url)];
+      else await new Promise(r => setTimeout(r, 200));
+    }
+  }
+  return null;
+}
+
+// ---------------------------------------------------------------- HTTP
+const PAGE_FILE = path.join(HERE, "src", "ui.html"), ENGINE_FILE = path.join(HERE, "src", "engine.js"), GUIDE_FILE = path.join(HERE, "docs", "USER_GUIDE.md");
+const PROXY_PREFIXES = ["/devices", "/dvr/collections/channels"];
+const READ_ONLY = ["/settings", "/providers/m3u/sources"];
+const send = (res, code, body, type = "application/json") => {
+  if (res.headersSent) return;
+  const buf = Buffer.isBuffer(body) ? body : Buffer.from(typeof body === "string" ? body : JSON.stringify(body));
+  res.writeHead(code, { "Content-Type": type, "Content-Length": buf.length, "Cache-Control": "no-store" }); res.end(buf);
+};
+const readBody = req => new Promise((ok, fail) => { const parts = []; req.on("data", c => parts.push(c)); req.on("end", () => ok(Buffer.concat(parts))); req.on("error", fail); });
+const jsonBody = async req => { const b = (await readBody(req)).toString("utf8"); return b ? JSON.parse(b) : {}; };
+// A change requested by some other website's page (a browser on your network can be told to send one): browsers
+// say which page a request comes from, so only the app's own page may change things. No Origin (curl, scripts): allowed.
+function foreignOrigin(req) {
+  if (req.method === "GET" || req.method === "HEAD") return false;
+  const o = req.headers.origin;
+  if (!o) return false;
+  try { return new URL(o).host.toLowerCase() !== String(req.headers.host || "").toLowerCase(); } catch { return true; }
+}
+async function proxy(req, res, p) {
+  const body = ["GET", "HEAD"].includes(req.method) ? null : await readBody(req);
+  const m = /^\/dvr\/collections\/channels\/([^/?]+)$/.exec(p);
+  if (req.method === "PUT" && m && body) { try { await beforePut(decodeURIComponent(m[1]), JSON.parse(body.toString("utf8"))); } catch { /* not JSON: forwarded as is */ } }
+  try {
+    const r = await fetch(S.dvr + req.url, { method: req.method, body, headers: { Accept: "application/json", ...(body ? { "Content-Type": "application/json" } : {}) }, signal: AbortSignal.timeout(120000) });
+    if (/\/welcome\/?$/.test(new URL(r.url).pathname)) throw new DvrNotSetUp(`The Channels DVR at ${new URL(S.dvr).origin} isn't set up yet: open it in a browser and sign in to your Channels account first`);
+    send(res, r.status, Buffer.from(await r.arrayBuffer()), r.headers.get("content-type") || "application/json");
+  } catch (e) { throw e; }
+}
+
+async function route(req, res) {
+  const u = new URL(req.url, "http://x"), p = u.pathname, method = req.method;
+  if (foreignOrigin(req)) return send(res, 403, { error: "Changes are only accepted from Channels Lineup's own page." });
+  if (method === "GET" && (p === "/" || p === "/index.html")) return send(res, 200, await fsp.readFile(PAGE_FILE), "text/html; charset=utf-8");
+  if (method === "GET" && p === "/engine.js") return send(res, 200, await fsp.readFile(ENGINE_FILE), "text/javascript; charset=utf-8");
+  if (p === "/local/config" && method === "GET")
+    return send(res, 200, { dvr: S.dvr, imgError: S.imgError, version: APP_VERSION, build: buildInfo(), dvrFrom: readState().dvr ? "app" : S.dvrDefaultFrom,
+      dvrDefault: S.dvrDefault, dvrDefaultFrom: S.dvrDefaultFrom, runtime: `Node ${process.versions.node}`, container, hostAlias, dataDir: DATA_DIR });
+  if (p === "/local/discover" && method === "GET") return send(res, 200, { found: await discover() });
+  if (p === "/local/dvr" && (method === "POST" || method === "PUT")) { // Settings → Channels DVR: {dvr} (null = back to the default)
+    const want = String((await jsonBody(req)).dvr || "").trim() || null;
+    if (!want && !S.dvrDefault) return send(res, 400, { error: "Enter your Channels DVR's address, e.g. 192.168.1.50:8089." });
+    const addr = want ? normaliseDvr(want) : S.dvrDefault;
+    let n;
+    try { n = (await (await request(addr + "/devices", { timeout: 6, accept: "application/json" })).json()).length; }
+    catch (e) {
+      if (e instanceof DvrNotSetUp) return send(res, 502, { error: e.message });
+      const detail = e.status ? "" : await reachDetail(addr), msg = `No Channels DVR answered at ${bareAddr(addr)}. ` + (detail || why(e));
+      warn(msg); return send(res, 502, { error: msg });
+    }
+    if (method === "PUT") { // connect: remember it and switch everything over
+      const st = readState();
+      if (want) st.dvr = want; else delete st.dvr;
+      writeState(st);
+      S.dvr = addr; diagSnap = { at: 0, snap: null }; E.guideCache.clear(); subscribeEvents();
+      log(`Connected to Channels DVR at ${addr} (${n} source${n === 1 ? "" : "s"}), set in the app.`);
+    }
+    return send(res, 200, { ok: true, dvr: addr, sources: n });
+  }
+  if (p === "/local/reset" && method === "POST") { // Settings → Start over: forget everything this app stored
+    const keepBackups = !!(await jsonBody(req)).keepBackups;
+    await locked(async () => {
+      for (const f of [LAYOUT_FILE, STATE_FILE]) await fsp.rm(f, { force: true });
+      if (!keepBackups) await fsp.rm(BACKUP_DIR, { recursive: true, force: true });
+    });
+    S.dvr = S.dvrDefault; diagSnap = { at: 0, snap: null }; E.guideCache.clear(); S.started = Date.now() / 1000; subscribeEvents();
+    log(`Started over: layout, settings and update history cleared${keepBackups ? " (collection backups kept)" : " (and collection backups)"}.`);
+    pageEvent({ type: "reset" });
+    return send(res, 200, { ok: true });
+  }
+  if (p === "/local/help" && method === "GET") return send(res, 200, await fsp.readFile(GUIDE_FILE), "text/markdown; charset=utf-8");
+  if (p === "/local/events" && method === "GET") { // updates and DVR changes, for open pages
+    res.writeHead(200, { "Content-Type": "text/event-stream", "Cache-Control": "no-store", Connection: "keep-alive" });
+    res.write(": hello\n\n"); pageStreams.add(res); req.on("close", () => pageStreams.delete(res)); return;
+  }
+  if (p === "/local/diagnostics" && method === "GET") return send(res, 200, await diagnostics(), "text/plain; charset=utf-8");
+  if (p === "/local/layout") {
+    if (method === "GET") { try { return send(res, 200, await fsp.readFile(LAYOUT_FILE)); } catch { return send(res, 200, "null"); } }
+    if (method === "PUT") {
+      const lay = await jsonBody(req);
+      if (!lay || typeof lay !== "object" || Array.isArray(lay)) return send(res, 400, { error: "layout must be an object" });
+      return locked(async () => {
+        const cur = (readLayout() || {}).rev || 0;
+        if ("rev" in lay && (lay.rev || 0) !== cur) return send(res, 409, { error: "layout changed by the scheduled update", rev: cur });
+        return send(res, 200, { ok: true, rev: writeLayout(lay) });
+      });
+    }
+  }
+  if (p === "/local/update") {
+    if (method === "GET") return send(res, 200, scheduleStatus());
+    if (method === "POST") { // Update Now
+      if (!S.dvr) return send(res, 409, { error: "No Channels DVR set yet. Enter its address to get started.", needsDvr: true });
+      const rec = await runUpdate("manual");
+      return rec ? send(res, 200, rec) : send(res, 409, { error: "An update is already running" });
+    }
+    if (method === "PUT") { // {every: minutes, 0 = off, null = back to the default}
+      const body = await jsonBody(req), st = readState();
+      if (body.every === null || body.every === undefined) delete st.every; else st.every = Math.max(0, Math.trunc(Number(body.every)) || 0);
+      writeState(st);
+      return send(res, 200, scheduleStatus());
+    }
+  }
+  if (p === "/local/img" && method === "GET") {
+    const url = u.searchParams.get("u") || "";
+    if (!/^https?:\/\//.test(url)) return send(res, 400, "{}");
+    const hit = await fetchImg(url);
+    if (!hit) return send(res, 404, "{}");
+    res.writeHead(200, { "Content-Type": hit[1], "Content-Length": hit[0].length, "Cache-Control": "max-age=86400" }); return res.end(hit[0]);
+  }
+  if (p === "/local/fetch" && method === "GET") { // a playlist the page's engine needs (pages can't fetch other sites themselves)
+    const url = u.searchParams.get("url") || "";
+    if (!/^https?:\/\//.test(url)) return send(res, 400, { error: "url must start with http:// or https://" });
+    try { return send(res, 200, await (await request(url, { timeout: 60 })).text(), "text/plain; charset=utf-8"); }
+    catch (e) { return send(res, 502, { error: `Couldn't fetch ${url}: ${why(e)}` }); }
+  }
+  if (!S.dvr && (p.startsWith("/local/engine/") || PROXY_PREFIXES.some(x => p.startsWith(x)) || READ_ONLY.some(x => p.startsWith(x))))
+    return send(res, 409, { error: "No Channels DVR set yet. Enter its address to get started.", needsDvr: true });
+  if (p === "/local/engine/versions" && method === "POST") { // {slug}: earlier versions of a collection the app overwrote
+    const slug = String((await jsonBody(req)).slug || "");
+    return send(res, 200, { versions: readBackups(slug).map(v => ({ at: v.at, items: v.items })) });
+  }
+  if (p === "/local/engine/restore" && method === "POST") { // {slug, at}: put an earlier version back (backing up the current one)
+    const body = await jsonBody(req), slug = String(body.slug || ""), v = readBackups(slug).find(v => v.at === body.at);
+    if (!v) return send(res, 404, { error: "no such version" });
+    const fresh = (await io.json(`/dvr/collections/channels/${E.quote(slug)}`)) || {};
+    await io.send("PUT", `/dvr/collections/channels/${E.quote(slug)}`, { ...fresh, items: v.items }); // backs up the current contents first
+    // lastSaved is left alone: the app now sees the collection as changed in Channels, so a save asks before
+    // overwriting it and scheduled updates leave it as restored
+    return send(res, 200, { ok: true, items: v.items.length });
+  }
+  if (READ_ONLY.some(x => p === x || p.startsWith(x + "/"))) return method === "GET" ? proxy(req, res, p) : send(res, 405, { error: "read only" });
+  if (PROXY_PREFIXES.some(x => p.startsWith(x))) return proxy(req, res, p);
+  send(res, 404, { error: "not found" });
+}
+
+const server = http.createServer(async (req, res) => {
+  const t0 = Date.now();
+  try { await route(req, res); }
+  catch (e) {
+    if (e instanceof DvrNotSetUp) return send(res, 502, { error: e.message });
+    if (e instanceof SyntaxError) return send(res, 400, { error: "That request wasn't valid JSON." });
+    if (e.status) return send(res, 502, { error: `The Channels DVR answered ${req.url.split("?")[0]} with HTTP ${e.status}.` });
+    if (errCode(e) || e.name === "TimeoutError" || /fetch failed/.test(e.message)) {
+      const detail = S.dvr ? await reachDetail(S.dvr) : "";
+      warn(`Couldn't reach the Channels DVR at ${bareAddr(S.dvr)} (${req.method} ${req.url.split("?")[0]}): ${why(e)}. ${detail}`);
+      return send(res, 502, { error: `Couldn't reach the Channels DVR at ${bareAddr(S.dvr)}. ` + (detail || why(e)) });
+    }
+    warn(e.stack || String(e));
+    send(res, 500, { error: `Something went wrong: ${e.message}` });
+  } finally {
+    if (env("VERBOSE")) log(`${req.method} ${req.url} ${res.statusCode} ${Date.now() - t0} ms`);
+  }
+});
+
+server.listen(opt.port, opt.host, async () => {
+  const [ev, src] = every();
+  if (!S.dvr) log("No Channels DVR set yet: open the page and enter its address.");
+  else {
+    try {
+      const n = (await (await request(S.dvr + "/devices", { timeout: 5, accept: "application/json" })).json()).length;
+      log(`Connected to Channels DVR at ${S.dvr} (${n} source${n === 1 ? "" : "s"})${readState().dvr ? " (address set in the app)" : S.dvrDefaultFrom ? ` (from ${S.dvrDefaultFrom})` : ""}.`);
+    } catch (e) { warn(`Warning: couldn't reach Channels DVR at ${S.dvr} (${why(e)}). The page will still start; check the address in the app's Settings.`); }
+  }
+  subscribeEvents();
+  log(`Scheduled update: ${ev ? `every ${ev} min` : "off"} (${{ app: "set in the app", env: "UPDATE_EVERY", default: "default" }[src]})`);
+  const url = `http://localhost:${opt.port}/`;
+  log(`Channels Lineup ${APP_VERSION} running at ${url} (listening on ${opt.host}; data in ${DATA_DIR}) (Ctrl+C to stop)`);
+  if (!opt.noBrowser) {
+    const [cmd, a] = process.platform === "darwin" ? ["open", [url]] : process.platform === "win32" ? ["cmd", ["/c", "start", "", url]] : ["xdg-open", [url]];
+    try { spawn(cmd, a, { stdio: "ignore", detached: true }).on("error", () => {}).unref(); } catch { /* no browser */ }
+  }
+});
+server.on("error", e => { warn(e.code === "EADDRINUSE" ? `Port ${opt.port} is already in use: is Channels Lineup already running? (Use --port to pick another.)` : e.message); process.exit(1); });
+process.on("SIGTERM", () => process.exit(0));
+process.on("SIGINT", () => { console.log("\nStopped."); process.exit(0); });
