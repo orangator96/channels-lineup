@@ -565,7 +565,10 @@ class Handler(BaseHTTPRequestHandler):
         except urllib.error.HTTPError as e:
             self._send(e.code, e.read() or json.dumps({"error": str(e)}))
         except Exception as e:  # DVR unreachable, timeout, etc.
-            self._send(502, json.dumps({"error": f"Could not reach DVR at {self.dvr}: {e}"}))
+            why = getattr(e, "reason", None) or e
+            detail = reach_detail(self.dvr)
+            print(f"Couldn't reach the Channels DVR at {bareaddr(self.dvr)} ({method} {self.path.split('?')[0]}): {why}. {detail}", file=sys.stderr, flush=True)
+            self._send(502, json.dumps({"error": f"Couldn't reach the Channels DVR at {bareaddr(self.dvr)}. " + (detail or str(why))}))
 
     def _foreign_origin(self, method):
         """A change requested by some other website's page (a browser on your network can be told to send one):
@@ -587,7 +590,7 @@ class Handler(BaseHTTPRequestHandler):
         if path == "/local/config" and method == "GET":
             return self._send(200, json.dumps({"dvr": self.dvr, "imgError": Handler.img_error, "version": APP_VERSION, "build": build_info(),
                                             "dvrFrom": "app" if read_state().get("dvr") else Handler.dvr_default_from, "dvrDefault": Handler.dvr_default, "dvrDefaultFrom": Handler.dvr_default_from,
-                                            "python": sys.version.split()[0], "docker": os.path.exists("/.dockerenv")}))
+                                            "python": sys.version.split()[0], "hostAlias": "host.containers.internal" if os.path.exists("/run/.containerenv") else "host.docker.internal" if os.path.exists("/.dockerenv") else ""}))
         if path == "/local/dvr" and method in ("POST", "PUT"):  # Settings → Channels DVR: {dvr} (null = back to the default)
             body = json.loads(self._body() or b"{}") or {}
             want = (body.get("dvr") or "").strip() or None

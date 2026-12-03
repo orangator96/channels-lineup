@@ -283,8 +283,8 @@ last and next update. A page left open reloads itself when an update changes som
 
 - **"Can't reach DVR" / "No Channels DVR answered":** the message says what the address resolves to from the
   app's server and what happened with each address. Enter a different address on that screen or in ⚙ Settings →
-  Channels DVR. In Docker, use the DVR's LAN IP rather than `localhost`, or `host.docker.internal:8089` if the DVR
-  runs on the same server. A message about IPv6 means the name resolves to an IPv6 address the container can't
+  Channels DVR. In a container, use the DVR's LAN IP rather than `localhost`. If the DVR runs on the same server, try
+  `host.containers.internal:8089` (Podman) or `host.docker.internal:8089` (Docker Desktop). A message about IPv6 means the name resolves to an IPv6 address the container can't
   use: enter the DVR's IPv4 address instead.
 - **"The Channels DVR … isn't set up yet":** open the DVR in a browser and sign in to your Channels account.
 - **"Couldn't load channels from …":** that source's channels keep their places and updates wait until it loads.

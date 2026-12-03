@@ -1901,7 +1901,7 @@ function showSetup(cfg) {
   $("#dvrDot").className = "dot"; $("#dvrStatus").textContent = "No DVR set";
   $("#board").innerHTML = `<div class="loading setup"><h2 style="margin:0 0 10px">Welcome to Channels Lineup</h2>
     Enter the address of your Channels DVR server: its IP or hostname, with port 8089.<br>
-    It's the address you use to open the DVR's web admin${cfg.docker ? ", or <code>host.docker.internal:8089</code> if the DVR runs on this same server" : ""}.<br><br>
+    It's the address you use to open the DVR's web admin${cfg.hostAlias ? `, or <code>${esc(cfg.hostAlias)}:8089</code> if the DVR runs on this same server` : ""}.<br><br>
     <span style="display:inline-flex;gap:6px"><input type="text" id="dvrFix" placeholder="192.168.1.50:8089" style="width:240px" autofocus><button class="primary" id="dvrFixBtn">Connect</button></span>
     <br><br><span class="k">You can change it later in ⚙ Settings → Channels DVR. <a href="#" data-help="getting-started">Help</a></span></div>`;
   $("#dvrFix").focus();
@@ -2241,8 +2241,8 @@ last and next update. A page left open reloads itself when an update changes som
 
 - **"Can't reach DVR" / "No Channels DVR answered":** the message says what the address resolves to from the
   app's server and what happened with each address. Enter a different address on that screen or in ⚙ Settings →
-  Channels DVR. In Docker, use the DVR's LAN IP rather than `localhost`, or `host.docker.internal:8089` if the DVR
-  runs on the same server. A message about IPv6 means the name resolves to an IPv6 address the container can't
+  Channels DVR. In a container, use the DVR's LAN IP rather than `localhost`. If the DVR runs on the same server, try
+  `host.containers.internal:8089` (Podman) or `host.docker.internal:8089` (Docker Desktop). A message about IPv6 means the name resolves to an IPv6 address the container can't
   use: enter the DVR's IPv4 address instead.
 - **"The Channels DVR … isn't set up yet":** open the DVR in a browser and sign in to your Channels account.
 - **"Couldn't load channels from …":** that source's channels keep their places and updates wait until it loads.
@@ -4457,7 +4457,10 @@ class Handler(BaseHTTPRequestHandler):
         except urllib.error.HTTPError as e:
             self._send(e.code, e.read() or json.dumps({"error": str(e)}))
         except Exception as e:  # DVR unreachable, timeout, etc.
-            self._send(502, json.dumps({"error": f"Could not reach DVR at {self.dvr}: {e}"}))
+            why = getattr(e, "reason", None) or e
+            detail = reach_detail(self.dvr)
+            print(f"Couldn't reach the Channels DVR at {bareaddr(self.dvr)} ({method} {self.path.split('?')[0]}): {why}. {detail}", file=sys.stderr, flush=True)
+            self._send(502, json.dumps({"error": f"Couldn't reach the Channels DVR at {bareaddr(self.dvr)}. " + (detail or str(why))}))
 
     def _foreign_origin(self, method):
         """A change requested by some other website's page (a browser on your network can be told to send one):
@@ -4479,7 +4482,7 @@ class Handler(BaseHTTPRequestHandler):
         if path == "/local/config" and method == "GET":
             return self._send(200, json.dumps({"dvr": self.dvr, "imgError": Handler.img_error, "version": APP_VERSION, "build": build_info(),
                                             "dvrFrom": "app" if read_state().get("dvr") else Handler.dvr_default_from, "dvrDefault": Handler.dvr_default, "dvrDefaultFrom": Handler.dvr_default_from,
-                                            "python": sys.version.split()[0], "docker": os.path.exists("/.dockerenv")}))
+                                            "python": sys.version.split()[0], "hostAlias": "host.containers.internal" if os.path.exists("/run/.containerenv") else "host.docker.internal" if os.path.exists("/.dockerenv") else ""}))
         if path == "/local/dvr" and method in ("POST", "PUT"):  # Settings → Channels DVR: {dvr} (null = back to the default)
             body = json.loads(self._body() or b"{}") or {}
             want = (body.get("dvr") or "").strip() or None
