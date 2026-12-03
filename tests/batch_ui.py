@@ -3,6 +3,7 @@
 import json, os, sys, importlib.util
 from playwright.sync_api import sync_playwright
 ok = lambda c, m: print(("PASS " if c else "FAIL ") + m)
+missing = lambda pg: pg.evaluate("[...S.channels.values()].filter(c => c.missing).length")
 import subprocess
 js = subprocess.run(["node", "-e", """
 const E = require('./src/engine.js');
@@ -22,7 +23,14 @@ ok(r.get("guessA") is None and r.get("guessB") == [{"name": "Zorbing"}, "M3U gro
 with sync_playwright() as p:
     b = p.chromium.launch(); pg = b.new_page(viewport={"width": 1400, "height": 900}); errs = []; pg.on("pageerror", lambda e: errs.append(str(e)))
     pg.goto("http://localhost:18090/"); pg.wait_for_selector(".ch", timeout=20000); pg.wait_for_timeout(500)
-    ok(pg.is_visible("#banner") and "no longer on the DVR" in pg.inner_text("#banner"), "banner offers to remove channels no longer on the DVR")
+    ok(pg.input_value("#collSel") == "", "first run: no collection is chosen for you")
+    ok(not pg.is_visible("#banner") and missing(pg) == 0, "…so nothing is missing and there's no banner")
+    pg.click("#saveBtn"); pg.wait_for_selector("#modalBg.show"); ok("Where should this be saved" in pg.inner_text("#modal"), "Save asks where to save"); pg.click("#modal [data-cancel]")
+    pg.select_option("#collSel", "all"); pg.wait_for_timeout(700)
+    ok(missing(pg) == 1, "choosing “All” shows its entry that isn't on the DVR as missing")
+    pg.select_option("#collSel", "news"); pg.wait_for_timeout(700)
+    ok(missing(pg) == 0, "…and choosing another collection drops it again")
+    pg.select_option("#collSel", "all"); pg.wait_for_timeout(700)
     order = pg.evaluate("[...document.querySelectorAll('.tgroup button')].slice(-3).map(b => b.id)")
     ok(order == ["moreBtn", "settingsBtn", "helpBtn"], f"••• then ⚙ then ? at the right ({order})")
     pg.click("#moreBtn"); ok("About Channels Lineup" in pg.inner_text("#menu"), "About is in the ••• menu"); pg.keyboard.press("Escape"); pg.mouse.click(5, 5)
@@ -33,7 +41,9 @@ with sync_playwright() as p:
     shown = pg.evaluate("[...S.channels.values()].filter(c => visible(c)).length")
     want = pg.evaluate("[...S.channels.values()].filter(c => !srcOff(c) && (statusMatch(c,'dup') || statusMatch(c,'missing'))).length")
     ok(shown == want and shown > 1, f"shows channels matching either ({shown})")
-    pg.click("#banner button.primary"); pg.wait_for_timeout(500); ok(not pg.is_visible("#banner") and pg.locator(".ch.missing").count() == 0, "Remove clears them")
+    pg.evaluate("setStatusFilter('missing')"); pg.wait_for_timeout(200)
+    pg.locator("[data-fa=forget]").click(); pg.wait_for_selector("#modalBg.show"); pg.click("#modal [data-ok]"); pg.wait_for_timeout(500)
+    ok(missing(pg) == 0, "Status → Missing → Remove clears them")
     pg.click("#addGroupBtn"); pg.wait_for_selector("#modalBg.show"); ok(True, "+ Group opens the add-group dialog"); pg.click("#modal [data-cancel]")
     pg.click("#rulesBtn"); ok("RULES FOR WHICH GROUP" in pg.inner_text("#menu"), "Rules… lists the groups"); pg.locator("#menu button", has_text="News").first.click()
     pg.wait_for_selector("#modalBg.show"); ok("News" in pg.inner_text("#modal"), "and opens that group's rules"); pg.click("#modal [data-cancel]")

@@ -305,18 +305,27 @@ class Rules {
     let [r, why] = this.custom(c), m;
     if (r) return G(r.group, `your rule for “${this.gname(r.group)}”: ${why}`);
     const hay = `${c.name} ${c.callsign}`;
+    const known = c.affiliate && c.affiliate !== "Independent" ? c.affiliate : ""; // from the DVR's station list
     if (c.hdhr) {
-      const aff = String(first(c.raw?.Affiliate, c.raw?.affiliate, c.raw?.AffiliateName, "") || "").trim();
+      const aff = String(first(c.raw?.Affiliate, c.raw?.affiliate, c.raw?.AffiliateName, known, "") || "").trim();
       if (aff) {
         [r, m] = this.first("networks", aff); if (r) return G(r.group, `antenna: ${aff} affiliate`);
         [r, m] = this.first("names", aff, { antenna: true }); if (r) return G(r.group, `antenna: ${aff} network`);
+        if (/N$/i.test(aff)) { [r, m] = this.first("names", aff.slice(0, -1), { antenna: true }); if (r) return G(r.group, `antenna: ${aff} network`); } // METVN → MeTV
       }
       [r, m] = this.first("names", hay, { antenna: true }); if (r) return G(r.group, `antenna, name matches “${m[0]}”`);
       [r, m] = this.first("networks", hay); if (r) return G(r.group, `antenna: ${(m[1] ?? m[0]).toUpperCase()} station`);
+      // a station's main channel, or one named by its call sign: a local station (unless its network is known to be
+      // something else), before what it happens to air decides
+      if (this.antennaGroup && !aff && (/\.1$/.test(c.number) || CALL_SIGN.test(String(c.name).trim())))
+        return G(this.antennaGroup, /\.1$/.test(c.number) ? "antenna: a station's main channel" : "antenna: named by its call sign");
       const gt = this.guideType(c);
       if (gt && gt.share >= 0.55) return G(gt.gid, `antenna, guide data: ${pyRound(100 * gt.share)}% of the next 24h`);
       if (this.antennaGroup) return G(this.antennaGroup, "antenna channel, no network or content match");
       return null;
+    }
+    if (known && c.ota) { // a local station carried by another source (e.g. YouTube TV's local CBS)
+      [r, m] = this.first("networks", known); if (r) return G(r.group, `local ${known} station`);
     }
     const grp = c.m3uGroup || "", gen = c.m3uGenres || "";
     if (grp || gen) {
@@ -522,6 +531,23 @@ function guideSummary(g) {
   return cats.slice(0, 4).map(([c, v]) => `${pyRound(100 * v / g.total)}% ${c}`).join(", ");
 }
 
+// ---------------------------------------------------------------- Stations: network affiliations
+// The DVR's /dvr/guide/stations lists every station in its guide lineups by Gracenote ID, with the network each
+// one is affiliated with ("affiliateCallSign": "CBS"). Only over-the-air lineups count: a station there is a
+// local broadcast station, whichever source carries it (antenna, or a TV Everywhere local like YouTube TV's).
+// → {stationId: {aff, call, channel}}
+function stationTable(guideStations) {
+  const t = {};
+  for (const [lineup, sts] of Object.entries(guideStations || {})) {
+    if (!/OTA/i.test(lineup) || !sts || typeof sts !== "object") continue;
+    for (const [id, s] of Object.entries(sts)) if (s && typeof s === "object")
+      t[id] = { aff: s.affiliateCallSign || (s.affiliateId === "Independent" ? "Independent" : ""), call: s.callSign || "", channel: s.channel || "" };
+  }
+  return t;
+}
+// A US/Canadian broadcast call sign as a channel name: KCVT-HD, KBXA HD, KQED, WJTX-DT, KZRX-LD
+const CALL_SIGN = /^[KWC][A-Z]{2,3}(-?(TV|DT|HD|LD|CD|CA)\d*)?( ?HD)?$/;
+
 // ---------------------------------------------------------------- Snapshot: the DVR's channels
 // Every channel on the DVR with what's known about it (playlist groups, guide data). Built on page load,
 // Reload channels and each scheduled update; nothing in it is stored, so it can always be rebuilt.
@@ -529,7 +555,7 @@ class Snapshot {
   constructor(io) {
     this.io = io; this.guideLoaded = false; this.guideInfo = null; this.m3uSummary = this.refSummary = "";
     this.m3uMisses = []; this.refError = null; this.ch = new Map(); this.hiddenUids = new Set(); this.hiddenKeys = new Set();
-    this.offline = {}; this.devices = []; this.prio = {}; this.priorityRaw = {}; this.stackFound = null;
+    this.offline = {}; this.devices = []; this.prio = {}; this.priorityRaw = {}; this.stackFound = null; this.stations = {};
   }
   log(msg) { if (this.io.log) this.io.log(msg); }
   // Channels plus playlist categories (no guide data yet: see loadGuide)
@@ -585,11 +611,21 @@ class Snapshot {
     });
     await this.loadM3u();
     if (L.refM3U) await this.loadRef(L.refM3U);
+    await this.loadStations();
     this.log(`Read ${this.ch.size} channels from ${this.devices.length} sources in ${Date.now() - t0} ms`
       + (Object.keys(this.offline).length ? `; offline: ${Object.values(this.offline).join(", ")}` : "")
       + (this.m3uSummary ? `; ${this.m3uSummary}` : "")
       + (this.stackFound ? `; stacking: ${this.stackFound.value} (${this.stackFound.key})` : "; stacking setting not found on the DVR"));
     return this;
+  }
+  // Each channel's network affiliation, from the DVR's station list (see stationTable)
+  async loadStations() {
+    try { this.stations = this.io.stations ? await this.io.stations() : stationTable(await this.io.json("/dvr/guide/stations", { timeout: 60 })); }
+    catch { this.stations = {}; }
+    for (const c of this.ch.values()) {
+      const s = truthy(c.raw.Station) && this.stations[jstr(c.raw.Station)];
+      if (s) { c.affiliate = s.aff; c.ota = true; }
+    }
   }
   applyM3u(entries, scope, stationOnly = false) {
     const idx = new Map();
@@ -901,6 +937,18 @@ class Lineup {
   // saving keeps the DVR's identifiers). Items not on the DVR are kept, as missing channels.
   matchCollection() {
     const main = this.mainCollection(), byKey = new Map(), byAlt = new Map();
+    // Entries kept from a collection (missing|key) belong to that collection: when another one is chosen, the ones
+    // it doesn't have go away (they were never channels on your board)
+    const inMain = new Set(((main || {}).items || []).map(jstr)), L = this.L;
+    const stale = [...this.ch.keys()].filter(u => u.startsWith("missing|") && !inMain.has(u.slice(8)));
+    if (stale.length) {
+      const drop = new Set(stale);
+      for (const u of stale) { this.ch.delete(u); this.missing.delete(u); }
+      for (const g of Object.keys(L.members)) L.members[g] = L.members[g].filter(u => !drop.has(u));
+      if (Array.isArray(L.known)) L.known = L.known.filter(u => !drop.has(u));
+      for (const u of stale) { if (L.knownInfo) delete L.knownInfo[u]; if (L.missingAck) L.missingAck = L.missingAck.filter(x => x !== u); }
+      L.pendingNew = (L.pendingNew || []).filter(u => !drop.has(u));
+    }
     for (const [u, c] of this.ch) {
       if (!byKey.has(jstr(c.key))) byKey.set(jstr(c.key), u);
       for (const a of c.altKeys || []) if (!byAlt.has(a)) byAlt.set(a, u);
@@ -1407,6 +1455,6 @@ return {
   jstr, numVal, nat, pyRound, pyDumps, sha1, seedHash, sortBy, newId, isHdhr, isM3u, normName, firstGroup, collName, quote,
   termFrag, compileTerms, patternTerms, condText, COND_FIELDS, Rules, seedLayoutRules, defaultRulesFor,
   parseM3u, m3uForDevice, profilesFromXmltv, profilesFromJson, guideProfiles, guideSummary, guideCache,
-  Snapshot, analyzeDups, betterKey, newLayout, Lineup, summarize, runUpdate, parseEvery, layoutOp, setIdGen,
+  Snapshot, analyzeDups, betterKey, stationTable, CALL_SIGN, newLayout, Lineup, summarize, runUpdate, parseEvery, layoutOp, setIdGen,
 };
 });

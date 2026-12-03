@@ -15,8 +15,9 @@ the app: click **?** in the toolbar, or a **?** next to a feature.
    - **Exclude**: left out of your collections.
 
    Do this before filing, so event channels don't end up spread across your groups.
-3. **Choose the collection** in the header: an existing one, such as one you made in Channels, or **New…** to
-   create one. If it already has channels, they're placed as it has them.
+3. **Choose the collection** to save into, in the header: **New…** creates one, or pick an existing one. Saving
+   replaces an existing collection's channels with your board (its previous contents are kept, see
+   [Earlier versions](#earlier-versions)). Entries in it that aren't on the DVR any more show as missing.
 4. **Click Auto-file** at the top of the Unsorted column. A list of moves appears ("CNN → News · name matches
    CNN"), each with a switch. Switch off any you disagree with, then click **Move**.
 5. **Arrange.** Drag channels between groups and drag columns to reorder groups. Use **+ Group** to add a group and

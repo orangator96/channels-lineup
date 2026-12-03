@@ -5,7 +5,7 @@ ok = lambda c, m: print(("PASS " if c else "FAIL ") + m)
 D = "http://127.0.0.1:18089"
 with sync_playwright() as p:
     b = p.chromium.launch(); pg = b.new_page(viewport={"width": 1400, "height": 900}); errs = []; pg.on("pageerror", lambda e: errs.append(str(e)))
-    pg.goto("http://localhost:18090/"); pg.wait_for_selector(".ch"); pg.wait_for_timeout(1500)
+    pg.goto("http://localhost:18090/"); pg.wait_for_selector(".ch"); pg.select_option("#collSel", "all"); pg.wait_for_timeout(600)  # first run: choose where to save; pg.wait_for_timeout(1500)
     slug = pg.evaluate("S.coll.slug")
     orig = json.loads(urllib.request.urlopen(f"{D}/dvr/collections/channels/{slug}").read())["items"]
     pg.evaluate("async () => { S.dirty = true; await saveToDVR(); }"); pg.wait_for_timeout(800)       # first save: replaces the original

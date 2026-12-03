@@ -362,7 +362,7 @@ kbd{font-size:11px;background:var(--panel2);border:1px solid var(--line);border-
 const UNSORTED = "__unsorted", EXCLUDED = "__excluded";
 const PALETTE = ["#4f8cff","#3ecf8e","#f5a524","#ef5b5b","#b67cff","#2fc6d6","#ff7ab6","#a3d35a","#ff9156","#8f9bb3","#5ad1a3","#e3c65b"];
 // (filing rules, guide categories and playlist matching live on the server: src/updater.py)
-const affiliateOf = c => String(c.raw?.Affiliate ?? c.raw?.affiliate ?? c.raw?.AffiliateName ?? "").trim();
+const affiliateOf = c => String(c.raw?.Affiliate ?? c.raw?.affiliate ?? c.raw?.AffiliateName ?? c.affiliate ?? "").trim();
 // Rule "types" are internal keys; the group a type files into is remembered by id (layout.typeGroups),
 // so renaming a group doesn't break auto-filing. New layouts name the Locals group "Local Stations".
 
@@ -409,6 +409,7 @@ const pageIo = {
   async json(p, opts) { const t = await this.text(p, opts); return t ? JSON.parse(t) : null; },
   async send(method, p, body) { return api(p, { method, body: JSON.stringify(body) }); },
   m3u: dev => api("/local/m3u?dev=" + encodeURIComponent(dev)),
+  stations: () => api("/local/stations"),
   guide: refresh => api("/local/guide" + (refresh ? "?refresh=1" : "")),
   log: m => console.info(m),
   progress: m => { const el = $("#board .loading"); if (el && el.dataset.progress) el.querySelector(".prog").textContent = m; },
@@ -732,15 +733,6 @@ function banner(html, actions = []) {
   el.style.display = "";
   el.onclick = e => { const b = e.target.closest("[data-bi]"); if (!b) return; banner(""); if (b.dataset.bi !== "x") actions[+b.dataset.bi].run(); };
 }
-function staleBanner() {
-  const off = new Set(Object.keys(S.offline ? Object.fromEntries(S.offline) : {}));
-  const gone = [...S.channels.values()].filter(c => c.missing && !off.has(c.deviceId));
-  if (!gone.length) return banner("");
-  const names = gone.slice(0, 4).map(c => c.name).join(", ");
-  banner(`<b>${gone.length} channel${gone.length === 1 ? " is" : "s are"} no longer on the DVR</b> (${esc(names)}${gone.length > 4 ? "…" : ""}), for example ended events or removed channels. They're marked missing and keep their places until you remove them.`,
-    [{ label: `Remove ${gone.length}`, primary: true, run: () => { const n = forgetMissing(gone.map(c => c.uid)); touch(); toast(`Removed ${n} missing channel${n === 1 ? "" : "s"}`, "ok"); } },
-     { label: "Show them", run: () => setStatusFilter("missing") }]);
-}
 function touch() { S.dirty = true; persistLayout(); render(); }
 
 /* ---------- Grouping helpers ---------- */
@@ -810,7 +802,7 @@ function fillCollSel() {
     if (bySlug) want = bySlug.slug;
     else if (byName && byName.length === 1) { want = byName[0].slug; S.layout.collection = want; persistLayout(); }
     else S.missingWarn = `The collection you were editing (“${S.layout.collectionName || S.layout.collection}”) isn't on the DVR any more — it may have been renamed or deleted. Pick one before saving.`;
-  } else want = (S.collections.find(c => /all/i.test(collName(c))) || S.collections[0] || {}).slug;
+  } // nothing chosen yet (first run): nothing is picked for you; Save asks
   if (!want) sel.insertAdjacentHTML("afterbegin", `<option value="" selected>(choose a collection)</option>`);
   sel.value = want || "";
   S.coll = S.collections.find(c => c.slug === sel.value) || null;
@@ -866,7 +858,8 @@ async function createCollection(name) {
   toast(`Created “${name}”. Click Save to fill it.`, "ok"); note(enableTip([`“${name}”`]), "warn");
 }
 function updateSaveBtn() {
-  $("#saveBtn").disabled = !S.coll;
+  $("#saveBtn").disabled = !S.channels.size;
+  $("#saveBtn").title = S.coll ? `Write your board to “${collName(S.coll)}” on the DVR` : "Choose or create the collection to save into first";
   $("#dirty").textContent = S.dirty ? "● unsaved changes" : "";
 }
 
@@ -1359,6 +1352,13 @@ $("#includeUnsorted").addEventListener("change", e => { S.layout.includeUnsorted
 $("#sourceChips").addEventListener("click", e => { const c = e.target.closest(".chip"); if (!c) return; const d = c.dataset.dev; S.sources.has(d) ? S.sources.delete(d) : S.sources.add(d); renderChips(); render(); });
 $("#collSel").addEventListener("change", e => { S.coll = S.collections.find(c => c.slug === e.target.value) || null; S.layout.collection = S.coll?.slug || null; S.layout.collectionName = S.coll ? collName(S.coll) : null; S.dirty = true; engineOp("match").then(render).catch(err => toast(err.message, "err")); });
 $("#newColl").addEventListener("click", () => prompt2("New channel collection", "Creates an empty collection on your DVR. Your grouped order is written to it when you click Save.", "All Channels", "Create", n => createCollection(n).catch(e => toast(e.message, "err"))));
+$("#saveBtn").addEventListener("click", async e => {
+  if (!S.coll) { // nothing chosen yet: say so, and offer the two ways to choose
+    e.stopImmediatePropagation();
+    return modal(`<h3>Where should this be saved?</h3><p>Choose an existing collection from the <b>Collection</b> menu in the header, or create a new one. Saving into an existing collection replaces its channels with your board (its previous contents are kept: Collections… → Versions).</p>
+      <div class="row"><button data-cancel>Cancel</button><button class="primary" data-ok>New collection…</button></div>`, () => $("#newColl").click());
+  }
+}, true);
 $("#saveBtn").addEventListener("click", async () => {
   try { S.collections = await api("/dvr/collections/channels"); } catch {}
   await engineOp("match"); if (S.deletedWarn) { render(); toast(S.deletedWarn, "err"); S.deletedWarn = null; }
@@ -1980,7 +1980,6 @@ async function boot() {
       if (!S.layout.tipSeen) toast("Tip: drag channels to move them · right-click a channel for actions · ⌘/Ctrl- or Shift-click to select several");
       else persistLayout();
     });
-    staleBanner();
     if (!S.channels.size) note("The DVR returned no channels.", "bad");
     if (S.offline?.size) note(`Couldn't load channels from ${fmtList([...S.offline.values()])}. ${opened.offlineKept ? `${opened.offlineKept} of their channels are marked missing but keep their places and are still saved.` : ""} Try Reload channels.`, "bad");
     if (S.deletedWarn) { note(S.deletedWarn, "warn"); S.deletedWarn = null; }
