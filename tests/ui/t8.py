@@ -8,10 +8,10 @@ with sync_playwright() as p:
     pg.click('[data-act="autofile"]'); pg.wait_for_selector('#modalBg.show'); pg.click('#modal [data-ok]'); pg.wait_for_timeout(1200)
     print("News:", grp(pg,"News"))
     # sort menu
-    pg.click('.col:has(.name:text-is("News")) .colmenu'); pg.click('#menu button:text-is("Sort: Name (Z–A)")'); pg.wait_for_timeout(100)
+    pg.click('.col:has(.name:text-is("News")) .colsort'); pg.click('#menu button:text-is("Name (Z–A)")'); pg.wait_for_timeout(100)
     print("News Z-A:", grp(pg,"News"))
     # numbering
-    pg.click("#numMode"); pg.wait_for_timeout(200)
+    pg.click("#moreBtn"); pg.click('#menu button:has-text("Number rows")'); pg.wait_for_timeout(200)
     col='.col:has(.name:text-is("News"))'
     print("nums:", [i.input_value() for i in pg.locator(col+" .ord").all()])
     inputs=pg.locator(col+" .ord")

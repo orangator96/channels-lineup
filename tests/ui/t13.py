@@ -32,7 +32,7 @@ with sync_playwright() as p:
     pg.click("#saveBtn"); pg.wait_for_selector("#modalBg.show"); print("confirm 2:", " | ".join(x.strip() for x in pg.inner_text("#modal").split("\n") if x.strip()))
     pg.click("[data-ok]"); pg.wait_for_timeout(900); print("after save 2:", colls())
     colmenu(pg,"Events","Recreate")
-    pg.click("#managedBtn"); pg.wait_for_selector("#modalBg.show")
+    pg.select_option("#collSel", "__manage"); pg.wait_for_selector("#modalBg.show")
     print("managed:", " | ".join(x.strip() for x in pg.inner_text("#modal").split("\n") if x.strip())); pg.click("[data-ok]")
     pg.click("#saveBtn"); pg.wait_for_selector("#modalBg.show"); pg.click("[data-ok]"); pg.wait_for_timeout(900); print("after recreate:", colls())
     print("errors:", errs); b.close()

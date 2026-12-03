@@ -21,7 +21,7 @@ with sync_playwright() as p:
     print("MTV back:", grp(pg,"Music"), "| new chip:", ("need review" in pg.inner_text("#statusPick").lower()))
     json.dump({"remove":["MTV"],"add":[]},open("/tmp/extra.json","w"))
     pg.reload(); pg.wait_for_selector(".ch"); pg.wait_for_timeout(1300)
-    pg.click("#moreBtn"); pg.click("text=Remove missing channels…"); pg.click("[data-ok]"); pg.wait_for_timeout(300)
+    pg.evaluate("() => { S.status = 'missing'; render(); }"); pg.click('[data-fa="forget"]'); pg.click("[data-ok]"); pg.wait_for_timeout(300)
     print("after remove: Music:", grp(pg,"Music"), "| ghost left:", pg.locator('.nm:text-is("ghostchan")').count())
     pg.wait_for_timeout(600); pg.reload(); pg.wait_for_selector(".ch"); pg.wait_for_timeout(1300)
     print("after reload, ghost back (still in DVR collection, expected until save):", pg.locator('.nm:text-is("ghostchan")').count())

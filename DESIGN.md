@@ -106,7 +106,7 @@ reported as "isn't set up yet".
 
 ## Behaviour
 
-**First run** (no `known` snapshot): no collection is chosen; setup walks through Sources… (event feeds suggested
+**First run** (no `known` snapshot): no collection is chosen; setup walks through Sources (event feeds suggested
 as dynamic), where to save (new or existing collection), then Auto-file. Save without a collection asks.
 
 **Load / reconcile** (`Lineup.open`): channels not seen before go to Unsorted and are flagged NEW (not on the
