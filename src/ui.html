@@ -240,6 +240,7 @@ body.nochrome #moreBtn{display:none}
 .choice .body{flex:1;display:flex;flex-direction:column;gap:6px}
 .choice select,.choice input[type=text]{width:100%}
 .found{display:flex;flex-direction:column;gap:6px;align-items:stretch;margin:4px 0 12px} .found button{width:100%}
+.found > .k{display:flex;align-items:center;gap:8px}
 .gform{display:flex;flex-wrap:wrap;gap:10px 16px;align-items:center;margin:6px 0 4px}
 .gform label{display:flex;align-items:center;gap:6px;color:var(--dim);white-space:nowrap} .gform input[type=text]{width:220px}
 .gcolors{display:inline-flex;gap:4px} .gcolor{width:18px;height:18px;min-height:0;padding:0;border-radius:50%;border:2px solid transparent}
@@ -276,8 +277,8 @@ body.nochrome #moreBtn{display:none}
 /* ---- empty / welcome / loading ---- */
 .loading{padding:40px;color:var(--dim);text-align:center;margin:auto}
 .welcome{margin:8vh auto auto;width:min(520px,92vw);padding:32px 36px;border:1px solid var(--line);border-radius:16px;background:var(--panel);text-align:left;box-shadow:var(--shadow)}
-.welcome .logo{width:56px;height:56px;border-radius:14px;margin-bottom:14px}
-.welcome h2{margin:0 0 6px;font-size:22px}
+.welcome h2{display:flex;align-items:center;gap:12px;margin:0 0 10px;font-size:22px}
+.welcome .logo{width:36px;height:36px;border-radius:9px;flex:none}
 .welcome p{color:var(--dim);margin:0 0 18px}
 .welcome .addr{display:flex;gap:8px} .welcome .addr input{flex:1}
 .welcome .foot{margin-top:18px;font-size:12px;color:var(--dim)}
@@ -946,7 +947,7 @@ function visible(c) {
   return true;
 }
 function chHTML(c) {
-  const logo = c.logo ? `<div class="logo${S.logoTone?.[c.logo] === "dark" ? " darklogo" : ""}"><img src="${esc(logoSrc(c.logo))}" data-u="${esc(c.logo)}" loading="lazy" alt="" onload="checkLogo(this)" onerror="logoFallback(this)"></div>` : "";
+  const logo = c.logo ? `<div class="logo${S.logoTone?.[c.logo] === "dark" ? " darklogo" : ""}"><img src="${esc(logoSrc(c.logo))}" data-u="${esc(c.logo)}" loading="lazy" alt="" onload="checkLogo(this)" onerror="logoFallback(this)"></div>` : `<div class="logo"></div>`;
   const ov = S.layout.ord?.[c.uid] ?? "", bad = ov !== "" && !isFinite(parseFloat(ov));
   const ord = S.numberMode ? `<input type="text" class="ord${bad ? " bad" : ""}" data-uid="${esc(c.uid)}" inputmode="decimal" value="${esc(S.layout.ord?.[c.uid] ?? "")}" title="Your number for this row. Rows are re-ordered when you click Sort by my numbers.">` : "";
   return `<div class="ch${S.selected.has(c.uid) ? " sel" : ""}${c.hidden || c.missing ? " hidden" : ""}${S.numberMode ? " numbering" : ""}" draggable="${S.numberMode ? "false" : "true"}" data-uid="${esc(c.uid)}">
@@ -962,7 +963,7 @@ const logoSrc = u => /^https?:\/\//.test(u) ? "/local/img?u=" + encodeURICompone
 // If the sorter's copy of a logo fails, load it straight from its address; only give up if that fails too
 function logoFallback(img) {
   if (!img.dataset.fb && img.dataset.u) { S.logoFallbacks = (S.logoFallbacks || 0) + 1; scheduleLogoNote(); img.dataset.fb = "1"; img.removeAttribute("onload"); img.src = img.dataset.u; return; }
-  img.parentNode?.remove();
+  img.remove(); // keep the empty slot so rows stay aligned
 }
 let logoNoteTimer;
 function scheduleLogoNote() { clearTimeout(logoNoteTimer); logoNoteTimer = setTimeout(async () => {
@@ -2063,8 +2064,8 @@ function showSetup(cfg) {
   $("#aboutLine").innerHTML = `Channels Lineup ${esc(versionText())} · <a href="#" id="aboutLink">About…</a>`;
   $("#dvrDot").className = "dot"; $("#dvrStatus").textContent = "No DVR set";
   document.body.classList.add("nochrome");
-  $("#board").innerHTML = `<div class="welcome setup"><img class="logo" src="${$(".appicon").src}" alt="">
-    <h2>Welcome to Channels Lineup</h2>
+  $("#board").innerHTML = `<div class="welcome setup">
+    <h2><img class="logo" src="${$(".appicon").src}" alt="">Welcome to Channels Lineup</h2>
     <p>Groups and orders your Channels DVR channels into collections, and keeps them up to date. To start, connect to your DVR.</p>
     <div class="found" id="found"><span class="k"><span class="spin"></span> Looking for Channels DVR servers on your network…</span></div>
     <div class="addr"><input type="text" id="dvrFix" placeholder="IP or hostname, e.g. 192.168.1.50:8089" autofocus><button class="primary" id="dvrFixBtn">Connect</button></div>
