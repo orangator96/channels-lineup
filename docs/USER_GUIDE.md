@@ -294,11 +294,17 @@ An update doesn't save when:
 updates: what was added and where, what was saved, and anything not saved, with the reason. The header shows the
 last and next update. A page left open reloads itself when an update changes something.
 
+## Logos
+
+Logos come from your sources (the DVR, or the address in an M3U playlist). The app keeps a copy of each and
+checks once a day whether it changed. If a logo changed or didn't load, click the DVR status at the top, then
+**Refresh logos**: every logo is fetched again as it's shown.
+
 ## Settings
 
 - **Channels DVR:** the DVR's address (IP or hostname, port 8089). Takes effect immediately. Switching to a
   different DVR asks first.
-- **Automatic Updates:** schedule and recent updates.
+- **Automatic updates:** schedule and recent updates.
 - **Auto-file new channels**, **Playlist groups become groups**, how stacked duplicates are recognized, and whether
   Unsorted is saved.
 - **Compact columns**, and **Export / Import layout** (your groups, rules and choices as a file).

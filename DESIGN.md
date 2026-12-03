@@ -50,6 +50,7 @@ synthetic one and a real layout: identical) before any behaviour changed; see co
 | `GET /local/m3u?dev=`, `/local/guide`, `/local/stations` | a source's playlist; guide profiles (cached 1 h); station affiliations (6 h) |
 | `GET /local/fetch?url=` | a playlist at another address (the page can't fetch other sites) |
 | `GET /local/img?u=` | a logo, same-origin (so the page can tell dark from light), cached on disk |
+| `POST /local/logos/refresh` | clear the logo cache; bumps `logoGen` (in `/local/config`), which the page adds to logo URLs so browsers fetch again |
 | `GET/POST/PUT /local/update` | schedule status; run now; set the interval |
 | `GET /local/events` | server-sent events for open pages: `update` finished, `dvr` change seen, `reset` |
 | `POST /local/engine/versions`, `/local/engine/restore` | collection backups; put one back |
@@ -102,7 +103,8 @@ reported as "isn't set up yet".
   collection is chosen.
 - `lineup_state.json`: the DVR address chosen in the app, the update interval, the last 50 update records.
 - `backups/<slug>.json`: the last 10 versions of each collection, taken before every overwrite.
-- `logos/`: logos by hash of their address, with a small `.json` beside each (type, ETag, checked).
+- `logos/`: logos by hash of their address, with a small `.json` beside each (type, ETag, checked). Each is
+  re-checked with the source once a day. `logo_gen.json`: when logos were last refreshed by hand.
 
 ## Behaviour
 

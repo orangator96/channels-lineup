@@ -346,7 +346,7 @@ body.nochrome #moreBtn{display:none}
   <div class="dp-row"><b>Playlists</b><br><span id="m3uStatus">—</span><br><span class="k">Categories (group-title) read from your M3U sources' playlists.</span></div>
   <div class="dp-row"><b>Logos</b><br><span id="logoStatus">—</span></div>
   <div id="notes"></div>
-  <div class="setbtns" style="margin-top:10px"><button id="reloadBtn" title="Reload sources and channels from the DVR"><i data-ic="refresh"></i>Reload channels</button><button id="guideBtn" title="Fetch the next 24h of guide data again">Re-read guide</button></div>
+  <div class="setbtns" style="margin-top:10px"><button id="reloadBtn" title="Reload sources and channels from the DVR"><i data-ic="refresh"></i>Reload channels</button><button id="guideBtn" title="Fetch the next 24h of guide data again">Re-read guide</button><button id="logosBtn" title="Fetch every channel logo again, for logos that changed or failed to load">Refresh logos</button></div>
 </div>
 <div id="hovercard"></div>
 
@@ -619,7 +619,7 @@ async function loadAll() {
   $("#dvrDot").className = "dot ok";
   const host = cfg.dvr.replace(/^https?:\/\//, "").replace(/:\d+\/?$/, ""), short = /^[\d.]+$|^\[/.test(host) ? host : host.split(".")[0];
   $("#dvrStatus").textContent = `${short} · ${S.devices.length} source${S.devices.length === 1 ? "" : "s"}`; S.dvrAddr = cfg.dvr;
-  S.version = cfg.version; S.build = cfg.build || {}; S.runtime = cfg.runtime; S.dvrFrom = cfg.dvrFrom; S.dvrDefault = cfg.dvrDefault; S.dvrDefaultFrom = cfg.dvrDefaultFrom;
+  S.version = cfg.version; S.build = cfg.build || {}; S.runtime = cfg.runtime; S.logoGen = cfg.logoGen || 0; S.dvrFrom = cfg.dvrFrom; S.dvrDefault = cfg.dvrDefault; S.dvrDefaultFrom = cfg.dvrDefaultFrom;
   showDvrSetting();
   $("#aboutLine").innerHTML = `Channels Lineup ${esc(versionText())} · <a href="#" id="aboutLink">About…</a>`;
   S.offline = new Map(Object.entries(snap.offline || {})); // a source that errors or comes back empty is offline, not emptied
@@ -971,7 +971,7 @@ function chHTML(c) {
     ${S.devices.length > 1 ? `<span class="pill src" title="${esc(c.source)}"><i style="background:${srcColor(c.deviceId)}"></i><span class="srclbl">${esc(srcLabel(c.deviceId))}</span></span>` : ""}</div>`;
 }
 // Dark logos (black on transparent) vanish on the dark background; detect them and give only those a light tile
-const logoSrc = u => /^https?:\/\//.test(u) ? "/local/img?u=" + encodeURIComponent(u) : u;
+const logoSrc = u => /^https?:\/\//.test(u) ? "/local/img?u=" + encodeURIComponent(u) + (S.logoGen ? "&v=" + S.logoGen : "") : u;
 // If the sorter's copy of a logo fails, load it straight from its address; only give up if that fails too
 function logoFallback(img) {
   if (!img.dataset.fb && img.dataset.u) { S.logoFallbacks = (S.logoFallbacks || 0) + 1; scheduleLogoNote(); img.dataset.fb = "1"; img.removeAttribute("onload"); img.src = img.dataset.u; return; }
@@ -1757,6 +1757,13 @@ $("#reloadBtn").addEventListener("click", () => { $("#dataPanel").classList.remo
 $("#dataBtn").addEventListener("click", e => { e.stopPropagation(); $("#dataConn").innerHTML = `<b>Connected</b> to ${esc(S.dvrAddr || "?")}: ${S.devices.length} sources, ${S.channels.size} channels (hidden ones ignored)`; const p = $("#dataPanel"), r = e.currentTarget.getBoundingClientRect(); p.classList.toggle("show"); p.style.left = Math.max(8, Math.min(r.left, innerWidth - p.offsetWidth - 8)) + "px"; p.style.top = r.bottom + 6 + "px"; });
 document.addEventListener("click", e => { if (!e.target.closest("#dataPanel") && !e.target.closest("#dataBtn")) $("#dataPanel").classList.remove("show"); });
 $("#guideBtn").addEventListener("click", () => loadGuide(true));
+$("#logosBtn").addEventListener("click", async () => {
+  try {
+    const r = await busy("Refreshing logos…", api("/local/logos/refresh", { method: "POST" }));
+    S.logoGen = r.logoGen; S.logoTone = {}; S.logoTrim = {}; S.logoOk = 0; S.logoFallbacks = 0; render();
+    toast(`Refreshing logos: ${r.cleared} cached logo${r.cleared === 1 ? "" : "s"} cleared; each is fetched again as it's shown.`, "ok");
+  } catch (e) { toast(e.why || e.message, "err"); }
+});
 // settings drawer
 $("#settingsBtn").addEventListener("click", () => {
   $("#stackMode").value = stackMode();

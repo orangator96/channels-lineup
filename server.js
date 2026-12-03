@@ -317,6 +317,9 @@ async function discover() {
 // version once a day ("has this changed?", so usually nothing is downloaded). A failure is remembered for 10 minutes.
 const LOGO_DIR = path.join(DATA_DIR, "logos"), LOGO_RECHECK = 24 * 3600 * 1000, LOGO_FAIL = 10 * 60 * 1000;
 const logoFailed = new Map();
+// Bumped by "Refresh logos" so browsers (which keep each logo for a day) ask again instead of using their copy
+const LOGO_GEN_FILE = path.join(DATA_DIR, "logo_gen.json");
+let logoGen = (readJson(LOGO_GEN_FILE) || {}).gen || 0;
 function onDvrHost(url) {
   try {
     const d = new URL(S.dvr), p = new URL(url);
@@ -404,7 +407,7 @@ async function route(req, res) {
   if (method === "GET" && p === "/engine.js") return send(res, 200, await fsp.readFile(ENGINE_FILE), "text/javascript; charset=utf-8");
   if (p === "/local/config" && method === "GET")
     return send(res, 200, { dvr: S.dvr, imgError: S.imgError, version: APP_VERSION, build: buildInfo(), dvrFrom: readState().dvr ? "app" : S.dvrDefaultFrom,
-      dvrDefault: S.dvrDefault, dvrDefaultFrom: S.dvrDefaultFrom, runtime: `Node ${process.versions.node}`, container, hostAlias, dataDir: DATA_DIR, setup: !env("NO_SETUP") });
+      dvrDefault: S.dvrDefault, dvrDefaultFrom: S.dvrDefaultFrom, runtime: `Node ${process.versions.node}`, container, hostAlias, logoGen, dataDir: DATA_DIR, setup: !env("NO_SETUP") });
   if (p === "/local/discover" && method === "GET") return send(res, 200, { found: await discover() });
   if (p === "/local/dvr" && (method === "POST" || method === "PUT")) { // Settings → Channels DVR: {dvr} (null = back to the default)
     const want = String((await jsonBody(req)).dvr || "").trim() || null;
@@ -469,6 +472,13 @@ async function route(req, res) {
       writeState(st);
       return send(res, 200, scheduleStatus());
     }
+  }
+  if (p === "/local/logos/refresh" && method === "POST") { // fetch every logo again: drop the disk cache and failures
+    let n = 0; try { n = (await fsp.readdir(LOGO_DIR)).filter(f => !f.endsWith(".json")).length; } catch { /* none yet */ }
+    await fsp.rm(LOGO_DIR, { recursive: true, force: true }); logoFailed.clear(); S.imgError = "";
+    logoGen = Date.now(); writeJson(LOGO_GEN_FILE, { gen: logoGen });
+    log(`Logos: cleared ${n} cached logo${n === 1 ? "" : "s"}; each is fetched again when next shown`);
+    return send(res, 200, { cleared: n, logoGen });
   }
   if (p === "/local/img" && method === "GET") {
     const url = u.searchParams.get("u") || "";
