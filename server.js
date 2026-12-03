@@ -313,7 +313,10 @@ async function discover() {
 // A same-origin copy of a channel logo, so the page can tell dark logos from light ones. A logo this server can't
 // reach by its own address (e.g. served by a program on the DVR's machine while this runs in a container) is tried
 // on the DVR's machine, same port and path.
-const imgCache = new Map();
+// Kept on disk (DATA_DIR/logos), so restarts and redeploys don't fetch them all again; each is checked for a newer
+// version once a day ("has this changed?", so usually nothing is downloaded). A failure is remembered for 10 minutes.
+const LOGO_DIR = path.join(DATA_DIR, "logos"), LOGO_RECHECK = 24 * 3600 * 1000, LOGO_FAIL = 10 * 60 * 1000;
+const logoFailed = new Map();
 function onDvrHost(url) {
   try {
     const d = new URL(S.dvr), p = new URL(url);
@@ -321,19 +324,20 @@ function onDvrHost(url) {
     p.hostname = d.hostname; return p.href;
   } catch { return ""; }
 }
-async function fetchImg(url) {
-  if (imgCache.has(url)) return imgCache.get(url);
+const logoKey = url => require("node:crypto").createHash("sha1").update(url).digest("hex").slice(0, 24);
+async function downloadLogo(url, meta = null) {
   let tries = [url, url];
   while (tries.length) {
     const u = tries.shift();
     try {
-      const r = await fetch(u, { headers: { "User-Agent": "Mozilla/5.0 (ChannelsLineup)" }, signal: AbortSignal.timeout(8000) });
+      const headers = { "User-Agent": "Mozilla/5.0 (ChannelsLineup)" };
+      if (meta && meta.etag) headers["If-None-Match"] = meta.etag;
+      if (meta && meta.modified) headers["If-Modified-Since"] = meta.modified;
+      const r = await fetch(u, { headers, signal: AbortSignal.timeout(8000) });
+      if (r.status === 304 && meta) return { ...meta, checked: Date.now(), unchanged: true };
       if (!r.ok) throw new Error(`HTTP ${r.status}`);
-      const buf = Buffer.from(await r.arrayBuffer());
-      const hit = [buf.subarray(0, 2000000), r.headers.get("content-type") || "image/png"];
-      if (imgCache.size > 3000) imgCache.clear();
-      imgCache.set(url, hit);
-      return hit;
+      const body = Buffer.from(await r.arrayBuffer()).subarray(0, 2000000);
+      return { type: r.headers.get("content-type") || "image/png", etag: r.headers.get("etag") || "", modified: r.headers.get("last-modified") || "", checked: Date.now(), body };
     } catch (e) {
       if (u !== url) break;
       const msg = `${new URL(url).host}: ${why(e)}`;
@@ -344,6 +348,23 @@ async function fetchImg(url) {
     }
   }
   return null;
+}
+async function fetchImg(url) {
+  const k = logoKey(url), file = path.join(LOGO_DIR, k), metaFile = file + ".json";
+  const meta = readJson(metaFile);
+  if (meta && fs.existsSync(file)) {
+    if (Date.now() - (meta.checked || 0) > LOGO_RECHECK) { // serve what we have; refresh in the background
+      meta.checked = Date.now(); writeJson(metaFile, meta);
+      downloadLogo(url, meta).then(n => { if (n && !n.unchanged) { fs.writeFileSync(file, n.body); const { body, ...m } = n; writeJson(metaFile, { ...m, url }); } }).catch(() => {});
+    }
+    return [fs.readFileSync(file), meta.type];
+  }
+  if (Date.now() - (logoFailed.get(url) || 0) < LOGO_FAIL) return null;
+  const n = await downloadLogo(url);
+  if (!n) { logoFailed.set(url, Date.now()); return null; }
+  logoFailed.delete(url);
+  try { fs.mkdirSync(LOGO_DIR, { recursive: true }); fs.writeFileSync(file, n.body); const { body, ...m } = n; writeJson(metaFile, { ...m, url }); } catch { /* serve it anyway */ }
+  return [n.body, n.type];
 }
 
 // ---------------------------------------------------------------- HTTP
@@ -383,7 +404,7 @@ async function route(req, res) {
   if (method === "GET" && p === "/engine.js") return send(res, 200, await fsp.readFile(ENGINE_FILE), "text/javascript; charset=utf-8");
   if (p === "/local/config" && method === "GET")
     return send(res, 200, { dvr: S.dvr, imgError: S.imgError, version: APP_VERSION, build: buildInfo(), dvrFrom: readState().dvr ? "app" : S.dvrDefaultFrom,
-      dvrDefault: S.dvrDefault, dvrDefaultFrom: S.dvrDefaultFrom, runtime: `Node ${process.versions.node}`, container, hostAlias, dataDir: DATA_DIR });
+      dvrDefault: S.dvrDefault, dvrDefaultFrom: S.dvrDefaultFrom, runtime: `Node ${process.versions.node}`, container, hostAlias, dataDir: DATA_DIR, setup: !env("NO_SETUP") });
   if (p === "/local/discover" && method === "GET") return send(res, 200, { found: await discover() });
   if (p === "/local/dvr" && (method === "POST" || method === "PUT")) { // Settings → Channels DVR: {dvr} (null = back to the default)
     const want = String((await jsonBody(req)).dvr || "").trim() || null;
@@ -409,6 +430,7 @@ async function route(req, res) {
     const keepBackups = !!(await jsonBody(req)).keepBackups;
     await locked(async () => {
       for (const f of [LAYOUT_FILE, STATE_FILE]) await fsp.rm(f, { force: true });
+      await fsp.rm(LOGO_DIR, { recursive: true, force: true }); logoFailed.clear();
       if (!keepBackups) await fsp.rm(BACKUP_DIR, { recursive: true, force: true });
     });
     S.dvr = S.dvrDefault; diagSnap = { at: 0, snap: null }; E.guideCache.clear(); S.started = Date.now() / 1000; subscribeEvents();

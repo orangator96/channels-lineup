@@ -48,6 +48,7 @@ header h1{font-size:16px;margin:0 8px 0 0;font-weight:650;white-space:nowrap}
 #banner .msg{flex:1}
 h1 .appicon{width:22px;height:22px;vertical-align:-4px;margin-right:8px;border-radius:5px}
 .found{display:flex;flex-direction:column;gap:6px;align-items:center;margin:4px 0 12px} .found button{min-width:320px}
+.setupstep{background:var(--panel2);border-left:3px solid var(--accent);padding:8px 10px;border-radius:6px;margin:6px 0 10px}
 .gform{display:flex;flex-wrap:wrap;gap:10px 16px;align-items:center;margin:6px 0 4px}
 .gform label{display:flex;align-items:center;gap:6px;color:var(--dim);white-space:nowrap} .gform input[type=text]{width:220px}
 .gcolors{display:inline-flex;gap:4px} .gcolor{width:18px;height:18px;padding:0;border-radius:50%;border:2px solid transparent}
@@ -563,6 +564,7 @@ async function loadAll() {
   // the DVR's channels and playlist categories, read by the engine; collections and settings alongside
   const [layout, collections, cfg] = await Promise.all([api("/local/layout"), api("/dvr/collections/channels"), api("/local/config")]);
   S.layout = layout;
+  S.firstRun = !Array.isArray(layout?.known) && cfg.setup !== false; // never opened before: offer the setup (tests turn it off)
   S.snap = await new Engine.Snapshot(pageIo).load(layout);
   const snap = S.snap.toJSON();
   S.devices = snap.devices || [];
@@ -1263,13 +1265,21 @@ function toast(msg, kind = "") { const t = $("#toast"); t.textContent = msg; t.c
 
 /* ---------- Toolbar wiring ---------- */
 $("#search").addEventListener("input", e => { S.filter = e.target.value.trim().toLowerCase(); render(); });
-$("#sourcesBtn").addEventListener("click", () => {
+// A source whose channels come and go (live events): suggested as dynamic during first-run setup
+function looksLikeEvents(id) {
+  const d = S.devices.find(d => d.DeviceID === id), chs = [...S.channels.values()].filter(c => c.deviceId === id && !c.missing);
+  if (/\bevents?\b|\bppv\b|\blive ?games?\b/i.test(d?.FriendlyName || id)) return true;
+  return chs.length >= 10 && chs.filter(c => /airing|\bvs\.?\b|\bat\b.*\d|event/i.test(`${c.name} ${c.key}`)).length / chs.length > 0.5;
+}
+// Sources…: include / include as dynamic / exclude each source. opts: {intro, suggest (first run), onDone}
+$("#sourcesBtn").addEventListener("click", () => sourcesDialog());
+function sourcesDialog(opts = {}) {
   const ex = new Set(S.layout.excludedSources || []);
   const count = id => [...S.channels.values()].filter(c => c.deviceId === id && !c.missing).length;
   const dyn = S.layout.dynamicSources || {};
   const groupOpts = cur => S.layout.groups.map(g => `<option value="${g.id}" ${g.id === cur ? "selected" : ""}>${esc(g.name)}</option>`).join("") + `<option value="__new" ${cur ? "" : "selected"}>New group…</option>`;
   const sortOpts = cur => SORTS.filter(([k]) => !["mine", "reverse", "favorite", "hd"].includes(k)).map(([k, l]) => `<option value="${k}" ${k === (cur || "number") ? "selected" : ""}>${esc(l)}</option>`).join("");
-  const rows = S.devices.map(d => { const id = d.DeviceID, mode = ex.has(id) ? "exclude" : dyn[id] ? "dynamic" : "include";
+  const rows = S.devices.map(d => { const id = d.DeviceID, mode = ex.has(id) ? "exclude" : dyn[id] || (opts.suggest && looksLikeEvents(id)) ? "dynamic" : "include";
     return `<div class="srcrow" data-dev="${esc(id)}" data-q="${esc((d.FriendlyName || "") + " " + id).toLowerCase()}">
       <div class="who"><b><i style="display:inline-block;width:9px;height:9px;border-radius:50%;background:${srcColor(id)};margin-right:6px"></i>${esc(d.FriendlyName || id)}</b><span class="sub">${esc(id)} · ${count(id)} channels · priority #${(S.priority.get(id) ?? 0) + 1} · label <input type="text" class="slabel" value="${esc(srcLabel(id))}" style="width:120px;padding:1px 6px;font-size:12px" title="Short name shown on each channel"></span></div>
       <select class="mode"><option value="include" ${mode === "include" ? "selected" : ""}>Include</option><option value="dynamic" ${mode === "dynamic" ? "selected" : ""}>Include as dynamic</option><option value="exclude" ${mode === "exclude" ? "selected" : ""}>Exclude</option></select>
@@ -1278,7 +1288,7 @@ $("#sourcesBtn").addEventListener("click", () => {
         <input type="text" class="dname" value="${esc(shortGroupName(d.FriendlyName || id))}" placeholder="Group name" title="Name of the new group" style="width:170px;${dyn[id]?.group ? "display:none" : ""}">
         sorted by <select class="dsort">${sortOpts(dyn[id]?.sort)}</select>
       </div></div>`; }).join("");
-  modal(`<h3>Sources in Your Collections${helpLink("sources")}</h3>
+  modal(`<h3>Sources in Your Collections${helpLink("sources")}</h3>${opts.intro || ""}
     <p><b>Include</b>: normal. <b>Include as dynamic</b>: for channels that come and go (live events). They always go to one group, sorted automatically, with no NEW badges, and are dropped quietly when they end. A new dynamic group is saved to its own separate collection (change that in the group's ⋯ menu). <b>Exclude</b>: left out entirely (positions kept).</p>
     ${S.devices.length > 8 ? `<input type="search" class="srcfilter" placeholder="Filter ${S.devices.length} sources…">` : ""}
     <div class="scroll">${rows}</div>
@@ -1313,6 +1323,7 @@ $("#sourcesBtn").addEventListener("click", () => {
     if (Object.keys(nd).length) parts.push(`dynamic: ${fmtList(Object.keys(nd).map(devName))}`);
     if (off.length) parts.push(`excluded: ${fmtList(off.map(devName))}`);
     toast(parts.length ? "Sources updated — " + parts.join("; ") : "All sources included normally", "ok");
+    if (opts.onDone) setTimeout(opts.onDone, 300);
   }, true);
   $("#srcImport").onclick = () => { $("#modalBg").classList.remove("show"); $("#m3uIn").click(); };
   $("#srcRef").onclick = () => { $("#modalBg").classList.remove("show"); tool(S.layout.refM3U ? "Change category playlist" : "Use a category playlist").run(); };
@@ -1322,7 +1333,7 @@ $("#sourcesBtn").addEventListener("click", () => {
     const m = e.target.closest(".mode"); if (m) m.closest(".srcrow").querySelector(".dynopts").style.display = m.value === "dynamic" ? "" : "none";
     const dg = e.target.closest(".dgroup"); if (dg) dg.closest(".srcrow").querySelector(".dname").style.display = dg.value === "__new" ? "" : "none";
   });
-});
+}
 // ----- filters: what you see, never what's saved
 function statusCounts() { const n = {}; for (const [k] of STATUSES) n[k] = 0; for (const c of S.channels.values()) { if (srcOff(c)) continue; for (const [k] of STATUSES) if (statusMatch(c, k)) n[k]++; } return n; }
 function renderFilters() {
@@ -1836,6 +1847,25 @@ $("#startOver").addEventListener("click", () => modal(`<h3>Start over</h3>
     try { await api("/local/reset", { method: "POST", body: JSON.stringify({ keepBackups: $("#keepBackups").checked }) }); S.dirty = false; location.reload(); }
     catch (e) { S.layout = keep; toast("Couldn't start over: " + (e.why || e.message), "err"); return; }
   }));
+/* ---------- First-run setup: sources, then where to save, then Auto-file ---------- */
+function firstRunSetup() {
+  const step = (n, text) => `<p class="setupstep"><b>Setting up, step ${n} of 3:</b> ${text}</p>`;
+  sourcesDialog({ suggest: true, intro: step(1, "how each source is used. Sources whose channels come and go (live events) are suggested as <b>Include as dynamic</b>: they get a group of their own and stay current by themselves."),
+    onDone: () => {
+      const opts = S.collections.map(c => `<option value="${esc(c.slug)}">${esc(collName(c))} (${(c.items || []).length} channels)</option>`).join("");
+      modal(`<h3>Where should your lineup be saved?</h3>${step(2, "the channel collection your groups are written to. Pick one of yours, or create a new one.")}
+        <label class="setrow"><input type="radio" name="dest" value="new" checked><span><b>A new collection</b> <input type="text" id="newName" value="All Channels" style="width:200px;margin-left:6px"></span></label>
+        ${S.collections.length ? `<label class="setrow"><input type="radio" name="dest" value="old"><span><b>An existing collection</b> <select id="oldColl" style="margin-left:6px">${opts}</select><br><span class="k">Saving replaces its channels with your board; a copy of what's there now is kept.</span></span></label>` : ""}
+        <p class="k">Nothing is written to the DVR until you click Save to DVR.</p>
+        <div class="row"><button data-cancel>Skip</button><button class="primary" data-ok>Next</button></div>`, async () => {
+        try {
+          if ($('#modal input[name="dest"]:checked').value === "new") await createCollection($("#newName").value.trim() || "All Channels");
+          else { $("#collSel").value = $("#oldColl").value; $("#collSel").dispatchEvent(new Event("change")); }
+        } catch (e) { toast(e.why || e.message, "err"); }
+        setTimeout(() => { toast("Step 3 of 3: where the rules would file each channel. Switch off any you disagree with, then Move.", "ok"); autoGroup(); }, 400);
+      });
+    } });
+}
 /* ---------- About ---------- */
 const REPO = "https://github.com/orangator96/channels-lineup";
 function versionText() { const b = S.build || {}; return `${S.version || ""}${b.ref && b.ref !== "v" + S.version ? ` (${b.ref})` : ""}`; }
@@ -2018,6 +2048,7 @@ async function boot() {
     const matchedFor = S.layout.collection;
     fillCollSel(); if (S.layout.collection !== matchedFor) await engineOp("match");
     renderChips(); render();
+    if (S.firstRun && S.channels.size) { S.firstRun = false; firstRunSetup(); }
     const removed = opened.removed || [], removedNames = opened.removedNames || [];
     loadGuide().then(async () => {
       await refreshAnalysis();

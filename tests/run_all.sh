@@ -24,6 +24,10 @@ if echo "$out" | grep -qE "^FAIL|Traceback"; then fail=$((fail+1)); results+=("F
 start; stop_app; app "-u CHANNELS_DVR"
 out=$(timeout 300 python3 tests/setup_ui.py 2>&1)
 if echo "$out" | grep -qE "^FAIL|Traceback" || echo "$out" | grep -qE "^errors: \[.+\]$"; then fail=$((fail+1)); results+=("FAIL tests/setup_ui.py"); echo "$out" | tail -8; else results+=("ok   tests/setup_ui.py"); fi
+# setup_flow: first run with the setup on
+start; stop_app; NO_SETUP= app "" 127.0.0.1:18089
+out=$(timeout 300 python3 tests/setup_flow.py 2>&1)
+if echo "$out" | grep -qE "^FAIL|Traceback" || echo "$out" | grep -qE "^errors: \[.+\]$"; then fail=$((fail+1)); results+=("FAIL tests/setup_flow.py"); echo "$out" | tail -8; else results+=("ok   tests/setup_flow.py"); fi
 pkill -f mock_dvr.py; stop_app
 printf '%s\n' "${results[@]}"; echo "$fail failing"
 exit $fail
