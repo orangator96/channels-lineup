@@ -367,7 +367,7 @@ kbd{font-size:11px;background:var(--panel2);border:1px solid var(--line);border-
 /* ---------- Constants ---------- */
 const UNSORTED = "__unsorted", EXCLUDED = "__excluded";
 const PALETTE = ["#4f8cff","#3ecf8e","#f5a524","#ef5b5b","#b67cff","#2fc6d6","#ff7ab6","#a3d35a","#ff9156","#8f9bb3","#5ad1a3","#e3c65b"];
-// (filing rules, guide categories and playlist matching live on the server: src/updater.py)
+// (filing rules, guide categories and playlist matching live in the engine: src/engine.js)
 const affiliateOf = c => String(c.raw?.Affiliate ?? c.raw?.affiliate ?? c.raw?.AffiliateName ?? c.affiliate ?? "").trim();
 // Rule "types" are internal keys; the group a type files into is remembered by id (layout.typeGroups),
 // so renaming a group doesn't break auto-filing. New layouts name the Locals group "Local Stations".
@@ -1476,7 +1476,7 @@ function proposalDialog(title, intro, items, doneMsg) {
   $("#pNone").onclick = () => { $("#modal").querySelectorAll("input[data-i]").forEach(b => b.checked = false); count(); };
   $("#modal").onchange = count; count();
 }
-// ---- Rules… : what sends channels to a group. The built-in categories are just default rules (src/rules.py);
+// ---- Rules… : what sends channels to a group. The built-in categories are just default rules (src/engine.js → Rules);
 // the server evaluates them. Your own rules are checked first, then the defaults.
 const RULE_KIND_LABEL = {
   names: ["Channel name or call sign", "Words in the channel's name or call sign."],

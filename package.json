@@ -4,6 +4,6 @@
   "description": "Group, order and keep up to date your Channels DVR channel collections",
   "private": true,
   "license": "MIT",
-  "engines": { "node": ">=18" },
+  "engines": { "node": ">=20" },
   "scripts": { "start": "node server.js", "test": "tests/run_all.sh" }
 }

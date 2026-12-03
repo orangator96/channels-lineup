@@ -3,7 +3,7 @@
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 APP="node $HERE/../server.js"
 export DATA_DIR=/tmp/ld
-stop_app(){ pkill -f "server.js .*--port 18090" 2>/dev/null; pkill -f channels_lineup.py 2>/dev/null; sleep .3; }
+stop_app(){ pkill -f "server.js .*--port 18090" 2>/dev/null; sleep .3; }
 # start the app (already-built args after the env), then wait until it answers
 app(){ (env $1 NO_SETUP=${NO_SETUP-1} $APP "${@:2}" --port 18090 --no-browser > /tmp/s.log 2>&1 &)
   for i in $(seq 1 50); do curl -s -o /dev/null localhost:18090/local/config && return 0; sleep .1; done; echo "app didn't start:"; cat /tmp/s.log; }

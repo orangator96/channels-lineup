@@ -1,6 +1,6 @@
-# On every push: check the build, run the tests against the mock DVR, then build the image (amd64 + arm64)
+# On every push: lint, run the tests against the mock DVR, then build the image (amd64 + arm64)
 # and publish it to ghcr.io/<owner>/<repo>. Portainer pulls it from there.
-# A tag like v0.1.0 publishes that version too (and must match APP_VERSION in src/server_template.py).
+# A tag like v0.2.0 publishes that version too (and must match the version in package.json).
 name: Build image
 on:
   push:
@@ -16,38 +16,35 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v6
-      - uses: actions/setup-python@v6
+      - uses: actions/setup-node@v7
         with:
-          python-version: "3.12"
-      - name: channels_lineup.py is built from src/ and docs/
-        run: python3.12 build.py --check
-      - name: Runs on Python 3.8 (the oldest supported)
+          node-version: "20"
+      - name: Starts on Node 20 (the oldest supported)
         run: |
-          python3.12 -m pip install -q uv && python3.12 -m uv python install 3.8
-          PY38=$(python3.12 -m uv python find 3.8)
-          $PY38 -m py_compile channels_lineup.py
-          $PY38 -c "import importlib.util as u; s=u.spec_from_file_location('cl','channels_lineup.py'); m=u.module_from_spec(s); s.loader.exec_module(m); print(m.APP_VERSION, len(m.SEED_RULES), 'default rules')"
+          node --check server.js && node -e "const E=require('./src/engine.js'); console.log(E.SEED_RULES.length, 'default rules')"
+          (DATA_DIR=/tmp/n20 node server.js --port 18190 --no-browser &) ; sleep 2
+          curl -sf localhost:18190/local/config | grep -q '"version"' && curl -sf -o /dev/null localhost:18190/engine.js && echo "starts on $(node -v)"
       - uses: actions/setup-node@v7
         with:
           node-version: "22"
-      - name: Lint (undefined names in the server and the page)
-        run: |
-          python3.12 -m pip install -q pyflakes
-          sudo ln -sf "$(command -v python3.12)" /usr/local/bin/python3
-          tests/lint.sh
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+      - name: Lint (undefined names in the page, the engine and the server)
+        run: tests/lint.sh
       - name: Release tag matches the app's version
         if: startsWith(github.ref, 'refs/tags/v')
         run: |
-          v=$(python3.12 -c "import re;print(re.search(r'APP_VERSION = \"([^\"]+)\"', open('src/server_template.py').read()).group(1))")
-          [ "v$v" = "${GITHUB_REF_NAME}" ] || { echo "Tag ${GITHUB_REF_NAME} but APP_VERSION is $v"; exit 1; }
+          v=$(node -p "require('./package.json').version")
+          [ "v$v" = "${GITHUB_REF_NAME}" ] || { echo "Tag ${GITHUB_REF_NAME} but package.json has $v"; exit 1; }
       - uses: actions/cache@v5
         with:
           path: ~/.cache/ms-playwright
           key: playwright-${{ runner.os }}-${{ hashFiles('.github/workflows/docker.yml') }}
       - name: Tests (mock DVR + browser)
         run: |
-          python3.12 -m pip install -q playwright
-          python3.12 -m playwright install --with-deps --only-shell chromium
+          python3 -m pip install -q playwright
+          python3 -m playwright install --with-deps --only-shell chromium
           tests/run_all.sh
   image:
     needs: test

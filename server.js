@@ -4,7 +4,7 @@
 //
 //   node server.js [DVR_ADDRESS] [--port 8189] [--host 127.0.0.1] [--no-browser]
 //
-// DVR_ADDRESS (or CHANNELS_DVR) is optional: without it the page asks for the address. Node 18 or newer, no packages.
+// DVR_ADDRESS (or CHANNELS_DVR) is optional: without it the page asks for the address. Node 20 or newer, no packages.
 "use strict";
 const http = require("node:http"), fs = require("node:fs"), fsp = require("node:fs/promises"), path = require("node:path");
 const os = require("node:os"), dgram = require("node:dgram"), dns = require("node:dns").promises, { execFileSync, spawn } = require("node:child_process");

@@ -34,7 +34,7 @@ channels come and go.
 - **Several collections:** save a group into the main collection, into a collection of its own, or both.
 - **Safe with your DVR:** it changes only channel collections. It never deletes one, never overwrites one edited in
   Channels without asking, and keeps the last 10 versions of each so a save can be undone.
-- **User Guide built in**, and no dependencies: one Python file, or a Docker image for amd64 and arm64.
+- **User Guide built in**, and no dependencies: Node.js and nothing else, or a Docker image for amd64 and arm64.
 
 **Using it:** see the **[User Guide](docs/USER_GUIDE.md)**, also in the app under **?**.
 
@@ -78,15 +78,18 @@ Or download [`docker-compose.yml`](docker-compose.yml) and run `docker compose u
 
 ## Run without Docker
 
-Needs Python 3.8 or newer, nothing else:
+Needs [Node.js](https://nodejs.org) 20 or newer, nothing else (no `npm install`):
 
 ```bash
-python3 channels_lineup.py
+git clone https://github.com/orangator96/channels-lineup.git
+cd channels-lineup
+node server.js
 ```
 
-A browser opens at `http://localhost:8189` and asks for the DVR's address (or pass it: `python3 channels_lineup.py 192.168.1.50:8089`). Your groups are saved in `channels_layout.json` next to the script.
+A browser opens at `http://localhost:8189` and asks for the DVR's address (or pass it:
+`node server.js 192.168.1.50:8089`). Your groups and settings are saved next to `server.js`.
 Options: `--port 8190`, `--host 0.0.0.0` (allow other computers to open it), `--no-browser`. Automatic updates run
-while the script is running.
+while it's running.
 
 ## Settings
 
@@ -135,19 +138,18 @@ problem, use ⚙ Settings → About → **Copy diagnostics…** and
 
 | Path | Contents |
 |---|---|
+| `src/engine.js` | Everything that decides where channels go: rules, duplicates, saving, the scheduled update. The page and the server both run it |
 | `src/ui.html` | The page |
-| `src/server_template.py` | The web server |
-| `src/updater.py` | Channels, layout, saving, automatic updates |
-| `src/rules.py` | Filing rules |
-| `docs/USER_GUIDE.md` | The User Guide (built into the app) |
-| `DESIGN.md` | How it works, DVR API calls used, roadmap |
+| `server.js` | The web server: serves the page, forwards to the DVR, keeps your files, runs the schedule |
+| `src/dvr_io.js` | Talking to the DVR from Node |
+| `docs/USER_GUIDE.md` | The User Guide (shown in the app) |
+| `DESIGN.md` | How it works, DVR API calls used |
 
-- `python3 build.py` combines `src/` and the guide into `channels_lineup.py`. Commit the result; CI checks it's
-  current.
-- `src/mock_dvr.py` is a fake DVR for testing: `python3 src/mock_dvr.py & python3 channels_lineup.py 127.0.0.1:18089`.
+- Nothing to build: `node server.js` serves the files as they are.
+- `src/mock_dvr.py` is a fake DVR for testing: `python3 src/mock_dvr.py & node server.js 127.0.0.1:18089`.
   `tests/big_dvr.py` fakes a large one.
-- `tests/lint.sh` checks for undefined names (pyflakes, eslint). `tests/run_all.sh` runs every test (needs Playwright). CI runs them on each push, then builds and publishes the
-  image.
+- `tests/lint.sh` checks for undefined names (eslint). `tests/run_all.sh` runs every browser test (needs Python 3 and
+  Playwright for the fake DVR and the browser). CI runs both on each push, then builds and publishes the image.
 
 ## License
 

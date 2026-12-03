@@ -318,9 +318,11 @@ class Rules {
       [r, m] = this.first("networks", hay); if (r) return G(r.group, `antenna: ${(m[1] ?? m[0]).toUpperCase()} station`);
       // a station's main channel, or one named by its call sign: a local station (unless its network is known to be
       // something else), before what it happens to air decides
-      if (this.antennaGroup && !aff && (/\.1$/.test(c.number) || CALL_SIGN.test(String(c.name).trim())))
-        return G(this.antennaGroup, /\.1$/.test(c.number) ? "antenna: a station's main channel" : "antenna: named by its call sign");
+      // (except a station that clearly airs sports or movies, e.g. a sports network on a .1: those rules win outright)
       const gt = this.guideType(c);
+      const outright = gt && gt.share >= 0.55 && this.k.guide.some(r => r.group === gt.gid && r.outright);
+      if (this.antennaGroup && !aff && !outright && (/\.1$/.test(c.number) || CALL_SIGN.test(String(c.name).trim())))
+        return G(this.antennaGroup, /\.1$/.test(c.number) ? "antenna: a station's main channel" : "antenna: named by its call sign");
       if (gt && gt.share >= 0.55) return G(gt.gid, `antenna, guide data: ${pyRound(100 * gt.share)}% of the next 24h`);
       if (this.antennaGroup) return G(this.antennaGroup, "antenna channel, no network or content match");
       return null;

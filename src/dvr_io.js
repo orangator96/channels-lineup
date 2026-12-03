@@ -1,5 +1,5 @@
 // Talking to the Channels DVR from Node: the engine's `io` (see src/engine.js), plus the error details the
-// app shows when the DVR can't be reached. Node 18+ (global fetch), no packages.
+// app shows when the DVR can't be reached. Node 20+ (global fetch), no packages.
 "use strict";
 const dns = require("node:dns").promises, net = require("node:net");
 
