@@ -5,6 +5,7 @@ cd "$(dirname "$0")/.." || exit 1
 source tests/common.sh
 fail=0; results=()
 run() {  # run <test file> [env for the mock DVR]
+  echo "$(date +%T) $1" >&2
   start "$2"
   out=$(timeout 300 python3 "$1" 2>&1)
   if echo "$out" | grep -qE "^FAIL|Traceback" || ! echo "$out" | grep -qE "^errors: \[\]$|^PASS"; then
