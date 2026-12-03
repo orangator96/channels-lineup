@@ -10,7 +10,7 @@ with sync_playwright() as p:
     qqq, qname = pg.evaluate("(() => { const c = (S.layout.members.__unsorted || []).map(u => S.channels.get(u)).find(c => c && !c.missing && !c.hdhr && /^[a-z0-9 ]+$/i.test(c.name)); return [c.uid, c.name]; })()")
     print(qname, "starts in", grp(qqq))
     def open_rules(name):
-        pg.click(f'.col:has(.name:text-is("{name}")) .colmenu'); pg.click('#menu button:has-text("Rules…")'); pg.wait_for_selector("#modalBg.show"); pg.wait_for_timeout(500)
+        pg.click(f'.col:has(.name:text-is("{name}")) .gedit'); pg.wait_for_selector("#modalBg.show"); pg.wait_for_timeout(500)
     # 1. add a word to Sports' default name rule
     open_rules("Sports")
     inp = pg.locator('.rule:has(b:text-is("Channel name or call sign")) input[data-addterm]').first; inp.fill(qname); inp.press("Enter"); pg.wait_for_timeout(700)

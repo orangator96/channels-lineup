@@ -46,6 +46,12 @@ header h1{font-size:16px;margin:0 8px 0 0;font-weight:650;white-space:nowrap}
 #notes .warn{color:var(--warn)} #notes .bad{color:var(--bad)}
 #banner{display:flex;align-items:center;gap:10px;margin:8px 14px 0;padding:8px 12px;border:1px solid var(--warn);border-radius:8px;background:var(--panel);color:var(--text)}
 #banner .msg{flex:1}
+h1 .appicon{width:22px;height:22px;vertical-align:-4px;margin-right:8px;border-radius:5px}
+.found{display:flex;flex-direction:column;gap:6px;align-items:center;margin:4px 0 12px} .found button{min-width:320px}
+.gform{display:flex;flex-wrap:wrap;gap:10px 16px;align-items:center;margin:6px 0 4px}
+.gform label{display:flex;align-items:center;gap:6px;color:var(--dim);white-space:nowrap} .gform input[type=text]{width:220px}
+.gcolors{display:inline-flex;gap:4px} .gcolor{width:18px;height:18px;padding:0;border-radius:50%;border:2px solid transparent}
+.gcolor.on{border-color:var(--text)} .col-head .gedit{padding:2px 6px;font-size:13px;opacity:.6} .col-head .gedit:hover{opacity:1}
 #busy{position:fixed;top:64px;left:50%;transform:translateX(-50%);z-index:60;display:flex;align-items:center;gap:8px;padding:7px 14px;border-radius:999px;background:var(--panel2);border:1px solid var(--accent);box-shadow:0 4px 18px #0008;font-size:13px}
 #busy .spin{width:12px;height:12px;border-radius:50%;border:2px solid var(--accent);border-top-color:transparent;animation:spin .8s linear infinite}
 @keyframes spin{to{transform:rotate(360deg)}}
@@ -242,7 +248,7 @@ kbd{font-size:11px;background:var(--panel2);border:1px solid var(--line);border-
 <body>
 <div class="app">
   <header>
-    <h1>Channels Lineup</h1>
+    <h1><img class="appicon" src="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='14' fill='%23171a21'/%3E%3Crect x='10' y='12' width='8' height='8' rx='2' fill='%235b8cff'/%3E%3Crect x='22' y='12' width='32' height='8' rx='3' fill='%235b8cff'/%3E%3Crect x='10' y='28' width='8' height='8' rx='2' fill='%233ecf8e'/%3E%3Crect x='22' y='28' width='24' height='8' rx='3' fill='%233ecf8e'/%3E%3Crect x='10' y='44' width='8' height='8' rx='2' fill='%23f5a524'/%3E%3Crect x='22' y='44' width='28' height='8' rx='3' fill='%23f5a524'/%3E%3C/svg%3E" alt="">Channels Lineup</h1>
     <button class="ghost status" id="dataBtn" title="What was loaded from your DVR"><span class="dot" id="dvrDot"></span><span id="dvrStatus">Connecting…</span><span id="dataWarn" style="display:none" class="warnbadge">!</span> ▾</button>
     <button id="updateBtn" title="Check the DVR now for new and removed channels, file new ones by your rules, and save your collections">↻ Update Now</button>
     <span class="status" id="updStatus" title="Automatic updates: change in Settings"></span>
@@ -268,7 +274,6 @@ kbd{font-size:11px;background:var(--panel2);border:1px solid var(--line);border-
     <div class="tgroup">
       <select id="jumpSel" title="Scroll to a group"><option value="">Jump to Group…</option></select>
       <button id="addGroupBtn" title="Add a group">+ Group</button>
-      <button id="rulesBtn" title="The rules that decide which group a channel is filed into">Rules…</button>
       <button id="arrangeBtn" title="Reorder groups in a compact list">Arrange Groups</button>
       <button id="numMode" title="Type a number on each row, then sort by your numbers">#&nbsp;Number Rows</button>
       <button id="applyNums" class="primary" style="display:none" title="Re-order every group by the numbers you typed">Sort by My Numbers</button>
@@ -344,7 +349,7 @@ kbd{font-size:11px;background:var(--panel2);border:1px solid var(--line);border-
     <div class="setbtns"><button id="diagBtn" title="A summary to paste into a bug report: versions, kinds of sources and counts, recent updates. No addresses or channel names.">Copy diagnostics…</button>
       <a href="https://github.com/orangator96/channels-lineup/issues/new/choose" target="_blank" rel="noopener" style="align-self:center;font-size:12px">Report a problem ↗</a></div>
     <h4>Danger zone</h4>
-    <div class="setbtns"><button class="danger" id="resetBtn">Reset layout…</button></div>
+    <div class="setbtns"><button class="danger" id="resetBtn">Reset layout…</button> <button class="danger" id="startOver" title="Forget everything this app has stored: layout, rules, the DVR address, the schedule and its history">Start over…</button></div>
     <p class="k" id="setInfo"></p>
   </div>
 </div>
@@ -412,7 +417,7 @@ const pageIo = {
   stations: () => api("/local/stations"),
   guide: refresh => api("/local/guide" + (refresh ? "?refresh=1" : "")),
   log: m => console.info(m),
-  progress: m => { const el = $("#board .loading"); if (el && el.dataset.progress) el.querySelector(".prog").textContent = m; },
+  progress: m => { const el = $("#board .loading .prog"); if (el) el.textContent = m; },
 };
 const clone = x => x == null ? x : JSON.parse(JSON.stringify(x));
 // Where the rules put each channel, from the current layout (after new playlist or guide data)
@@ -665,6 +670,11 @@ function forgetMissing(uids) {
 // ---- Dynamic sources: channels come and go (e.g. live events); the sorter owns their group
 const dynCfg = devId => S.layout?.dynamicSources?.[devId];
 const isDyn = c => !!(c && dynCfg(c.deviceId));
+// A short group name for a source: "FastChannels Sports -- Events PrismCast" → "Sports Events"
+function shortGroupName(name) {
+  const s = String(name).replace(/\b(fast ?channels|prism ?cast|m3u|tve|playlist|source|feed)\b/gi, " ").replace(/[-–—_|:]+/g, " ").replace(/\s+/g, " ").trim();
+  return s || String(name);
+}
 function devName(id) { const d = S.devices.find(d => d.DeviceID === id); return d ? (d.FriendlyName || id) : id; }
 function dynamicGroupInfo(gid) {
   const g = S.layout.groups.find(g => g.id === gid); const lines = [];
@@ -988,14 +998,14 @@ function colHTML(gid, name, color, special, sub) {
   const collapsed = g?.collapsed && !S.filter;
   if (collapsed) return `<section class="col collapsed" data-gid="${gid}">
     <div class="col-head" draggable="true" data-gid="${gid}"><span class="swatch" style="background:${color}"></span><span class="name" data-gid="${gid}">${esc(name)}</span>
-      <span class="count">${all.length}</span><button class="ghost colmenu" data-gid="${gid}" title="Group options">⋯</button></div>
+      <span class="count">${all.length}</span><button class="ghost gedit" data-gid="${gid}" title="Edit group: name, where it's saved, rules">✎</button><button class="ghost colmenu" data-gid="${gid}" title="Group options">⋯</button></div>
     ${sub ? `<div class="col-sub">${sub}</div>` : ""}
     <div class="list" data-gid="${gid}"><div class="collapsed-note">${vis.length} channels hidden<br><br><button class="expand" data-gid="${gid}">Show</button></div></div></section>`;
   return `<section class="col${special ? " special" : ""}" data-gid="${gid}">
     <div class="col-head" ${special ? "" : `draggable="true"`} data-gid="${gid}">
       <span class="swatch" style="background:${color}"></span><span class="name" data-gid="${gid}">${esc(name)}</span>
       <span class="count">${vis.length === all.length ? all.length : `${vis.length}/${all.length}`}</span>
-      <button class="ghost colmenu" data-gid="${gid}" title="Group options">⋯</button>
+      ${special ? "" : `<button class="ghost gedit" data-gid="${gid}" title="Edit group: name, where it's saved, rules">✎</button>`}<button class="ghost colmenu" data-gid="${gid}" title="Group options">⋯</button>
     </div>${sub ? `<div class="col-sub">${sub}</div>` : ""}
     <div class="list${vis.length ? "" : " empty"}" data-gid="${gid}">${vis.map(chHTML).join("")}</div></section>`;
 }
@@ -1074,6 +1084,7 @@ async function renderPreview() {
 /* ---------- Interaction: selection ---------- */
 $("#board").addEventListener("click", e => {
   const cm = e.target.closest(".colmenu"); if (cm) { e.stopPropagation(); return openColMenu(cm.dataset.gid, cm); }
+  const ge = e.target.closest(".gedit"); if (ge) { e.stopPropagation(); const g = S.layout.groups.find(g => g.id === ge.dataset.gid); return g && rulesDialog(g); }
   const db = e.target.closest(".dupbtn"); if (db) { e.stopPropagation(); return openDupMenu(db.dataset.uid, db); }
   const act = e.target.closest("[data-act]");
   if (act) { e.stopPropagation();
@@ -1198,19 +1209,14 @@ function openColMenu(gid, anchor) {
   if (g) {
     const i = S.layout.groups.indexOf(g);
     items.push("-",
-      { label: `${saveToOf(g) === "main" ? "✓ " : "    "}Save in ${mainName()} only`, run: () => setSaveTo(g, "main") },
-      { label: `${saveToOf(g) === "own" ? "✓ " : "    "}Save to a separate collection only`, run: () => setSaveTo(g, "own") },
-      { label: `${saveToOf(g) === "both" ? "✓ " : "    "}Save to both`, run: () => setSaveTo(g, "both") },
+      { label: "Edit group… (name, saving, rules)", run: () => rulesDialog(g) },
       ...(g.collState === "deleted" ? [
         { label: `Recreate “${g.collName}” on next save`, run: () => { delete g.collState; delete g.collSlug; touch(); } },
         { label: "Stop saving it separately", run: () => { delete g.collState; delete g.collSlug; g.saveTo = "main"; touch(); } }] : []),
       "-",
       { label: g.collapsed ? "Expand" : "Collapse", run: () => { g.collapsed = !g.collapsed; persistLayout(); render(); } },
-      { label: "Rules…", run: () => rulesDialog(g) },
       { label: "Re-file this group…", run: () => refileGroup(g) },
       { label: "Add group after this…", run: () => addGroupDialog(g.id) },
-      { label: "Rename…", run: () => renameGroup(g) },
-      { label: "Change colour", run: () => { g.color = PALETTE[(PALETTE.indexOf(g.color) + 1) % PALETTE.length]; touch(); } },
       { label: "Move left", run: () => { if (i > 0) { S.layout.groups.splice(i - 1, 0, ...S.layout.groups.splice(i, 1)); touch(); } } },
       { label: "Move right", run: () => { if (i < S.layout.groups.length - 1) { S.layout.groups.splice(i + 1, 0, ...S.layout.groups.splice(i, 1)); touch(); } } },
       "-",
@@ -1268,7 +1274,9 @@ $("#sourcesBtn").addEventListener("click", () => {
       <div class="who"><b><i style="display:inline-block;width:9px;height:9px;border-radius:50%;background:${srcColor(id)};margin-right:6px"></i>${esc(d.FriendlyName || id)}</b><span class="sub">${esc(id)} · ${count(id)} channels · priority #${(S.priority.get(id) ?? 0) + 1} · label <input type="text" class="slabel" value="${esc(srcLabel(id))}" style="width:120px;padding:1px 6px;font-size:12px" title="Short name shown on each channel"></span></div>
       <select class="mode"><option value="include" ${mode === "include" ? "selected" : ""}>Include</option><option value="dynamic" ${mode === "dynamic" ? "selected" : ""}>Include as dynamic</option><option value="exclude" ${mode === "exclude" ? "selected" : ""}>Exclude</option></select>
       <div class="dynopts" style="${mode === "dynamic" ? "" : "display:none"}">
-        into <select class="dgroup">${groupOpts(dyn[id]?.group)}</select> sorted by <select class="dsort">${sortOpts(dyn[id]?.sort)}</select>
+        into <select class="dgroup">${groupOpts(dyn[id]?.group)}</select>
+        <input type="text" class="dname" value="${esc(shortGroupName(d.FriendlyName || id))}" placeholder="Group name" title="Name of the new group" style="width:170px;${dyn[id]?.group ? "display:none" : ""}">
+        sorted by <select class="dsort">${sortOpts(dyn[id]?.sort)}</select>
       </div></div>`; }).join("");
   modal(`<h3>Sources in Your Collections${helpLink("sources")}</h3>
     <p><b>Include</b>: normal. <b>Include as dynamic</b>: for channels that come and go (live events). They always go to one group, sorted automatically, with no NEW badges, and are dropped quietly when they end. A new dynamic group is saved to its own separate collection (change that in the group's ⋯ menu). <b>Exclude</b>: left out entirely (positions kept).</p>
@@ -1287,7 +1295,7 @@ $("#sourcesBtn").addEventListener("click", () => {
       if (mode === "dynamic") {
         let gid = row.querySelector(".dgroup").value;
         let fresh = false;
-        if (gid === "__new") { const before = S.layout.groups.length; gid = groupNamed(devName(id)).id; fresh = S.layout.groups.length > before; }
+        if (gid === "__new") { const before = S.layout.groups.length; gid = groupNamed(row.querySelector(".dname").value.trim() || shortGroupName(devName(id))).id; fresh = S.layout.groups.length > before; }
         const prev = dyn[id] || {};
         nd[id] = { group: gid, sort: row.querySelector(".dsort").value };
         const g = S.layout.groups.find(g => g.id === gid);
@@ -1310,7 +1318,10 @@ $("#sourcesBtn").addEventListener("click", () => {
   $("#srcRef").onclick = () => { $("#modalBg").classList.remove("show"); tool(S.layout.refM3U ? "Change category playlist" : "Use a category playlist").run(); };
   $("#modal .srcfilter")?.addEventListener("input", e => { const q = e.target.value.trim().toLowerCase();
     for (const r of $("#modal").querySelectorAll(".srcrow")) r.style.display = !q || r.dataset.q.includes(q) ? "" : "none"; });
-  $("#modal").addEventListener("change", e => { const m = e.target.closest(".mode"); if (m) m.closest(".srcrow").querySelector(".dynopts").style.display = m.value === "dynamic" ? "" : "none"; });
+  $("#modal").addEventListener("change", e => {
+    const m = e.target.closest(".mode"); if (m) m.closest(".srcrow").querySelector(".dynopts").style.display = m.value === "dynamic" ? "" : "none";
+    const dg = e.target.closest(".dgroup"); if (dg) dg.closest(".srcrow").querySelector(".dname").style.display = dg.value === "__new" ? "" : "none";
+  });
 });
 // ----- filters: what you see, never what's saved
 function statusCounts() { const n = {}; for (const [k] of STATUSES) n[k] = 0; for (const c of S.channels.values()) { if (srcOff(c)) continue; for (const [k] of STATUSES) if (statusMatch(c, k)) n[k]++; } return n; }
@@ -1366,7 +1377,7 @@ $("#saveBtn").addEventListener("click", async () => {
   const li = plan.map(p => `<li><b>${esc(p.name)}</b>: ${p.items.length} channels${p.main ? " (your grouped lineup)" : ` (group “${esc(p.group.name)}”)`}${p.create ? " · <i>will be created (then add it in Channels: Settings → Channel Collections)</i>" : ""}${p.adopt ? ` · <span style="color:var(--warn)">already exists in Channels; its channels will be replaced</span>` : ""}${p.edited ? ` · <span style="color:var(--warn)">edited in Channels since your last save; will be overwritten</span>` : ""}</li>`).join("");
   const anyEdited = plan.some(p => p.edited || p.adopt);
   confirm2("Save to Channels DVR", `This replaces the channel list of ${plan.length === 1 ? "this collection" : `these ${plan.length} collections`}:<ul style="margin:8px 0 0;padding-left:18px">${li}</ul>` +
-    (anyEdited ? `<p style="color:var(--warn)">The current contents of the marked collection${plan.filter(p => p.edited || p.adopt).length > 1 ? "s" : ""} will be lost.</p>` : ""), anyEdited ? "Overwrite and save" : "Save", () => saveToDVR());
+    (anyEdited ? `<p style="color:var(--warn)">The current contents of the marked collection${plan.filter(p => p.edited || p.adopt).length > 1 ? "s" : ""} will be replaced. A copy of what's there now is kept (Collections… → Versions).</p>` : ""), anyEdited ? "Overwrite and save" : "Save", () => saveToDVR());
 });
 $("#previewBtn").addEventListener("click", () => { $("#drawer").classList.toggle("show"); renderPreview(); });
 $("#closeDrawer").addEventListener("click", () => $("#drawer").classList.remove("show"));
@@ -1531,9 +1542,32 @@ function rulesDialog(g) {
     <div class="setbtns" style="margin:10px 0"><button type="button" id="rAddCustom">+ Rule with conditions</button>
       <select id="rAddList"><option value="">+ Word list…</option>${Object.entries(RULE_KIND_LABEL).map(([k, [l]]) => `<option value="${k}">${esc(l)}</option>`).join("")}</select></div>
     <label class="opt" style="display:flex;align-items:center;font-size:13px"><input type="checkbox" id="rAntenna"${R.antenna ? " checked" : ""}>Antenna channels that nothing else matches go here</label>`;
-  modal(`<h3>Rules for “${esc(g.name)}”${helpLink("rules")}</h3><div class="scroll" id="rBody" style="padding-top:6px">${body()}</div>
-    <div class="row"><span id="rPrev">…</span>${g.defaultType ? `<button type="button" id="rRestore" title="Put back the rules this group started with (your own rules stay)">Restore defaults</button>` : ""}<button data-cancel>Cancel</button><button class="primary" data-ok>Save rules</button></div>`,
-    () => saveRules(g, R), true);
+  const st = saveToOf(g);
+  modal(`<h3>Edit group${helpLink("groups")}</h3>
+    <div class="gform">
+      <label>Name <input type="text" id="gName" value="${esc(g.name)}"></label>
+      <span class="gcolors">${PALETTE.map(c => `<button type="button" class="gcolor${c === g.color ? " on" : ""}" data-color="${c}" style="background:${c}" title="Colour"></button>`).join("")}</span>
+      <label>Saved <select id="gSave"><option value="main"${st === "main" ? " selected" : ""}>in ${esc(mainName())} only</option><option value="own"${st === "own" ? " selected" : ""}>to its own collection only</option><option value="both"${st === "both" ? " selected" : ""}>in both</option></select></label>
+      <label class="gcoll"${st === "main" ? ' style="display:none"' : ""}>Collection name <input type="text" id="gColl" value="${esc(g.collName || g.name)}" ${g.collSlug ? 'disabled title="Already on the DVR: rename it in Channels"' : ""}></label>
+    </div>
+    <h4 style="margin:12px 0 2px">Rules${helpLink("rules")}</h4>
+    <div class="scroll" id="rBody" style="padding-top:6px">${body()}</div>
+    <div class="row"><button type="button" class="danger" id="gDelete" style="margin-right:auto">Delete group</button><span id="rPrev">…</span>${g.defaultType ? `<button type="button" id="rRestore" title="Put back the rules this group started with (your own rules stay)">Restore defaults</button>` : ""}<button data-cancel>Cancel</button><button class="primary" data-ok>Save</button></div>`,
+    () => {
+      const name = $("#gName").value.trim();
+      if (!name) return toast("Give the group a name", "err");
+      if (S.layout.groups.some(x => x !== g && x.name.toLowerCase() === name.toLowerCase())) return toast(`There's already a group called “${name}”`, "err");
+      g.name = name; g.color = $("#modal .gcolor.on")?.dataset.color || g.color;
+      const to = $("#gSave").value;
+      if (to !== saveToOf(g)) setSaveTo(g, to);
+      if (to !== "main" && !g.collSlug) g.collName = $("#gColl").value.trim() || name;
+      saveRules(g, R);
+    }, true);
+  $("#gSave").onchange = e => { $("#modal .gcoll").style.display = e.target.value === "main" ? "none" : ""; };
+  $("#modal .gcolors").onclick = e => { const b = e.target.closest(".gcolor"); if (!b) return; $("#modal").querySelectorAll(".gcolor").forEach(x => x.classList.toggle("on", x === b)); };
+  $("#gDelete").onclick = () => confirm2("Delete group", `Delete “${esc(g.name)}”? Its ${(S.layout.members[g.id] || []).length} channels go back to Unsorted, and its rules are removed.`, "Delete", () => {
+    const i = S.layout.groups.indexOf(g); moveUids(S.layout.members[g.id] || [], UNSORTED); delete S.layout.members[g.id]; S.layout.groups.splice(i, 1);
+    S.layout.rules = (S.layout.rules || []).filter(r => r.group !== g.id); touch(); });
   const redraw = () => { const sc = $("#rBody").scrollTop; $("#rBody").innerHTML = body(); $("#rBody").scrollTop = sc; preview(); };
   const at = k => { const [ri, ci] = String(k).split(".").map(Number); return [R.rules[ri], ci]; };
   let pt = null;
@@ -1645,9 +1679,6 @@ const TOOL_ITEMS = () => [
 const tool = prefix => TOOL_ITEMS().find(it => it !== "-" && it.label.startsWith(prefix));
 const MORE_KEEP = ["Re-file every channel", "Auto-group unsorted using M3U", "Sort every group by", "Remove empty groups", "Remove missing channels"];
 $("#addGroupBtn").addEventListener("click", () => addGroupDialog());
-$("#rulesBtn").addEventListener("click", e => { e.stopPropagation();
-  openMenu([{ label: "", html: `<span class="k" style="font-size:11px">RULES FOR WHICH GROUP?</span>`, run: () => {} },
-    ...S.layout.groups.map(g => ({ label: g.name, html: `<span class="swatch" style="display:inline-block;width:9px;height:9px;border-radius:3px;background:${g.color || "#888"};margin-right:6px"></span>${esc(g.name)}`, run: () => rulesDialog(g) }))], e.currentTarget); });
 $("#moreBtn").addEventListener("click", e => openMenu([...MORE_KEEP.map(tool).filter(Boolean), "-", tool("About Channels Lineup")].filter(Boolean), e.currentTarget));
 $("#managedBtn").addEventListener("click", () => tool("Managed collections").run());
 
@@ -1774,7 +1805,7 @@ function showDvrSetting() {
 async function connectDvr(addr) {
   if (!addr && !S.dvrDefault) return toast("Enter your Channels DVR's address, e.g. 192.168.1.50:8089", "err");
   let r;
-  try { r = await api("/local/dvr", { method: "POST", body: JSON.stringify({ dvr: addr || null }) }); } // test it first
+  try { r = await busy(`Checking ${addr || "the DVR"}…`, api("/local/dvr", { method: "POST", body: JSON.stringify({ dvr: addr || null }) })); } // test it first
   catch (e) { return toast(e.why || e.message, "err"); }
   const doSwitch = async () => {
     try {
@@ -1796,6 +1827,15 @@ document.addEventListener("click", e => {
 });
 document.addEventListener("keydown", e => { if (e.target.id === "dvrFix" && e.key === "Enter") connectDvr(e.target.value.trim()); });
 
+$("#startOver").addEventListener("click", () => modal(`<h3>Start over</h3>
+  <p>Forgets everything this app has stored: your groups and rules, the collection you save to, the DVR address, the update schedule and its history. Nothing on the DVR changes; collections you saved stay in Channels.</p>
+  <label class="setrow"><input type="checkbox" id="keepBackups" checked><span>Keep the backups of collections the app overwrote (Collections… → Versions)</span></label>
+  <p class="k">To keep a copy of your layout first, use Export layout.</p>
+  <div class="row"><button data-cancel>Cancel</button><button class="danger" data-ok>Start over</button></div>`, async () => {
+    clearTimeout(saveTimer); saveTimer = null; const keep = S.layout; S.layout = null; // nothing may write the old layout back
+    try { await api("/local/reset", { method: "POST", body: JSON.stringify({ keepBackups: $("#keepBackups").checked }) }); S.dirty = false; location.reload(); }
+    catch (e) { S.layout = keep; toast("Couldn't start over: " + (e.why || e.message), "err"); return; }
+  }));
 /* ---------- About ---------- */
 const REPO = "https://github.com/orangator96/channels-lineup";
 function versionText() { const b = S.build || {}; return `${S.version || ""}${b.ref && b.ref !== "v" + S.version ? ` (${b.ref})` : ""}`; }
@@ -1946,15 +1986,25 @@ function showSetup(cfg) {
   $("#board").innerHTML = `<div class="loading setup"><h2 style="margin:0 0 10px">Welcome to Channels Lineup</h2>
     Enter the address of your Channels DVR server: its IP or hostname, with port 8089.<br>
     It's the address you use to open the DVR's web admin${cfg.hostAlias ? `, or <code>${esc(cfg.hostAlias)}:8089</code> if the DVR runs on this same server` : ""}.<br><br>
+    <div class="found" id="found"><span class="k">Looking for Channels DVR servers…</span></div>
     <span style="display:inline-flex;gap:6px"><input type="text" id="dvrFix" placeholder="192.168.1.50:8089" style="width:240px" autofocus><button class="primary" id="dvrFixBtn">Connect</button></span>
     <br><br><span class="k">You can change it later in ⚙ Settings → Channels DVR. <a href="#" data-help="getting-started">Help</a></span></div>`;
   $("#dvrFix").focus();
+  api("/local/discover").then(r => {
+    const el = $("#found"); if (!el) return;
+    el.innerHTML = r.found.length ? `<span class="k">Found on your network:</span>` + r.found.map(f => `<button type="button" class="primary" data-found="${esc(f.address)}">Use ${esc(f.address)}${f.name ? ` (${esc(f.name)})` : ""} · ${f.sources} source${f.sources === 1 ? "" : "s"}</button>`).join("") + `<span class="k">or enter another address:</span>`
+      : `<span class="k">None found automatically (in a container that's normal). Enter the address:</span>`;
+    el.onclick = e => { const b = e.target.closest("[data-found]"); if (b) connectDvr(b.dataset.found); };
+  }).catch(() => { const el = $("#found"); if (el) el.innerHTML = ""; });
 }
 async function boot() {
   clearNotes();
   try {
     const cfg0 = await api("/local/config");
     if (!cfg0.dvr) return showSetup(cfg0);
+    const from = { app: "set in the app", CHANNELS_DVR: "from CHANNELS_DVR", "command line": "from the command line" }[cfg0.dvrFrom] || "";
+    $("#dvrDot").className = "dot"; $("#dvrStatus").textContent = `Connecting to ${bareAddr(cfg0.dvr)}…`;
+    if (!S.channels.size) $("#board").innerHTML = `<div class="loading">Connecting to <b>${esc(bareAddr(cfg0.dvr))}</b>${from ? ` (${esc(from)})` : ""}…<br><br><span class="prog"></span></div>`;
     await loadAll();
     const opened = adoptLayout(await runOp("open"));
     S.dirty = !!S.layout.unsaved; // unsaved changes survive a reload
@@ -1997,6 +2047,15 @@ async function boot() {
   }
 }
 boot().then(() => refreshUpdate());
+// Live news from the server: an update finished (maybe changing your channels), or everything was reset elsewhere
+try {
+  const es = new EventSource("/local/events");
+  es.onmessage = e => {
+    let ev; try { ev = JSON.parse(e.data); } catch { return; }
+    if (ev.type === "reset") { S.dirty = false; location.reload(); }
+    else if (ev.type === "update") refreshUpdate(true); // reloads the board if the update changed the layout and you're not mid-edit
+  };
+} catch { /* no live updates: the status still refreshes on its timer */ }
 </script>
 </body>
 </html>

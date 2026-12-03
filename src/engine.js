@@ -4,6 +4,7 @@
 //   io.text(urlOrPath, {timeout})  GET text: a DVR path, or an absolute URL (playlists, guide data)
 //   io.send(method, path, body)    PUT/POST JSON to a DVR path, parsed JSON reply (or null)
 //   io.log(msg)                    one line for the log (optional)
+//   io.progress(msg)               what's being read right now, while channels load (optional)
 //   io.m3u(deviceId), io.guide(refresh)   optional: the playlist / guide data already read elsewhere (the page asks
 //                                  the server, which reads them once and keeps the guide for an hour)
 // The page's io goes through the server (which forwards to the DVR); the server's io talks to the DVR itself.
@@ -558,11 +559,14 @@ class Snapshot {
     this.offline = {}; this.devices = []; this.prio = {}; this.priorityRaw = {}; this.stackFound = null; this.stations = {};
   }
   log(msg) { if (this.io.log) this.io.log(msg); }
+  progress(msg) { if (this.io.progress) this.io.progress(msg); }
   // Channels plus playlist categories (no guide data yet: see loadGuide)
   async load(L) {
     L = L || {};
     const t0 = Date.now(), io = this.io;
+    this.progress("Asking the DVR for its sources…");
     this.devices = (await io.json("/devices")) || [];
+    this.progress(`Reading channels from ${this.devices.length} source${this.devices.length === 1 ? "" : "s"}…`);
     this.prio = Object.fromEntries(this.devices.map((d, i) => [d.DeviceID, i]));
     this.stackFound = null; this.priorityRaw = {};
     try {
@@ -576,7 +580,9 @@ class Snapshot {
     } catch { /* settings are optional */ }
     const prevKnown = L.known || [];
     this.ch = new Map(); this.hiddenUids = new Set(); this.hiddenKeys = new Set(); this.offline = {};
-    const lists = await Promise.all(this.devices.map(d => io.json(`/devices/${quote(d.DeviceID)}/channels`, { timeout: 60 }).catch(() => null)));
+    let got = 0;
+    const lists = await Promise.all(this.devices.map(d => io.json(`/devices/${quote(d.DeviceID)}/channels`, { timeout: 60 }).catch(() => null)
+      .then(l => { got++; this.progress(`Reading channels: ${got} of ${this.devices.length} sources`); return l; })));
     this.devices.forEach((dev, di) => {
       const did = dev.DeviceID, lst = lists[di];
       if (!Array.isArray(lst) || (!lst.length && prevKnown.some(u => u.startsWith(did + "|")))) { this.offline[did] = dev.FriendlyName || did; return; }
@@ -620,6 +626,7 @@ class Snapshot {
   }
   // Each channel's network affiliation, from the DVR's station list (see stationTable)
   async loadStations() {
+    this.progress(`${this.ch.size} channels · reading station details…`);
     try { this.stations = this.io.stations ? await this.io.stations() : stationTable(await this.io.json("/dvr/guide/stations", { timeout: 60 })); }
     catch { this.stations = {}; }
     for (const c of this.ch.values()) {
@@ -654,7 +661,10 @@ class Snapshot {
   }
   async loadM3u() {
     const devs = this.devices.filter(isM3u);
-    const res = await Promise.all(devs.map(d => (this.io.m3u ? this.io.m3u(d.DeviceID) : m3uForDevice(this.io, d.DeviceID)).then(r => r.entries).catch(() => [])));
+    let got = 0;
+    if (devs.length) this.progress(`${this.ch.size} channels · reading ${devs.length} playlist${devs.length === 1 ? "" : "s"} for their categories…`);
+    const res = await Promise.all(devs.map(d => (this.io.m3u ? this.io.m3u(d.DeviceID) : m3uForDevice(this.io, d.DeviceID)).then(r => r.entries).catch(() => [])
+      .then(e => { got++; this.progress(`${this.ch.size} channels · playlists ${got} of ${devs.length}`); return e; })));
     let withGroup = 0; const misses = [];
     devs.forEach((d, i) => {
       const did = d.DeviceID, entries = res[i] || [];

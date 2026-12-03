@@ -7,13 +7,16 @@ def dvr(method, path, body=None):
 def colls(): return {c["slug"]:(c["name"],len(c["items"])) for c in dvr("GET","/dvr/collections/channels")}
 def colmenu(pg, name, item):
     pg.click(f'.col:has(.name:text-is("{name}")) .colmenu'); pg.click(f'#menu button:has-text("{item}")'); pg.wait_for_timeout(150)
+def save_to(pg, name, where):  # Edit group → Saved
+    pg.click(f'.col:has(.name:text-is("{name}")) .gedit'); pg.wait_for_selector("#modalBg.show"); pg.select_option("#gSave", where); pg.click("#modal [data-ok]"); pg.wait_for_timeout(600)
+    if pg.is_visible("#modalBg.show"): pg.click("#modal [data-cancel]")
 with sync_playwright() as p:
     b=p.chromium.launch(); pg=b.new_page(viewport={"width":1600,"height":900})
     errs=[]; pg.on("pageerror",lambda e:errs.append(str(e)))
     pg.goto("http://localhost:18090/"); pg.wait_for_selector(".ch"); pg.select_option("#collSel", "all"); pg.wait_for_timeout(600)  # first run: choose where to save; pg.wait_for_timeout(900)
     pg.click('[data-act="autofile"]'); pg.wait_for_selector('#modalBg.show'); pg.click('#modal [data-ok]'); pg.wait_for_timeout(1300)
-    colmenu(pg,"News","Save to both")
-    colmenu(pg,"Sports","Save to a separate collection only")
+    save_to(pg, "News", "both")
+    save_to(pg, "Sports", "own")
     pg.click('#sourcesBtn'); pg.select_option('.srcrow[data-dev="M3U-Events"] .mode',"dynamic"); pg.click("[data-ok]"); pg.wait_for_timeout(300)
     print("News sub:", pg.locator('.col:has(.name:text-is("News")) .col-sub').inner_text())
     pg.click("#saveBtn"); pg.wait_for_selector("#modalBg.show"); print("confirm 1:", " | ".join(x.strip() for x in pg.inner_text("#modal").split("\n") if x.strip()))
