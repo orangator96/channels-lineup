@@ -278,7 +278,9 @@ filed automatically from Unsorted; `fileLowerCopies` only ever moves the arrivin
 - `Lineup.write` keeps a collection's previous items in `data/backups/<slug>.json` (last 10) before overwriting;
   `/local/engine/versions` and `restore` (restore backs up the current items first and leaves `lastSaved` alone,
   so the collection counts as changed in Channels).
-- DVR address: the app's choice (`lineup_state.json` → `dvr`) beats the command line and `CHANNELS_DVR`;
+- DVR address: the app's choice (`lineup_state.json` → `dvr`) beats the command line and `CHANNELS_DVR`. There is no
+  built-in default: with none set, DVR routes answer 409 `needsDvr`, the scheduler idles, and the page shows a setup screen. A connection failure is explained by `reach_detail()`
+  (what the name resolves to inside the server and what each address did) and logged to stderr;
   `/local/dvr` POST tests, PUT switches (snapshot and guide cache reset).
 - `APP_VERSION` in `src/server_template.py`; a `v*` tag must match it (CI). Images get `LINEUP_BUILD_REF/COMMIT/BUILT`
   build args; a git checkout is asked with `git`; `/local/config` → `build`, shown in About.

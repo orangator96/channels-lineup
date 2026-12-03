@@ -9,7 +9,8 @@ that show up later.
 Usage:
     python3 channels_lineup.py [DVR_ADDRESS] [--port 8189]
 
-    DVR_ADDRESS  defaults to localhost:8089, e.g. 192.168.1.50:8089 or http://dvr.local:8089
+    DVR_ADDRESS  e.g. 192.168.1.50:8089 or http://dvr.local:8089. Optional: without it (or
+                 CHANNELS_DVR), the page asks for the address the first time you open it.
 
 Then open http://localhost:8189. Only the Python 3 standard library is needed.
 See README.md for Docker, settings and how the scheduled update works.
@@ -19,6 +20,7 @@ import hashlib
 import json
 import os
 import re
+import socket
 import sys
 import threading
 import time
@@ -51,6 +53,7 @@ PAGE = r"""<!DOCTYPE html>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Channels Lineup</title>
+<link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='14' fill='%23171a21'/%3E%3Crect x='10' y='12' width='8' height='8' rx='2' fill='%235b8cff'/%3E%3Crect x='22' y='12' width='32' height='8' rx='3' fill='%235b8cff'/%3E%3Crect x='10' y='28' width='8' height='8' rx='2' fill='%233ecf8e'/%3E%3Crect x='22' y='28' width='24' height='8' rx='3' fill='%233ecf8e'/%3E%3Crect x='10' y='44' width='8' height='8' rx='2' fill='%23f5a524'/%3E%3Crect x='22' y='44' width='28' height='8' rx='3' fill='%23f5a524'/%3E%3C/svg%3E">
 <style>
 :root{
   --bg:#0f1115; --panel:#171a21; --panel2:#1e222b; --line:#2a2f3a; --text:#e6e8ee; --dim:#8b93a5;
@@ -275,6 +278,8 @@ input[type=checkbox]:focus-visible{outline:2px solid var(--accent);outline-offse
 .toast.err{border-color:var(--bad);color:#ffd0d0}
 .toast.ok{border-color:var(--ok)}
 .loading{padding:40px;color:var(--dim);text-align:center}
+.loading.setup{flex:1;max-width:640px;margin:40px auto;padding:28px 32px;border:1px solid var(--line);border-radius:10px;background:var(--panel);color:var(--text)}
+.loading.setup .k{color:var(--dim)}
 kbd{font-size:11px;background:var(--panel2);border:1px solid var(--line);border-radius:4px;padding:0 4px}
 </style>
 </head>
@@ -312,8 +317,8 @@ kbd{font-size:11px;background:var(--panel2);border:1px solid var(--line);border-
     </div>
     <div class="tgroup">
       <button id="settingsBtn" title="Settings">⚙</button>
-      <button id="helpBtn" title="Help: the User Guide">?</button>
       <button class="ghost" id="moreBtn" title="More tools">•••</button>
+      <button id="helpBtn" title="Help: the User Guide">?</button>
     </div>
   </div>
   <div class="filterbar" id="filterBar" style="display:none"><span id="filterText"></span><span id="filterActions" style="display:inline-flex;gap:8px"></span></div>
@@ -1600,7 +1605,7 @@ const TOOL_ITEMS = () => [
 ];
 const tool = prefix => TOOL_ITEMS().find(it => it !== "-" && it.label.startsWith(prefix));
 const MORE_KEEP = ["Re-file every channel", "Auto-group unsorted using M3U", "Sort every group by", "Remove empty groups", "Remove missing channels"];
-$("#moreBtn").addEventListener("click", e => openMenu(MORE_KEEP.map(tool).filter(Boolean), e.currentTarget));
+$("#moreBtn").addEventListener("click", e => openMenu([...MORE_KEEP.map(tool).filter(Boolean), "-", tool("About Channels Lineup")].filter(Boolean), e.currentTarget));
 $("#managedBtn").addEventListener("click", () => tool("Managed collections").run());
 
 $("#reloadBtn").addEventListener("click", () => { $("#dataPanel").classList.remove("show"); boot(); });
@@ -1717,10 +1722,13 @@ window.addEventListener("beforeunload", e => { if (S.dirty) { e.preventDefault()
 const bareAddr = a => String(a || "").replace(/^https?:\/\//, "");
 function showDvrSetting() {
   if (document.activeElement !== $("#dvrAddr")) $("#dvrAddr").value = bareAddr(S.dvrAddr);
-  $("#dvrInfo").innerHTML = S.dvrFrom === "app" ? `Set here. <a href="#" id="dvrReset">Use ${esc(bareAddr(S.dvrDefault))} instead</a> (from ${({ "command line": "the command line", CHANNELS_DVR: "CHANNELS_DVR", default: "the default" })[S.dvrDefaultFrom] || "the command line or CHANNELS_DVR"}).`
-    : `From ${S.dvrFrom === "default" ? "the default" : S.dvrFrom === "CHANNELS_DVR" ? "the CHANNELS_DVR setting" : "the command line"}; an address entered here takes priority.`;
+  $("#dvrInfo").innerHTML = S.dvrFrom === "app" && !S.dvrDefault ? "Set here."
+    : !S.dvrAddr ? "Not set yet."
+    : S.dvrFrom === "app" ? `Set here. <a href="#" id="dvrReset">Use ${esc(bareAddr(S.dvrDefault))} instead</a> (from ${({ "command line": "the command line", CHANNELS_DVR: "CHANNELS_DVR", default: "the default" })[S.dvrDefaultFrom] || "the command line or CHANNELS_DVR"}).`
+    : `From ${S.dvrFrom === "CHANNELS_DVR" ? "the CHANNELS_DVR setting" : "the command line"}; an address entered here takes priority.`;
 }
 async function connectDvr(addr) {
+  if (!addr && !S.dvrDefault) return toast("Enter your Channels DVR's address, e.g. 192.168.1.50:8089", "err");
   let r;
   try { r = await api("/local/dvr", { method: "POST", body: JSON.stringify({ dvr: addr || null }) }); } // test it first
   catch (e) { return toast(e.why || e.message, "err"); }
@@ -1742,6 +1750,7 @@ document.addEventListener("click", e => {
   if (e.target.id === "dvrReset") { e.preventDefault(); connectDvr(null); }
   if (e.target.id === "dvrFixBtn") connectDvr($("#dvrFix").value.trim());
 });
+document.addEventListener("keydown", e => { if (e.target.id === "dvrFix" && e.key === "Enter") connectDvr(e.target.value.trim()); });
 
 /* ---------- About ---------- */
 const REPO = "https://github.com/orangator96/channels-lineup";
@@ -1832,7 +1841,7 @@ async function refreshUpdate(fromPoll = false) {
   let st; try { st = await api("/local/update"); } catch { return; }
   S.upd = st;
   const last = st.history?.[0];
-  $("#updStatus").textContent = st.running ? "Updating…" : [last ? `Updated ${fmtTime(last.finished)}` : "", st.next ? `next ${fmtTime(st.next)}` : "auto-update off"].filter(Boolean).join(" · ");
+  $("#updStatus").textContent = st.running ? "Updating…" : [last ? `Updated ${fmtTime(last.finished)}` : "", st.next ? `next ${fmtTime(st.next)}` : st.every ? "" : "auto-update off"].filter(Boolean).join(" · ");
   renderUpdateSettings();
   // the layout changed on the server (scheduled update): reload, unless you're in the middle of something
   if (fromPoll && S.layout && st.rev > (S.layout.rev || 0) && !st.running && !$("#modalBg").classList.contains("show") && !S.dragUids && !saveTimer) reloadAfterUpdate();
@@ -1871,7 +1880,7 @@ async function updateNow() {
     const extra = (r.skipped || []).length ? ` Not saved: ${r.skipped.join("; ")}.` : "";
     note(`Update: ${r.summary}.${extra}`, r.status === "error" ? "bad" : (r.status === "skipped" || extra) ? "warn" : "");
     toast(r.status === "ok" ? `Update: ${r.summary}` : `Update ${r.status}: ${r.summary}`, r.status === "ok" ? "ok" : "err");
-  } catch (e) { toast(/→ 409/.test(e.message) ? "An update is already running" : "Update failed: " + e.message, "err"); }
+  } catch (e) { toast(e.why ? e.why : /→ 409/.test(e.message) ? "An update is already running" : "Update failed: " + e.message, "err"); }
   finally { btn.classList.remove("busy"); btn.textContent = "↻ Update Now"; refreshUpdate(); }
 }
 $("#updateBtn").addEventListener("click", updateNow);
@@ -1884,9 +1893,24 @@ $("#updEvery").addEventListener("change", async e => {
 setInterval(() => refreshUpdate(true), 30000);
 
 /* ---------- Boot ---------- */
+// First run: no DVR address from Settings, CHANNELS_DVR or the command line yet
+function showSetup(cfg) {
+  S.dvrAddr = ""; S.dvrFrom = cfg.dvrFrom; S.dvrDefault = cfg.dvrDefault; S.version = cfg.version; S.build = cfg.build || {}; S.python = cfg.python;
+  showDvrSetting();
+  $("#aboutLine").innerHTML = `Channels Lineup ${esc(versionText())} · <a href="#" id="aboutLink">About…</a>`;
+  $("#dvrDot").className = "dot"; $("#dvrStatus").textContent = "No DVR set";
+  $("#board").innerHTML = `<div class="loading setup"><h2 style="margin:0 0 10px">Welcome to Channels Lineup</h2>
+    Enter the address of your Channels DVR server: its IP or hostname, with port 8089.<br>
+    It's the address you use to open the DVR's web admin${cfg.docker ? ", or <code>host.docker.internal:8089</code> if the DVR runs on this same server" : ""}.<br><br>
+    <span style="display:inline-flex;gap:6px"><input type="text" id="dvrFix" placeholder="192.168.1.50:8089" style="width:240px" autofocus><button class="primary" id="dvrFixBtn">Connect</button></span>
+    <br><br><span class="k">You can change it later in ⚙ Settings → Channels DVR. <a href="#" data-help="getting-started">Help</a></span></div>`;
+  $("#dvrFix").focus();
+}
 async function boot() {
   clearNotes();
   try {
+    const cfg0 = await api("/local/config");
+    if (!cfg0.dvr) return showSetup(cfg0);
     await loadAll();
     const opened = adoptLayout(await api("/local/engine/open", { method: "POST", body: "{}" }));
     await refreshAnalysis();
@@ -1939,19 +1963,20 @@ the app: click **?** in the toolbar, or a **?** next to a feature.
 
 ## Getting started
 
-1. **Back up your collections** (optional):
-   `curl -s http://<dvr>:8089/dvr/collections/channels > collections-backup.json`
-2. **Open the app.** Every channel from every source starts in **Unsorted**.
-3. **Click Auto-file** at the top of the Unsorted column. A list of moves appears ("CNN → News · name matches
+1. **Open the app** and enter your Channels DVR's address: its IP or hostname with port 8089 (e.g.
+   `192.168.1.50:8089`), the same address you use for the DVR's web admin. Every channel from every source starts
+   in **Unsorted**.
+2. **Click Auto-file** at the top of the Unsorted column. A list of moves appears ("CNN → News · name matches
    CNN"), each with a switch. Switch off any you disagree with, then click **Move**.
-4. **Arrange.** Drag channels between groups and drag columns to reorder groups. Adjust the [rules](#rules) for
+3. **Arrange.** Drag channels between groups and drag columns to reorder groups. Adjust the [rules](#rules) for
    anything that keeps landing in the wrong place.
-5. **Save.** Pick a collection in the header (or create one with **New…**), check it with **Preview**, then click
-   **Save to DVR**. To try things out first, save to a new test collection.
-6. **Show the collection in Channels.** In the DVR's web admin, go to Settings → **Channel Collections** →
+4. **Save.** Pick a collection in the header (or create one with **New…**), check it with **Preview**, then click
+   **Save to DVR**. The collection's previous contents are kept, so you can go back (see
+   [Earlier versions](#earlier-versions)).
+5. **Show the collection in Channels.** In the DVR's web admin, go to Settings → **Channel Collections** →
    **Add Collection** and add it. A collection only appears in the Channels apps once it's added there; see
    [Showing collections in Channels](#showing-collections-in-channels).
-7. **Leave it running.** New channels are filed and saved automatically and flagged for review
+6. **Leave it running.** New channels are filed and saved automatically and flagged for review
    (**Status ▾ → Needs review**).
 
 ## The screen
@@ -2214,8 +2239,11 @@ last and next update. A page left open reloads itself when an update changes som
 
 ## Troubleshooting
 
-- **"Can't reach DVR":** enter the address on that screen or in ⚙ Settings → Channels DVR. In Docker, use the
-  DVR's LAN IP, not `localhost`.
+- **"Can't reach DVR" / "No Channels DVR answered":** the message says what the address resolves to from the
+  app's server and what happened with each address. Enter a different address on that screen or in ⚙ Settings →
+  Channels DVR. In Docker, use the DVR's LAN IP rather than `localhost`, or `host.docker.internal:8089` if the DVR
+  runs on the same server. A message about IPv6 means the name resolves to an IPv6 address the container can't
+  use: enter the DVR's IPv4 address instead.
 - **"The Channels DVR … isn't set up yet":** open the DVR in a browser and sign in to your Channels account.
 - **"Couldn't load channels from …":** that source's channels keep their places and updates wait until it loads.
   Try **Reload channels** in the connection panel.
@@ -2378,6 +2406,42 @@ def m3u_for_device(dvr, device_id):
     except Exception as e:
         notes.append(f"DVR export: {e}")
     return [], None, notes
+
+
+def reach_detail(url):
+    """Why the DVR can't be reached, seen from this server: what its name resolves to here (in Docker that can
+    differ from your computer) and what happened with each address. "" if that can't be worked out."""
+    try:
+        parts = urllib.parse.urlsplit(url)
+        host, port = parts.hostname or "", parts.port or (443 if parts.scheme == "https" else 80)
+        try:
+            infos = socket.getaddrinfo(host, port, type=socket.SOCK_STREAM)
+        except socket.gaierror as e:
+            return f"This server can't look up the name {host} ({e.strerror}). Try the DVR's IP address instead."
+        seen, res = [], []
+        for fam, _, _, _, sa in infos:
+            if sa[0] in seen:
+                continue
+            seen.append(sa[0])
+            try:
+                with socket.socket(fam, socket.SOCK_STREAM) as so:
+                    so.settimeout(3)
+                    so.connect(sa)
+                res.append(f"{sa[0]} accepts connections")
+            except socket.timeout:
+                res.append(f"{sa[0]} doesn't answer")
+            except OSError as e:
+                res.append(f"{sa[0]}: {(e.strerror or str(e)).lower()}")
+        out = ("From this server, " + "; ".join(res)) if host in seen else f"From this server, {host} is " + "; ".join(res)
+        if any(":" in a for a in seen) and any(":" in r.split(": ")[0] and ("unreachable" in r or "not supported" in r) for r in res):
+            out += ". IPv6 doesn't work here, so use the DVR's IPv4 address"
+        return out + "."
+    except Exception:
+        return ""
+
+
+def bareaddr(url):
+    return re.sub(r"^https?://", "", url or "")
 
 
 def normalise_dvr(addr: str) -> str:
@@ -3820,10 +3884,12 @@ class Scheduler:
     def status(self):
         st, (every, src) = read_state(), self.every()
         lay = read_layout() or {}
-        return {"every": every, "everyFrom": src, "next": self.next_at(), "running": self.running,
+        return {"every": every, "everyFrom": src, "next": self.next_at() if self.dvr else None, "running": self.running,
                 "history": (st.get("history") or [])[:20], "now": time.time(), "rev": lay.get("rev") or 0}
 
     def run(self, trigger):
+        if not self.dvr:
+            return {"status": "skipped", "summary": "No Channels DVR set yet.", "trigger": trigger}
         if not _run_lock.acquire(blocking=False):
             return None
         self.running = {"trigger": trigger, "started": time.time()}
@@ -3847,7 +3913,7 @@ class Scheduler:
         while True:
             time.sleep(15)
             n = self.next_at()
-            if n and time.time() >= n:
+            if n and self.dvr and time.time() >= n:  # nothing to do until a DVR is set
                 self.run("schedule")
 
     def start(self):
@@ -4204,6 +4270,8 @@ def diagnostics(dvr):
     out = [f"Channels Lineup {APP_VERSION}{' · ' + str(b['ref']) if b['ref'] else ''}{' @ ' + b['commit'][:7] if b['commit'] else ''} ({b['from']}) · Python {platform.python_version()} · {platform.system()} {platform.machine()}"
            f"{' · Docker' if os.path.exists('/.dockerenv') else ''}"]
     try:
+        if not dvr:
+            raise DvrNotSetUp("no Channels DVR set yet")
         snap = current_snapshot(dvr)
         lay = read_layout() or {}
         lu = Lineup(snap, json.loads(json.dumps(lay)) if lay.get("groups") else None).attach()
@@ -4234,7 +4302,7 @@ def diagnostics(dvr):
         if Handler.img_error:
             out.append(f"Logo problem: {str(Handler.img_error)[:200]}")
     except Exception as e:
-        out.append(f"(couldn't read the DVR: {type(e).__name__}: {e})")
+        out.append(f"({e})" if not dvr else f"(couldn't read the DVR: {type(e).__name__}: {e})")
     sch = Handler.scheduler.status() if getattr(Handler, "scheduler", None) else {}
     out.append(f"Automatic updates: {'every %d min' % sch['every'] if sch.get('every') else 'off'} ({sch.get('everyFrom')})")
     for r in (sch.get("history") or [])[:8]:
@@ -4244,7 +4312,9 @@ def diagnostics(dvr):
 
 
 class Handler(BaseHTTPRequestHandler):
-    dvr = "http://localhost:8089"
+    dvr = ""  # empty until an address is set (Settings, CHANNELS_DVR or the command line)
+    dvr_default = ""
+    dvr_default_from = ""
     img_error = ""
     server_version = "ChannelsLineup/1.0"
 
@@ -4409,16 +4479,24 @@ class Handler(BaseHTTPRequestHandler):
         if path == "/local/config" and method == "GET":
             return self._send(200, json.dumps({"dvr": self.dvr, "imgError": Handler.img_error, "version": APP_VERSION, "build": build_info(),
                                             "dvrFrom": "app" if read_state().get("dvr") else Handler.dvr_default_from, "dvrDefault": Handler.dvr_default, "dvrDefaultFrom": Handler.dvr_default_from,
-                                            "python": sys.version.split()[0]}))
+                                            "python": sys.version.split()[0], "docker": os.path.exists("/.dockerenv")}))
         if path == "/local/dvr" and method in ("POST", "PUT"):  # Settings → Channels DVR: {dvr} (null = back to the default)
             body = json.loads(self._body() or b"{}") or {}
-            want = body.get("dvr")
+            want = (body.get("dvr") or "").strip() or None
+            if not want and not Handler.dvr_default:
+                return self._send(400, json.dumps({"error": "Enter your Channels DVR's address, e.g. 192.168.1.50:8089."}))
             try:
                 addr = normalise_dvr(want) if want else Handler.dvr_default
                 with _urlopen(addr + "/devices", 6) as r:
                     n = len(json.load(r))
+            except DvrNotSetUp as e:
+                return self._send(502, json.dumps({"error": str(e)[0].upper() + str(e)[1:]}))
             except Exception as e:
-                return self._send(502, json.dumps({"error": f"No Channels DVR answered at {want or Handler.dvr_default}: {e}"}))
+                why = getattr(e, "reason", None) or e
+                detail = reach_detail(addr) if isinstance(e, (urllib.error.URLError, OSError)) and not isinstance(e, urllib.error.HTTPError) else ""
+                msg = f"No Channels DVR answered at {bareaddr(addr)}. " + (detail or str(why))
+                print(f"{msg} ({type(e).__name__}: {why})", file=sys.stderr, flush=True)
+                return self._send(502, json.dumps({"error": msg}))
             if method == "PUT":  # connect: remember it and switch everything over
                 st = read_state()
                 if want:
@@ -4429,7 +4507,12 @@ class Handler(BaseHTTPRequestHandler):
                 Handler.dvr = Handler.scheduler.dvr = addr
                 _snapshot["snap"] = None
                 _guide_cache["at"] = 0
+            if method == "PUT":
+                print(f"Connected to Channels DVR at {addr} ({n} source{'s' if n != 1 else ''}), set in the app.", flush=True)
             return self._send(200, json.dumps({"ok": True, "dvr": addr, "sources": n}))
+        if not Handler.dvr and (path.startswith(("/local/engine/",) + PROXY_PREFIXES) or path == "/settings"
+                                or (path == "/local/update" and method == "POST")):
+            return self._send(409, json.dumps({"error": "No Channels DVR set yet. Enter its address to get started.", "needsDvr": True}))
         if path == "/local/diagnostics" and method == "GET":
             return self._send(200, diagnostics(self.dvr), "text/plain; charset=utf-8")
         if path == "/local/layout":
@@ -4529,7 +4612,9 @@ class Handler(BaseHTTPRequestHandler):
             self._send(502, json.dumps({"error": str(e)[0].upper() + str(e)[1:]}))
         except (urllib.error.URLError, TimeoutError, OSError) as e:
             why = getattr(e, "reason", None) or e
-            self._send(502, json.dumps({"error": f"Couldn't reach the Channels DVR at {self.dvr}: {why}"}))
+            detail = reach_detail(self.dvr) if Handler.dvr else ""
+            print(f"Couldn't reach the Channels DVR at {bareaddr(self.dvr)} ({self.command} {self.path.split('?')[0]}): {why}. {detail}", file=sys.stderr, flush=True)
+            self._send(502, json.dumps({"error": f"Couldn't reach the Channels DVR at {bareaddr(self.dvr)}. " + (detail or str(why))}))
         except Exception as e:
             import traceback
             traceback.print_exc()
@@ -4551,31 +4636,32 @@ class Handler(BaseHTTPRequestHandler):
 def main():
     ap = argparse.ArgumentParser(description="Channels Lineup: group and order Channels DVR channels into channel collections.")
     ap.add_argument("dvr", nargs="?", default=None,
-                    help="Channels DVR address, e.g. 192.168.1.50 or 192.168.1.50:8089 (default: $CHANNELS_DVR or localhost:8089; "
-                         "an address chosen in the app's Settings wins)")
+                    help="Channels DVR address, e.g. 192.168.1.50 or 192.168.1.50:8089 (default: $CHANNELS_DVR; if neither is "
+                         "given, the page asks for it. An address chosen in the app's Settings wins)")
     ap.add_argument("--port", type=int, default=int(env("PORT") or "8189"), help="Port for this page (default 8189)")
     ap.add_argument("--host", default=env("HOST") or "127.0.0.1",
                     help="Interface to listen on (default 127.0.0.1; use 0.0.0.0 to open from other devices, e.g. in Docker)")
     ap.add_argument("--no-browser", action="store_true", default=bool(env("NO_BROWSER")),
                     help="Don't open a browser automatically")
     a = ap.parse_args()
-    a.dvr_given = a.dvr is not None
-    if a.dvr is None:
-        a.dvr = os.environ.get("CHANNELS_DVR") or "localhost:8089"
-
-    Handler.dvr_default = normalise_dvr(a.dvr)
-    Handler.dvr_default_from = "command line" if a.dvr_given else "CHANNELS_DVR" if os.environ.get("CHANNELS_DVR") else "default"
+    given = (a.dvr or "").strip()
+    from_env = (os.environ.get("CHANNELS_DVR") or "").strip()
+    Handler.dvr_default = normalise_dvr(given or from_env) if (given or from_env) else ""
+    Handler.dvr_default_from = "command line" if given else "CHANNELS_DVR" if from_env else ""
     saved = read_state().get("dvr")  # chosen in the app (Settings → Channels DVR): wins over the above
     Handler.dvr = normalise_dvr(saved) if saved else Handler.dvr_default
     Handler.scheduler = Scheduler(Handler.dvr)
-    try:
-        with _urlopen(Handler.dvr + "/devices", 5) as r:
-            n = len(json.load(r))
-        print(f"Connected to Channels DVR at {Handler.dvr} ({n} source{'s' if n != 1 else ''})"
-              f"{' (address set in the app)' if saved else ''}.", flush=True)
-    except Exception as e:
-        print(f"Warning: couldn't reach Channels DVR at {Handler.dvr} ({e}).", file=sys.stderr)
-        print("The page will still start; check the address if channels don't load.", file=sys.stderr)
+    if not Handler.dvr:
+        print("No Channels DVR set yet: open the page and enter its address.", flush=True)
+    else:
+        try:
+            with _urlopen(Handler.dvr + "/devices", 5) as r:
+                n = len(json.load(r))
+            print(f"Connected to Channels DVR at {Handler.dvr} ({n} source{'s' if n != 1 else ''})"
+                  f"{' (address set in the app)' if saved else ''}.", flush=True)
+        except Exception as e:
+            print(f"Warning: couldn't reach Channels DVR at {Handler.dvr} ({e}).", file=sys.stderr)
+            print("The page will still start; check the address in the app's Settings if channels don't load.", file=sys.stderr)
 
     srv = ThreadingHTTPServer((a.host, a.port), Handler)
     Handler.scheduler.start()

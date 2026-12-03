@@ -1331,10 +1331,12 @@ class Scheduler:
     def status(self):
         st, (every, src) = read_state(), self.every()
         lay = read_layout() or {}
-        return {"every": every, "everyFrom": src, "next": self.next_at(), "running": self.running,
+        return {"every": every, "everyFrom": src, "next": self.next_at() if self.dvr else None, "running": self.running,
                 "history": (st.get("history") or [])[:20], "now": time.time(), "rev": lay.get("rev") or 0}
 
     def run(self, trigger):
+        if not self.dvr:
+            return {"status": "skipped", "summary": "No Channels DVR set yet.", "trigger": trigger}
         if not _run_lock.acquire(blocking=False):
             return None
         self.running = {"trigger": trigger, "started": time.time()}
@@ -1358,7 +1360,7 @@ class Scheduler:
         while True:
             time.sleep(15)
             n = self.next_at()
-            if n and time.time() >= n:
+            if n and self.dvr and time.time() >= n:  # nothing to do until a DVR is set
                 self.run("schedule")
 
     def start(self):

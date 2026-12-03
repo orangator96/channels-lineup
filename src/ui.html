@@ -4,6 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Channels Lineup</title>
+<link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='14' fill='%23171a21'/%3E%3Crect x='10' y='12' width='8' height='8' rx='2' fill='%235b8cff'/%3E%3Crect x='22' y='12' width='32' height='8' rx='3' fill='%235b8cff'/%3E%3Crect x='10' y='28' width='8' height='8' rx='2' fill='%233ecf8e'/%3E%3Crect x='22' y='28' width='24' height='8' rx='3' fill='%233ecf8e'/%3E%3Crect x='10' y='44' width='8' height='8' rx='2' fill='%23f5a524'/%3E%3Crect x='22' y='44' width='28' height='8' rx='3' fill='%23f5a524'/%3E%3C/svg%3E">
 <style>
 :root{
   --bg:#0f1115; --panel:#171a21; --panel2:#1e222b; --line:#2a2f3a; --text:#e6e8ee; --dim:#8b93a5;
@@ -228,6 +229,8 @@ input[type=checkbox]:focus-visible{outline:2px solid var(--accent);outline-offse
 .toast.err{border-color:var(--bad);color:#ffd0d0}
 .toast.ok{border-color:var(--ok)}
 .loading{padding:40px;color:var(--dim);text-align:center}
+.loading.setup{flex:1;max-width:640px;margin:40px auto;padding:28px 32px;border:1px solid var(--line);border-radius:10px;background:var(--panel);color:var(--text)}
+.loading.setup .k{color:var(--dim)}
 kbd{font-size:11px;background:var(--panel2);border:1px solid var(--line);border-radius:4px;padding:0 4px}
 </style>
 </head>
@@ -265,8 +268,8 @@ kbd{font-size:11px;background:var(--panel2);border:1px solid var(--line);border-
     </div>
     <div class="tgroup">
       <button id="settingsBtn" title="Settings">⚙</button>
-      <button id="helpBtn" title="Help: the User Guide">?</button>
       <button class="ghost" id="moreBtn" title="More tools">•••</button>
+      <button id="helpBtn" title="Help: the User Guide">?</button>
     </div>
   </div>
   <div class="filterbar" id="filterBar" style="display:none"><span id="filterText"></span><span id="filterActions" style="display:inline-flex;gap:8px"></span></div>
@@ -1553,7 +1556,7 @@ const TOOL_ITEMS = () => [
 ];
 const tool = prefix => TOOL_ITEMS().find(it => it !== "-" && it.label.startsWith(prefix));
 const MORE_KEEP = ["Re-file every channel", "Auto-group unsorted using M3U", "Sort every group by", "Remove empty groups", "Remove missing channels"];
-$("#moreBtn").addEventListener("click", e => openMenu(MORE_KEEP.map(tool).filter(Boolean), e.currentTarget));
+$("#moreBtn").addEventListener("click", e => openMenu([...MORE_KEEP.map(tool).filter(Boolean), "-", tool("About Channels Lineup")].filter(Boolean), e.currentTarget));
 $("#managedBtn").addEventListener("click", () => tool("Managed collections").run());
 
 $("#reloadBtn").addEventListener("click", () => { $("#dataPanel").classList.remove("show"); boot(); });
@@ -1670,10 +1673,13 @@ window.addEventListener("beforeunload", e => { if (S.dirty) { e.preventDefault()
 const bareAddr = a => String(a || "").replace(/^https?:\/\//, "");
 function showDvrSetting() {
   if (document.activeElement !== $("#dvrAddr")) $("#dvrAddr").value = bareAddr(S.dvrAddr);
-  $("#dvrInfo").innerHTML = S.dvrFrom === "app" ? `Set here. <a href="#" id="dvrReset">Use ${esc(bareAddr(S.dvrDefault))} instead</a> (from ${({ "command line": "the command line", CHANNELS_DVR: "CHANNELS_DVR", default: "the default" })[S.dvrDefaultFrom] || "the command line or CHANNELS_DVR"}).`
-    : `From ${S.dvrFrom === "default" ? "the default" : S.dvrFrom === "CHANNELS_DVR" ? "the CHANNELS_DVR setting" : "the command line"}; an address entered here takes priority.`;
+  $("#dvrInfo").innerHTML = S.dvrFrom === "app" && !S.dvrDefault ? "Set here."
+    : !S.dvrAddr ? "Not set yet."
+    : S.dvrFrom === "app" ? `Set here. <a href="#" id="dvrReset">Use ${esc(bareAddr(S.dvrDefault))} instead</a> (from ${({ "command line": "the command line", CHANNELS_DVR: "CHANNELS_DVR", default: "the default" })[S.dvrDefaultFrom] || "the command line or CHANNELS_DVR"}).`
+    : `From ${S.dvrFrom === "CHANNELS_DVR" ? "the CHANNELS_DVR setting" : "the command line"}; an address entered here takes priority.`;
 }
 async function connectDvr(addr) {
+  if (!addr && !S.dvrDefault) return toast("Enter your Channels DVR's address, e.g. 192.168.1.50:8089", "err");
   let r;
   try { r = await api("/local/dvr", { method: "POST", body: JSON.stringify({ dvr: addr || null }) }); } // test it first
   catch (e) { return toast(e.why || e.message, "err"); }
@@ -1695,6 +1701,7 @@ document.addEventListener("click", e => {
   if (e.target.id === "dvrReset") { e.preventDefault(); connectDvr(null); }
   if (e.target.id === "dvrFixBtn") connectDvr($("#dvrFix").value.trim());
 });
+document.addEventListener("keydown", e => { if (e.target.id === "dvrFix" && e.key === "Enter") connectDvr(e.target.value.trim()); });
 
 /* ---------- About ---------- */
 const REPO = "https://github.com/orangator96/channels-lineup";
@@ -1785,7 +1792,7 @@ async function refreshUpdate(fromPoll = false) {
   let st; try { st = await api("/local/update"); } catch { return; }
   S.upd = st;
   const last = st.history?.[0];
-  $("#updStatus").textContent = st.running ? "Updating…" : [last ? `Updated ${fmtTime(last.finished)}` : "", st.next ? `next ${fmtTime(st.next)}` : "auto-update off"].filter(Boolean).join(" · ");
+  $("#updStatus").textContent = st.running ? "Updating…" : [last ? `Updated ${fmtTime(last.finished)}` : "", st.next ? `next ${fmtTime(st.next)}` : st.every ? "" : "auto-update off"].filter(Boolean).join(" · ");
   renderUpdateSettings();
   // the layout changed on the server (scheduled update): reload, unless you're in the middle of something
   if (fromPoll && S.layout && st.rev > (S.layout.rev || 0) && !st.running && !$("#modalBg").classList.contains("show") && !S.dragUids && !saveTimer) reloadAfterUpdate();
@@ -1824,7 +1831,7 @@ async function updateNow() {
     const extra = (r.skipped || []).length ? ` Not saved: ${r.skipped.join("; ")}.` : "";
     note(`Update: ${r.summary}.${extra}`, r.status === "error" ? "bad" : (r.status === "skipped" || extra) ? "warn" : "");
     toast(r.status === "ok" ? `Update: ${r.summary}` : `Update ${r.status}: ${r.summary}`, r.status === "ok" ? "ok" : "err");
-  } catch (e) { toast(/→ 409/.test(e.message) ? "An update is already running" : "Update failed: " + e.message, "err"); }
+  } catch (e) { toast(e.why ? e.why : /→ 409/.test(e.message) ? "An update is already running" : "Update failed: " + e.message, "err"); }
   finally { btn.classList.remove("busy"); btn.textContent = "↻ Update Now"; refreshUpdate(); }
 }
 $("#updateBtn").addEventListener("click", updateNow);
@@ -1837,9 +1844,24 @@ $("#updEvery").addEventListener("change", async e => {
 setInterval(() => refreshUpdate(true), 30000);
 
 /* ---------- Boot ---------- */
+// First run: no DVR address from Settings, CHANNELS_DVR or the command line yet
+function showSetup(cfg) {
+  S.dvrAddr = ""; S.dvrFrom = cfg.dvrFrom; S.dvrDefault = cfg.dvrDefault; S.version = cfg.version; S.build = cfg.build || {}; S.python = cfg.python;
+  showDvrSetting();
+  $("#aboutLine").innerHTML = `Channels Lineup ${esc(versionText())} · <a href="#" id="aboutLink">About…</a>`;
+  $("#dvrDot").className = "dot"; $("#dvrStatus").textContent = "No DVR set";
+  $("#board").innerHTML = `<div class="loading setup"><h2 style="margin:0 0 10px">Welcome to Channels Lineup</h2>
+    Enter the address of your Channels DVR server: its IP or hostname, with port 8089.<br>
+    It's the address you use to open the DVR's web admin${cfg.docker ? ", or <code>host.docker.internal:8089</code> if the DVR runs on this same server" : ""}.<br><br>
+    <span style="display:inline-flex;gap:6px"><input type="text" id="dvrFix" placeholder="192.168.1.50:8089" style="width:240px" autofocus><button class="primary" id="dvrFixBtn">Connect</button></span>
+    <br><br><span class="k">You can change it later in ⚙ Settings → Channels DVR. <a href="#" data-help="getting-started">Help</a></span></div>`;
+  $("#dvrFix").focus();
+}
 async function boot() {
   clearNotes();
   try {
+    const cfg0 = await api("/local/config");
+    if (!cfg0.dvr) return showSetup(cfg0);
     await loadAll();
     const opened = adoptLayout(await api("/local/engine/open", { method: "POST", body: "{}" }));
     await refreshAnalysis();

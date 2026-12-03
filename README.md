@@ -50,28 +50,28 @@ services:
     restart: unless-stopped
     ports:
       - "8189:8189"
-    environment:
-      CHANNELS_DVR: "192.168.1.50:8089"   # ← your Channels DVR (optional: can be set in the app)
-      # UPDATE_EVERY: "1h"                # 30m, 1h, 6h, 1d or off (can be set in the app)
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
     volumes:
       - channels-lineup-data:/data
 volumes:
   channels-lineup-data:
 ```
 
-Open `http://<server-ip>:8189`, then follow [Getting started](docs/USER_GUIDE.md#getting-started).
+Open `http://<server-ip>:8189`, enter your Channels DVR's address (e.g. `192.168.1.50:8089`), then follow
+[Getting started](docs/USER_GUIDE.md#getting-started).
 Collections the app creates appear in the Channels apps once you add them in the DVR's Settings →
 **Channel Collections** → **Add Collection**.
 
-- `CHANNELS_DVR` is the DVR's IP or hostname with port `8089`. If the DVR runs in Docker on the same server,
-  `172.17.0.1:8089` usually works.
+- The DVR address is its IP or hostname with port `8089`. If the DVR runs on the same server as this stack,
+  use `host.docker.internal:8089` (that's what the `extra_hosts` line is for).
 - To use another port, change the left number of `ports:`, e.g. `"8190:8189"`.
 
 ## Install with Docker
 
 ```bash
 docker run -d --name channels-lineup --restart unless-stopped \
-  -p 8189:8189 -e CHANNELS_DVR=192.168.1.50:8089 \
+  -p 8189:8189 --add-host host.docker.internal:host-gateway \
   -v channels-lineup-data:/data \
   ghcr.io/orangator96/channels-lineup:latest
 ```
@@ -83,20 +83,21 @@ Or download [`docker-compose.yml`](docker-compose.yml) and run `docker compose u
 Needs Python 3.8 or newer, nothing else:
 
 ```bash
-python3 channels_lineup.py 192.168.1.50:8089
+python3 channels_lineup.py
 ```
 
-A browser opens at `http://localhost:8189`. Your groups are saved in `channels_layout.json` next to the script.
+A browser opens at `http://localhost:8189` and asks for the DVR's address (or pass it: `python3 channels_lineup.py 192.168.1.50:8089`). Your groups are saved in `channels_layout.json` next to the script.
 Options: `--port 8190`, `--host 0.0.0.0` (allow other computers to open it), `--no-browser`. Automatic updates run
 while the script is running.
 
 ## Settings
 
-Nothing has to be set in the stack; the DVR address can be entered in the app. Both of these are optional:
+Nothing has to be set in the stack: the app asks for the DVR address the first time you open it. To set things
+up front instead, add an `environment:` section with either of these:
 
 | Variable | Meaning |
 |---|---|
-| `CHANNELS_DVR` | The Channels DVR, e.g. `192.168.1.50:8089`. ⚙ Settings → Channels DVR overrides it |
+| `CHANNELS_DVR` | The Channels DVR, e.g. `192.168.1.50:8089`, so the app doesn't ask. ⚙ Settings → Channels DVR overrides it |
 | `UPDATE_EVERY` | Starting schedule for automatic updates: `30m`, `1h` (default), `6h`, `1d` or `off`. ⚙ Settings → Automatic Updates overrides it |
 
 Everything is stored in the `channels-lineup-data` volume:
@@ -121,8 +122,9 @@ the DVR). Requests from other websites are refused. Don't expose the port to the
 
 ## Troubleshooting
 
-- **"Can't reach DVR":** check that `http://<dvr>:8089/devices` opens from the server. In Docker, use the DVR's LAN
-  IP rather than `localhost`.
+- **"Can't reach DVR":** the message says what the address resolves to inside the container and what happened
+  with each address. Use the DVR's LAN IP rather than `localhost`, or `host.docker.internal:8089` if the DVR runs
+  on the same server. If it mentions IPv6, enter the DVR's IPv4 address.
 - **"The Channels DVR … isn't set up yet":** open the DVR in a browser and sign in to your Channels account.
 
 For everything else, see [Troubleshooting](docs/USER_GUIDE.md#troubleshooting) in the User Guide. To report a

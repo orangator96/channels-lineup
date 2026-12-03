@@ -12,6 +12,8 @@
   sources kept current in their own group.
 - Automatic updates on a schedule (hourly by default) and **Update Now**.
 - Backups: earlier versions of each collection the app overwrites, with restore.
+- The DVR address is entered in the app the first time it opens (or set with `CHANNELS_DVR`); no built-in default. When it can't be reached, the message says what the address resolves to from the
+  app's server and what happened with each address.
 - In-app User Guide, About box with the running version, diagnostics for bug reports.
 - DVR address settable in the app.
 - Docker image for amd64 and arm64; Python 3.8+ with no other dependencies.

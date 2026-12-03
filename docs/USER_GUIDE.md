@@ -5,19 +5,20 @@ the app: click **?** in the toolbar, or a **?** next to a feature.
 
 ## Getting started
 
-1. **Back up your collections** (optional):
-   `curl -s http://<dvr>:8089/dvr/collections/channels > collections-backup.json`
-2. **Open the app.** Every channel from every source starts in **Unsorted**.
-3. **Click Auto-file** at the top of the Unsorted column. A list of moves appears ("CNN → News · name matches
+1. **Open the app** and enter your Channels DVR's address: its IP or hostname with port 8089 (e.g.
+   `192.168.1.50:8089`), the same address you use for the DVR's web admin. Every channel from every source starts
+   in **Unsorted**.
+2. **Click Auto-file** at the top of the Unsorted column. A list of moves appears ("CNN → News · name matches
    CNN"), each with a switch. Switch off any you disagree with, then click **Move**.
-4. **Arrange.** Drag channels between groups and drag columns to reorder groups. Adjust the [rules](#rules) for
+3. **Arrange.** Drag channels between groups and drag columns to reorder groups. Adjust the [rules](#rules) for
    anything that keeps landing in the wrong place.
-5. **Save.** Pick a collection in the header (or create one with **New…**), check it with **Preview**, then click
-   **Save to DVR**. To try things out first, save to a new test collection.
-6. **Show the collection in Channels.** In the DVR's web admin, go to Settings → **Channel Collections** →
+4. **Save.** Pick a collection in the header (or create one with **New…**), check it with **Preview**, then click
+   **Save to DVR**. The collection's previous contents are kept, so you can go back (see
+   [Earlier versions](#earlier-versions)).
+5. **Show the collection in Channels.** In the DVR's web admin, go to Settings → **Channel Collections** →
    **Add Collection** and add it. A collection only appears in the Channels apps once it's added there; see
    [Showing collections in Channels](#showing-collections-in-channels).
-7. **Leave it running.** New channels are filed and saved automatically and flagged for review
+6. **Leave it running.** New channels are filed and saved automatically and flagged for review
    (**Status ▾ → Needs review**).
 
 ## The screen
@@ -280,8 +281,11 @@ last and next update. A page left open reloads itself when an update changes som
 
 ## Troubleshooting
 
-- **"Can't reach DVR":** enter the address on that screen or in ⚙ Settings → Channels DVR. In Docker, use the
-  DVR's LAN IP, not `localhost`.
+- **"Can't reach DVR" / "No Channels DVR answered":** the message says what the address resolves to from the
+  app's server and what happened with each address. Enter a different address on that screen or in ⚙ Settings →
+  Channels DVR. In Docker, use the DVR's LAN IP rather than `localhost`, or `host.docker.internal:8089` if the DVR
+  runs on the same server. A message about IPv6 means the name resolves to an IPv6 address the container can't
+  use: enter the DVR's IPv4 address instead.
 - **"The Channels DVR … isn't set up yet":** open the DVR in a browser and sign in to your Channels account.
 - **"Couldn't load channels from …":** that source's channels keep their places and updates wait until it loads.
   Try **Reload channels** in the connection panel.

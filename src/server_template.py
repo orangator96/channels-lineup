@@ -9,7 +9,8 @@ that show up later.
 Usage:
     python3 channels_lineup.py [DVR_ADDRESS] [--port 8189]
 
-    DVR_ADDRESS  defaults to localhost:8089, e.g. 192.168.1.50:8089 or http://dvr.local:8089
+    DVR_ADDRESS  e.g. 192.168.1.50:8089 or http://dvr.local:8089. Optional: without it (or
+                 CHANNELS_DVR), the page asks for the address the first time you open it.
 
 Then open http://localhost:8189. Only the Python 3 standard library is needed.
 See README.md for Docker, settings and how the scheduled update works.
@@ -19,6 +20,7 @@ import hashlib
 import json
 import os
 import re
+import socket
 import sys
 import threading
 import time
@@ -199,6 +201,42 @@ def m3u_for_device(dvr, device_id):
     return [], None, notes
 
 
+def reach_detail(url):
+    """Why the DVR can't be reached, seen from this server: what its name resolves to here (in Docker that can
+    differ from your computer) and what happened with each address. "" if that can't be worked out."""
+    try:
+        parts = urllib.parse.urlsplit(url)
+        host, port = parts.hostname or "", parts.port or (443 if parts.scheme == "https" else 80)
+        try:
+            infos = socket.getaddrinfo(host, port, type=socket.SOCK_STREAM)
+        except socket.gaierror as e:
+            return f"This server can't look up the name {host} ({e.strerror}). Try the DVR's IP address instead."
+        seen, res = [], []
+        for fam, _, _, _, sa in infos:
+            if sa[0] in seen:
+                continue
+            seen.append(sa[0])
+            try:
+                with socket.socket(fam, socket.SOCK_STREAM) as so:
+                    so.settimeout(3)
+                    so.connect(sa)
+                res.append(f"{sa[0]} accepts connections")
+            except socket.timeout:
+                res.append(f"{sa[0]} doesn't answer")
+            except OSError as e:
+                res.append(f"{sa[0]}: {(e.strerror or str(e)).lower()}")
+        out = ("From this server, " + "; ".join(res)) if host in seen else f"From this server, {host} is " + "; ".join(res)
+        if any(":" in a for a in seen) and any(":" in r.split(": ")[0] and ("unreachable" in r or "not supported" in r) for r in res):
+            out += ". IPv6 doesn't work here, so use the DVR's IPv4 address"
+        return out + "."
+    except Exception:
+        return ""
+
+
+def bareaddr(url):
+    return re.sub(r"^https?://", "", url or "")
+
+
 def normalise_dvr(addr: str) -> str:
     addr = addr.strip().rstrip("/")
     if not addr.startswith(("http://", "https://")):
@@ -340,6 +378,8 @@ def diagnostics(dvr):
     out = [f"Channels Lineup {APP_VERSION}{' · ' + str(b['ref']) if b['ref'] else ''}{' @ ' + b['commit'][:7] if b['commit'] else ''} ({b['from']}) · Python {platform.python_version()} · {platform.system()} {platform.machine()}"
            f"{' · Docker' if os.path.exists('/.dockerenv') else ''}"]
     try:
+        if not dvr:
+            raise DvrNotSetUp("no Channels DVR set yet")
         snap = current_snapshot(dvr)
         lay = read_layout() or {}
         lu = Lineup(snap, json.loads(json.dumps(lay)) if lay.get("groups") else None).attach()
@@ -370,7 +410,7 @@ def diagnostics(dvr):
         if Handler.img_error:
             out.append(f"Logo problem: {str(Handler.img_error)[:200]}")
     except Exception as e:
-        out.append(f"(couldn't read the DVR: {type(e).__name__}: {e})")
+        out.append(f"({e})" if not dvr else f"(couldn't read the DVR: {type(e).__name__}: {e})")
     sch = Handler.scheduler.status() if getattr(Handler, "scheduler", None) else {}
     out.append(f"Automatic updates: {'every %d min' % sch['every'] if sch.get('every') else 'off'} ({sch.get('everyFrom')})")
     for r in (sch.get("history") or [])[:8]:
@@ -380,7 +420,9 @@ def diagnostics(dvr):
 
 
 class Handler(BaseHTTPRequestHandler):
-    dvr = "http://localhost:8089"
+    dvr = ""  # empty until an address is set (Settings, CHANNELS_DVR or the command line)
+    dvr_default = ""
+    dvr_default_from = ""
     img_error = ""
     server_version = "ChannelsLineup/1.0"
 
@@ -545,16 +587,24 @@ class Handler(BaseHTTPRequestHandler):
         if path == "/local/config" and method == "GET":
             return self._send(200, json.dumps({"dvr": self.dvr, "imgError": Handler.img_error, "version": APP_VERSION, "build": build_info(),
                                             "dvrFrom": "app" if read_state().get("dvr") else Handler.dvr_default_from, "dvrDefault": Handler.dvr_default, "dvrDefaultFrom": Handler.dvr_default_from,
-                                            "python": sys.version.split()[0]}))
+                                            "python": sys.version.split()[0], "docker": os.path.exists("/.dockerenv")}))
         if path == "/local/dvr" and method in ("POST", "PUT"):  # Settings → Channels DVR: {dvr} (null = back to the default)
             body = json.loads(self._body() or b"{}") or {}
-            want = body.get("dvr")
+            want = (body.get("dvr") or "").strip() or None
+            if not want and not Handler.dvr_default:
+                return self._send(400, json.dumps({"error": "Enter your Channels DVR's address, e.g. 192.168.1.50:8089."}))
             try:
                 addr = normalise_dvr(want) if want else Handler.dvr_default
                 with _urlopen(addr + "/devices", 6) as r:
                     n = len(json.load(r))
+            except DvrNotSetUp as e:
+                return self._send(502, json.dumps({"error": str(e)[0].upper() + str(e)[1:]}))
             except Exception as e:
-                return self._send(502, json.dumps({"error": f"No Channels DVR answered at {want or Handler.dvr_default}: {e}"}))
+                why = getattr(e, "reason", None) or e
+                detail = reach_detail(addr) if isinstance(e, (urllib.error.URLError, OSError)) and not isinstance(e, urllib.error.HTTPError) else ""
+                msg = f"No Channels DVR answered at {bareaddr(addr)}. " + (detail or str(why))
+                print(f"{msg} ({type(e).__name__}: {why})", file=sys.stderr, flush=True)
+                return self._send(502, json.dumps({"error": msg}))
             if method == "PUT":  # connect: remember it and switch everything over
                 st = read_state()
                 if want:
@@ -565,7 +615,12 @@ class Handler(BaseHTTPRequestHandler):
                 Handler.dvr = Handler.scheduler.dvr = addr
                 _snapshot["snap"] = None
                 _guide_cache["at"] = 0
+            if method == "PUT":
+                print(f"Connected to Channels DVR at {addr} ({n} source{'s' if n != 1 else ''}), set in the app.", flush=True)
             return self._send(200, json.dumps({"ok": True, "dvr": addr, "sources": n}))
+        if not Handler.dvr and (path.startswith(("/local/engine/",) + PROXY_PREFIXES) or path == "/settings"
+                                or (path == "/local/update" and method == "POST")):
+            return self._send(409, json.dumps({"error": "No Channels DVR set yet. Enter its address to get started.", "needsDvr": True}))
         if path == "/local/diagnostics" and method == "GET":
             return self._send(200, diagnostics(self.dvr), "text/plain; charset=utf-8")
         if path == "/local/layout":
@@ -665,7 +720,9 @@ class Handler(BaseHTTPRequestHandler):
             self._send(502, json.dumps({"error": str(e)[0].upper() + str(e)[1:]}))
         except (urllib.error.URLError, TimeoutError, OSError) as e:
             why = getattr(e, "reason", None) or e
-            self._send(502, json.dumps({"error": f"Couldn't reach the Channels DVR at {self.dvr}: {why}"}))
+            detail = reach_detail(self.dvr) if Handler.dvr else ""
+            print(f"Couldn't reach the Channels DVR at {bareaddr(self.dvr)} ({self.command} {self.path.split('?')[0]}): {why}. {detail}", file=sys.stderr, flush=True)
+            self._send(502, json.dumps({"error": f"Couldn't reach the Channels DVR at {bareaddr(self.dvr)}. " + (detail or str(why))}))
         except Exception as e:
             import traceback
             traceback.print_exc()
@@ -687,31 +744,32 @@ class Handler(BaseHTTPRequestHandler):
 def main():
     ap = argparse.ArgumentParser(description="Channels Lineup: group and order Channels DVR channels into channel collections.")
     ap.add_argument("dvr", nargs="?", default=None,
-                    help="Channels DVR address, e.g. 192.168.1.50 or 192.168.1.50:8089 (default: $CHANNELS_DVR or localhost:8089; "
-                         "an address chosen in the app's Settings wins)")
+                    help="Channels DVR address, e.g. 192.168.1.50 or 192.168.1.50:8089 (default: $CHANNELS_DVR; if neither is "
+                         "given, the page asks for it. An address chosen in the app's Settings wins)")
     ap.add_argument("--port", type=int, default=int(env("PORT") or "8189"), help="Port for this page (default 8189)")
     ap.add_argument("--host", default=env("HOST") or "127.0.0.1",
                     help="Interface to listen on (default 127.0.0.1; use 0.0.0.0 to open from other devices, e.g. in Docker)")
     ap.add_argument("--no-browser", action="store_true", default=bool(env("NO_BROWSER")),
                     help="Don't open a browser automatically")
     a = ap.parse_args()
-    a.dvr_given = a.dvr is not None
-    if a.dvr is None:
-        a.dvr = os.environ.get("CHANNELS_DVR") or "localhost:8089"
-
-    Handler.dvr_default = normalise_dvr(a.dvr)
-    Handler.dvr_default_from = "command line" if a.dvr_given else "CHANNELS_DVR" if os.environ.get("CHANNELS_DVR") else "default"
+    given = (a.dvr or "").strip()
+    from_env = (os.environ.get("CHANNELS_DVR") or "").strip()
+    Handler.dvr_default = normalise_dvr(given or from_env) if (given or from_env) else ""
+    Handler.dvr_default_from = "command line" if given else "CHANNELS_DVR" if from_env else ""
     saved = read_state().get("dvr")  # chosen in the app (Settings → Channels DVR): wins over the above
     Handler.dvr = normalise_dvr(saved) if saved else Handler.dvr_default
     Handler.scheduler = Scheduler(Handler.dvr)
-    try:
-        with _urlopen(Handler.dvr + "/devices", 5) as r:
-            n = len(json.load(r))
-        print(f"Connected to Channels DVR at {Handler.dvr} ({n} source{'s' if n != 1 else ''})"
-              f"{' (address set in the app)' if saved else ''}.", flush=True)
-    except Exception as e:
-        print(f"Warning: couldn't reach Channels DVR at {Handler.dvr} ({e}).", file=sys.stderr)
-        print("The page will still start; check the address if channels don't load.", file=sys.stderr)
+    if not Handler.dvr:
+        print("No Channels DVR set yet: open the page and enter its address.", flush=True)
+    else:
+        try:
+            with _urlopen(Handler.dvr + "/devices", 5) as r:
+                n = len(json.load(r))
+            print(f"Connected to Channels DVR at {Handler.dvr} ({n} source{'s' if n != 1 else ''})"
+                  f"{' (address set in the app)' if saved else ''}.", flush=True)
+        except Exception as e:
+            print(f"Warning: couldn't reach Channels DVR at {Handler.dvr} ({e}).", file=sys.stderr)
+            print("The page will still start; check the address in the app's Settings if channels don't load.", file=sys.stderr)
 
     srv = ThreadingHTTPServer((a.host, a.port), Handler)
     Handler.scheduler.start()
