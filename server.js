@@ -463,6 +463,8 @@ async function route(req, res) {
   }
   if (!S.dvr && (p.startsWith("/local/engine/") || PROXY_PREFIXES.some(x => p.startsWith(x)) || READ_ONLY.some(x => p.startsWith(x))))
     return send(res, 409, { error: "No Channels DVR set yet. Enter its address to get started.", needsDvr: true });
+  if (p === "/local/m3u" && method === "GET") return send(res, 200, await E.m3uForDevice(io, u.searchParams.get("dev") || "")); // an M3U source's playlist
+  if (p === "/local/guide" && method === "GET") return send(res, 200, await E.guideProfiles(io, 24, u.searchParams.has("refresh"))); // guide profiles (an hour)
   if (p === "/local/engine/versions" && method === "POST") { // {slug}: earlier versions of a collection the app overwrote
     const slug = String((await jsonBody(req)).slug || "");
     return send(res, 200, { versions: readBackups(slug).map(v => ({ at: v.at, items: v.items })) });

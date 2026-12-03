@@ -3,17 +3,22 @@
 import json, os, sys, importlib.util
 from playwright.sync_api import sync_playwright
 ok = lambda c, m: print(("PASS " if c else "FAIL ") + m)
-spec = importlib.util.spec_from_file_location("cl", os.path.join(os.path.dirname(__file__), "..", "channels_lineup.py")); cl = importlib.util.module_from_spec(spec); spec.loader.exec_module(cl)
-ok(all(cl.GENERIC_PLAYLIST.match(x) for x in ("HD", "hd", "4K", "UHD", "General", "Uncategorized")) and not cl.GENERIC_PLAYLIST.match("Sports"), "quality tags and catch-alls are generic")
-class Snap: pass
-sn = Snap(); sn.dvr = ""; sn.devices = [{"DeviceID": "M3U-A"}, {"DeviceID": "M3U-B"}]; sn.prio = {}; sn.hidden_uids = set(); sn.stack_found = None
-mk = lambda u, d, g, n: {"uid": u, "deviceId": d, "m3uGroup": g, "name": n, "number": "1", "hdhr": False, "missing": False, "key": u, "categories": [], "m3uGenres": "", "raw": {}, "callsign": "", "hd": True, "favorite": False}
-sn.ch = {f"M3U-A|{i}": mk(f"M3U-A|{i}", "M3U-A", "Feed", f"Show {i}") for i in range(6)}
-sn.ch.update({f"M3U-B|{i}": mk(f"M3U-B|{i}", "M3U-B", ["Anime", "Cooking"][i % 2], f"Other {i}") for i in range(6)})
-lu = cl.Lineup(sn, None)
-ok(("M3U-A", "Feed") in lu.rules.vague and not any(d == "M3U-B" for d, _ in lu.rules.vague), "a label every channel of a source has is not a category")
-g = lu.rules.guess(sn.ch["M3U-A|0"]) if hasattr(lu.rules, "guess") else None
-print("  guess for a whole-source label:", g)
+import subprocess
+js = subprocess.run(["node", "-e", """
+const E = require('./src/engine.js');
+const generic = ['HD','hd','4K','UHD','General','Uncategorized'].every(x => E.GENERIC_PLAYLIST.test(x)) && !E.GENERIC_PLAYLIST.test('Sports');
+const mk = (u, d, g, n) => ({ uid: u, deviceId: d, m3uGroup: g, name: n, number: '1', hdhr: false, missing: false, key: u, altKeys: [], categories: [], m3uGenres: '', raw: {}, callsign: '', hd: true, favorite: false });
+const sn = new E.Snapshot({}); sn.devices = [{ DeviceID: 'M3U-A' }, { DeviceID: 'M3U-B' }];
+for (let i = 0; i < 6; i++) sn.ch.set('M3U-A|' + i, mk('M3U-A|' + i, 'M3U-A', 'Feed', 'Show ' + i));
+for (let i = 0; i < 6; i++) sn.ch.set('M3U-B|' + i, mk('M3U-B|' + i, 'M3U-B', ['Zorbing', 'Quilting'][i % 2], 'Other ' + i));
+const lu = new E.Lineup(sn, null), vague = [...lu.rules.vague].map(x => x.split(String.fromCharCode(0)));
+console.log(JSON.stringify({ generic, vagueA: vague.some(([d, g]) => d === 'M3U-A' && g === 'Feed'), vagueB: vague.some(([d]) => d === 'M3U-B'), guessA: lu.guess(sn.ch.get('M3U-A|0')), guessB: lu.guess(sn.ch.get('M3U-B|0')) }));
+"""], capture_output=True, text=True, cwd=os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
+r = json.loads(js.stdout or "{}") if js.returncode == 0 else {}
+if js.returncode: print(js.stderr)
+ok(r.get("generic"), "quality tags and catch-alls are generic")
+ok(r.get("vagueA") and not r.get("vagueB"), "a label every channel of a source has is not a category")
+ok(r.get("guessA") is None and r.get("guessB") == [{"name": "Zorbing"}, "M3U group “Zorbing”"], "…so it doesn't become a group, while a real one does")
 with sync_playwright() as p:
     b = p.chromium.launch(); pg = b.new_page(viewport={"width": 1400, "height": 900}); errs = []; pg.on("pageerror", lambda e: errs.append(str(e)))
     pg.goto("http://localhost:18090/"); pg.wait_for_selector(".ch", timeout=20000); pg.wait_for_timeout(500)

@@ -4,6 +4,8 @@
 //   io.text(urlOrPath, {timeout})  GET text: a DVR path, or an absolute URL (playlists, guide data)
 //   io.send(method, path, body)    PUT/POST JSON to a DVR path, parsed JSON reply (or null)
 //   io.log(msg)                    one line for the log (optional)
+//   io.m3u(deviceId), io.guide(refresh)   optional: the playlist / guide data already read elsewhere (the page asks
+//                                  the server, which reads them once and keeps the guide for an hour)
 // The page's io goes through the server (which forwards to the DVR); the server's io talks to the DVR itself.
 // See DESIGN.md → Engine.
 (function (root, factory) {
@@ -616,7 +618,7 @@ class Snapshot {
   }
   async loadM3u() {
     const devs = this.devices.filter(isM3u);
-    const res = await Promise.all(devs.map(d => m3uForDevice(this.io, d.DeviceID).then(r => r.entries).catch(() => [])));
+    const res = await Promise.all(devs.map(d => (this.io.m3u ? this.io.m3u(d.DeviceID) : m3uForDevice(this.io, d.DeviceID)).then(r => r.entries).catch(() => [])));
     let withGroup = 0; const misses = [];
     devs.forEach((d, i) => {
       const did = d.DeviceID, entries = res[i] || [];
@@ -650,7 +652,7 @@ class Snapshot {
       let profiles, r;
       try {
         const t0 = Date.now();
-        r = await guideProfiles(this.io, 24, refresh);
+        r = await (this.io.guide ? this.io.guide(refresh) : guideProfiles(this.io, 24, refresh));
         profiles = r.profiles || [];
         this.log(`Guide data: ${profiles.length} stations read in ${Date.now() - t0} ms` + (!profiles.length ? ` (${(r.notes || []).join("; ").slice(0, 300)})` : ""));
       } catch (e) { profiles = []; r = { notes: [errText(e)] }; this.log(`Guide data couldn't be read: ${errText(e)}`); }

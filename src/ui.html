@@ -355,6 +355,7 @@ kbd{font-size:11px;background:var(--panel2);border:1px solid var(--line);border-
 <input type="file" id="fileIn" accept="application/json" style="display:none">
 <input type="file" id="m3uIn" accept=".m3u,.m3u8,audio/x-mpegurl,text/plain" style="display:none">
 
+<script src="/engine.js"></script>
 <script>
 "use strict";
 /* ---------- Constants ---------- */
@@ -394,6 +395,39 @@ async function api(path, opts = {}) {
   try { return text ? JSON.parse(text) : null; } catch { return text; }
 }
 
+/* ---------- The engine (src/engine.js, shared with the server) ---------- */
+// The engine reads the DVR through this: DVR paths are forwarded by the server; other addresses (playlists) are
+// fetched by the server too, since a page can't read other sites itself.
+const pageIo = {
+  cacheKey: "page",
+  async text(p, { timeout = 60 } = {}) {
+    const url = /^https?:\/\//.test(p) ? "/local/fetch?url=" + encodeURIComponent(p) : p;
+    const r = await fetch(url, { signal: AbortSignal.timeout(timeout * 1000) });
+    if (!r.ok) { let why = null; try { why = JSON.parse(await r.text()).error; } catch {} throw new Error(why || `HTTP ${r.status} from ${p.split("?")[0]}`); }
+    return r.text();
+  },
+  async json(p, opts) { const t = await this.text(p, opts); return t ? JSON.parse(t) : null; },
+  async send(method, p, body) { return api(p, { method, body: JSON.stringify(body) }); },
+  m3u: dev => api("/local/m3u?dev=" + encodeURIComponent(dev)),
+  guide: refresh => api("/local/guide" + (refresh ? "?refresh=1" : "")),
+  log: m => console.info(m),
+  progress: m => { const el = $("#board .loading"); if (el && el.dataset.progress) el.querySelector(".prog").textContent = m; },
+};
+const clone = x => x == null ? x : JSON.parse(JSON.stringify(x));
+// Where the rules put each channel, from the current layout (after new playlist or guide data)
+function guessesNow() {
+  const lu = new Engine.Lineup(S.snap, clone(S.layout));
+  return { guesses: lu.guessesJson(), guessesAsIs: lu.guessesJson(true), guideTypes: lu.guideJson() };
+}
+// A layout operation (open, propose, apply, sort, rules, save, ...) run by the engine on a copy of the layout
+async function runOp(op, body = {}) {
+  const fresh = ["open", "reset", "match", "plan", "save"].includes(op);
+  const r = await Engine.layoutOp(S.snap, clone(S.layout), op, body, fresh ? null : S.collections);
+  if (r.lineup.collections) S.collections = r.lineup.collections;
+  delete r.lineup;
+  return clone(r);
+}
+
 // Antenna tuner? Be strict: TVE-/M3U-/other prefixed sources never are; HDHomeRun device IDs are 8 hex digits.
 // ---- Duplicates: the same channel on more than one source.
 // Matched by Gracenote station ID, XMLTV guide id (tvg-id), or name ignoring "HD", "East/West", punctuation.
@@ -401,8 +435,8 @@ async function api(path, opts = {}) {
 // layout.dupMoved: {uid: keeperUid} copies moved to Excluded because a better copy exists
 const prioOf = c => S.priority?.get(c.deviceId) ?? 9999;
 const stackMode = () => S.layout?.stackBy || S.stackFound?.value || "number";
-// Stacks and duplicate sets are worked out on the server (analyze_dups in src/updater.py) whenever their inputs
-// change; markDuplicates() just copies the latest answer onto the channel objects, so it stays instant.
+// Stacks and duplicate sets are worked out by the engine (analyzeDups) whenever their inputs change;
+// markDuplicates() copies the latest answer onto the channel objects.
 //   stack: copies Channels shows as one guide entry ("Stack Duplicates"); c.stackOf = the copy that represents it
 //   duplicate set: copies of the same channel on different sources, best first (source priority, favorite, HD)
 S.analysis = null; S.analysisKey = null;
@@ -410,7 +444,7 @@ const analysisInputs = () => { const L = S.layout || {};
   return JSON.stringify({ notDup: L.notDup || [], excludedSources: L.excludedSources || [], dynamicSources: Object.fromEntries(Object.keys(L.dynamicSources || {}).map(k => [k, 1])), stackBy: L.stackBy || null, channels: S.channelsRev || 0 }); };
 async function refreshAnalysis() {
   const key = analysisInputs(); S.analysisKey = key;
-  const a = await api("/local/engine/analyze", { method: "POST", body: key });
+  const a = Engine.analyzeDups(S.snap.ch, S.snap.prio, JSON.parse(key), S.stackFound?.value || null);
   if (S.analysisKey === key) { S.analysis = a; markDuplicates(); }
 }
 function markDuplicates() {
@@ -520,8 +554,11 @@ function openDupDialog(uid) {
   };
 }
 async function loadAll() {
-  // channels, playlist categories and the rules' guesses all come from the server, in one call
-  const [snap, collections, cfg] = await Promise.all([api("/local/engine/channels?reload=1"), api("/dvr/collections/channels"), api("/local/config")]);
+  // the DVR's channels and playlist categories, read by the engine; collections and settings alongside
+  const [layout, collections, cfg] = await Promise.all([api("/local/layout"), api("/dvr/collections/channels"), api("/local/config")]);
+  S.layout = layout;
+  S.snap = await new Engine.Snapshot(pageIo).load(layout);
+  const snap = S.snap.toJSON();
   S.devices = snap.devices || [];
   // The DVR lists sources in priority order (highest first): that order is the ranking. The numbers it stores
   // ("device.priority.<id>") are only shown for reference.
@@ -531,7 +568,7 @@ async function loadAll() {
   S.collections = Array.isArray(collections) ? collections : [];
   $("#dvrDot").className = "dot ok";
   $("#dvrStatus").textContent = `${cfg.dvr.replace(/^https?:\/\//, "")} · ${S.devices.length} source${S.devices.length === 1 ? "" : "s"}`; S.dvrAddr = cfg.dvr;
-  S.version = cfg.version; S.build = cfg.build || {}; S.python = cfg.python; S.dvrFrom = cfg.dvrFrom; S.dvrDefault = cfg.dvrDefault; S.dvrDefaultFrom = cfg.dvrDefaultFrom;
+  S.version = cfg.version; S.build = cfg.build || {}; S.runtime = cfg.runtime; S.dvrFrom = cfg.dvrFrom; S.dvrDefault = cfg.dvrDefault; S.dvrDefaultFrom = cfg.dvrDefaultFrom;
   showDvrSetting();
   $("#aboutLine").innerHTML = `Channels Lineup ${esc(versionText())} · <a href="#" id="aboutLink">About…</a>`;
   S.offline = new Map(Object.entries(snap.offline || {})); // a source that errors or comes back empty is offline, not emptied
@@ -543,13 +580,13 @@ async function loadAll() {
   S.m3uSummary = snap.m3uSummary || ""; S.refSummary = snap.refSummary || "";
   if (snap.refError) toast("Category playlist failed: " + snap.refError, "err");
 }
-// Where your rules put each channel (computed on the server whenever the layout or channel data changes)
+// Where your rules put each channel (worked out by the engine whenever the layout or channel data changes)
 function takeGuesses(r) {
   if (r.guesses) S.guesses = r.guesses;
   if (r.guessesAsIs) S.guessesAsIs = r.guessesAsIs;
   if (r.guideTypes) for (const c of S.channels.values()) c.guideType = r.guideTypes[c.uid] || null;
 }
-// Playlist / guide results recomputed on the server: copy them onto our channel objects
+// Playlist / guide results recomputed by the engine: copy them onto our channel objects
 function mergeDerived(byUid) {
   for (const [u, d] of Object.entries(byUid || {})) { const c = S.channels.get(u); if (c) Object.assign(c, d); }
   S.channelsRev = (S.channelsRev || 0) + 1; // e.g. a playlist's tvg-ids can change duplicate matches
@@ -560,7 +597,8 @@ function loadGuide(refresh = false) {
   guidePromise = (async () => {
     $("#guideStatus").textContent = "Reading guide data…";
     try {
-      const r = await api("/local/engine/guide" + (refresh ? "?refresh=1" : ""));
+      const info = await S.snap.loadGuide(refresh);
+      const r = { ...guessesNow(), guide: info, channels: S.snap.derivedJson() };
       mergeDerived(r.channels); takeGuesses(r);
       const g = r.guide || {}; g.typed = Object.keys(r.guideTypes || {}).length;
       $("#guideStatus").textContent = g.available ? `Listings found for ${g.withListings} channels; ${g.typed} of them air mostly one kind of program, which was used to categorize them.` : "Guide data unavailable. Channels are categorized by playlists and names only.";
@@ -573,15 +611,15 @@ function loadGuide(refresh = false) {
 // A "category playlist" (e.g. a FastChannels feed): labels channels that have no group yet, on any source.
 async function loadRefM3U(url, quiet = false) {
   try {
-    const r = await api("/local/engine/ref-m3u", { method: "POST", body: JSON.stringify({ url }) });
-    mergeDerived(r.channels); takeGuesses(r); S.refSummary = r.summary;
+    if (!await S.snap.loadRef(url)) throw new Error(S.snap.refError);
+    mergeDerived(S.snap.derivedJson()); takeGuesses(guessesNow()); S.refSummary = S.snap.refSummary;
     if (!quiet) { toast(S.refSummary + ". Run Auto-group to use them.", "ok"); render(); }
   } catch (e) { toast("Category playlist failed: " + e.message, "err"); }
 }
 
 /* ---------- Layout persistence ---------- */
-// The server applies the layout to the DVR's channels (new / missing channels, event sources, the collection's
-// items: Lineup in src/updater.py) and hands back the result; we show it.
+// The engine applies the layout to the DVR's channels (new / missing channels, event sources, the collection's
+// items: Lineup in src/engine.js) and hands back the result; we show it, and save the layout to the server.
 function adoptLayout(r) {
   const dirty = S.dirty;
   S.layout = r.layout;
@@ -603,13 +641,16 @@ async function busy(label, fn) {
 }
 const OP_LABELS = { apply: "Moving channels…", propose: "Working out where channels go…", sort: "Sorting…", "file-new": "Filing new channels…", "file-selected": "Filing…",
   open: "Applying your layout…", reset: "Resetting…", save: "Saving to the DVR…", plan: "Preparing the save…", keep: "Updating…", match: "Reading the collection…" };
+const READ_ONLY_OPS = new Set(["propose", "plan", "rules-preview", "rule-defaults"]);
 async function engineOp(op, body = {}) {
   return busy(OP_LABELS[op] || "Working…", async () => {
-    await flushLayout();
-    return adoptLayout(await api("/local/engine/" + op, { method: "POST", body: JSON.stringify(body) }));
+    await new Promise(r => setTimeout(r, 0)); // let "Working…" draw before a long operation
+    const r = adoptLayout(await runOp(op, body));
+    if (!READ_ONLY_OPS.has(op)) await writeLayout();
+    return r;
   });
 }
-// After a change that affects which channels belong where (sources, import, reset): let the server re-apply the layout
+// After a change that affects which channels belong where (sources, import, reset): re-apply the layout
 async function reapplyLayout() { S.dirty = true; persistLayout(); await engineOp("open"); render(); }
 // Forget missing channels entirely (they stop being saved)
 function forgetMissing(uids) {
@@ -1497,8 +1538,8 @@ function rulesDialog(g) {
   const at = k => { const [ri, ci] = String(k).split(".").map(Number); return [R.rules[ri], ci]; };
   let pt = null;
   const preview = () => { clearTimeout(pt); pt = setTimeout(async () => {
-    try { await flushLayout();
-      const r = await api("/local/engine/rules-preview", { method: "POST", body: JSON.stringify({ gid: g.id, rules: R.rules, settings: { antennaGroup: R.antenna ? g.id : (S.layout.antennaGroup === g.id ? null : S.layout.antennaGroup) } }) });
+    try {
+      const r = await runOp("rules-preview", clone({ gid: g.id, rules: R.rules, settings: { antennaGroup: R.antenna ? g.id : (S.layout.antennaGroup === g.id ? null : S.layout.antennaGroup) } }));
       $("#rPrev") && ($("#rPrev").textContent = `Matches ${r.matches} channel${r.matches === 1 ? "" : "s"}${r.items.length ? ` · ${r.items.length} would move` : " · nothing would move"}`);
       $("#rPrev") && ($("#rPrev").title = r.sample.join(", "));
     } catch (e) { $("#rPrev") && ($("#rPrev").textContent = "Preview failed: " + e.message); } }, 250); };
@@ -1513,7 +1554,7 @@ function rulesDialog(g) {
     else if (t.dataset.addcond != null) { R.rules[+t.dataset.addcond].conds.push({ field: "name", value: "" }); redraw(); }
     else if (t.id === "rAddCustom") { R.rules.unshift({ kind: "custom", when: "all", conds: [{ field: "name", value: "" }] }); redraw(); }
     else if (t.id === "rRestore") (async () => {
-      const r = await api("/local/engine/rule-defaults", { method: "POST", body: JSON.stringify({ gid: g.id }) });
+      const r = await runOp("rule-defaults", { gid: g.id });
       R.rules = [...R.rules.filter(x => !x.default), ...r.rules]; redraw(); toast("Default rules restored. Save to keep them.", "ok"); })();
   };
   $("#modal").onchange = e => {
@@ -1645,7 +1686,8 @@ $("#fileIn").addEventListener("change", async e => {
 $("#m3uIn").addEventListener("change", async e => {
   const f = e.target.files[0]; if (!f) return;
   try {
-    const r = await api("/local/engine/import-m3u", { method: "POST", body: await f.text() });
+    const entries = Engine.parseM3u(await f.text()), [matched, withGroup] = S.snap.importM3u(entries);
+    const r = { ...guessesNow(), entries: entries.length, matched, withGroup, channels: S.snap.derivedJson() };
     if (!r.entries) throw new Error("no #EXTINF entries found");
     mergeDerived(r.channels); takeGuesses(r);
     toast(`${f.name}: ${r.entries} entries, matched ${r.matched} channels (${r.withGroup} with a group). Run Auto-group to use them.`, "ok"); render();
@@ -1767,7 +1809,7 @@ function aboutDialog() {
       ${row(/^v\d/.test(b.ref || "") ? "Release" : "Branch", b.ref ? `<a href="${REPO}/tree/${encodeURIComponent(b.ref)}" target="_blank" rel="noopener">${esc(b.ref)}</a>` : "")}
       ${row("Commit", b.commit ? `<a href="${REPO}/commit/${esc(b.commit)}" target="_blank" rel="noopener"><code>${esc(b.commit.slice(0, 7))}</code></a>` : "")}
       ${row("Built", esc(when))}
-      ${row("Running from", esc(b.from || "") + (S.python ? ` · Python ${esc(S.python)}` : ""))}
+      ${row("Running from", esc(b.from || "") + (S.runtime ? ` · ${esc(S.runtime)}` : ""))}
     </table>
     <p><b>Written by Claude</b>, Anthropic's AI, working with <a href="https://github.com/orangator96" target="_blank" rel="noopener">orangator96</a>, who came up with it, directed it, and tested it against a real DVR. Most of the code, tests and documentation were generated by Claude.</p>
     <p class="k">MIT license · Not affiliated with Fancy Bits or Channels.</p>
@@ -1897,7 +1939,7 @@ setInterval(() => refreshUpdate(true), 30000);
 /* ---------- Boot ---------- */
 // First run: no DVR address from Settings, CHANNELS_DVR or the command line yet
 function showSetup(cfg) {
-  S.dvrAddr = ""; S.dvrFrom = cfg.dvrFrom; S.dvrDefault = cfg.dvrDefault; S.version = cfg.version; S.build = cfg.build || {}; S.python = cfg.python;
+  S.dvrAddr = ""; S.dvrFrom = cfg.dvrFrom; S.dvrDefault = cfg.dvrDefault; S.version = cfg.version; S.build = cfg.build || {}; S.runtime = cfg.runtime;
   showDvrSetting();
   $("#aboutLine").innerHTML = `Channels Lineup ${esc(versionText())} · <a href="#" id="aboutLink">About…</a>`;
   $("#dvrDot").className = "dot"; $("#dvrStatus").textContent = "No DVR set";
@@ -1914,7 +1956,9 @@ async function boot() {
     const cfg0 = await api("/local/config");
     if (!cfg0.dvr) return showSetup(cfg0);
     await loadAll();
-    const opened = adoptLayout(await api("/local/engine/open", { method: "POST", body: "{}" }));
+    const opened = adoptLayout(await runOp("open"));
+    S.dirty = !!S.layout.unsaved; // unsaved changes survive a reload
+    await writeLayout();
     await refreshAnalysis();
     S.dirty = !!S.layout.unsaved; // unsaved changes survive a reload
     $("#includeUnsorted").checked = S.layout.includeUnsorted !== false;
