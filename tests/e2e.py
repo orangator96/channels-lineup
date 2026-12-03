@@ -72,11 +72,12 @@ with sync_playwright() as p:
     pg.goto(B); pg.wait_for_selector(".ch"); pg.wait_for_timeout(1500)
     pg.evaluate("async () => { const g = S.layout.groups[1]; moveUids([S.layout.members[g.id][0]], '__unsorted'); touch(); await flushLayout(); }")
     json.dump({"add": [{"ID": "9005", "GuideNumber": "905", "GuideName": "NHK World", "CallSign": "NHK"}], "remove": []}, open("/tmp/extra.json", "w"))
+    rev0 = pg.evaluate("S.layout.rev")
     n0 = puts(); r = req("POST", B + "/local/update")
     ok(puts() == n0 and any("unsaved" in s for s in r["skipped"]) and any(x["name"] == "NHK World" for x in r["new"]), f"unsaved edits: filed but not saved ({r['summary']})")
     # the page notices the background change and reloads; stale write is refused
     pg.wait_for_timeout(500)
-    st = pg.evaluate("async () => { const before = S.layout.rev; await refreshUpdate(true); await new Promise(r => setTimeout(r, 2500)); return [before, S.layout.rev, S.dirty, !!document.querySelector('.ch .nm') && [...document.querySelectorAll('.nm')].some(e => e.textContent === 'NHK World')]; }")
+    st = pg.evaluate("async () => { const before = " + str(rev0) + "; await refreshUpdate(true); await new Promise(r => setTimeout(r, 2500)); return [before, S.layout.rev, S.dirty, !!document.querySelector('.ch .nm') && [...document.querySelectorAll('.nm')].some(e => e.textContent === 'NHK World')]; }")
     ok(st[1] > st[0] and st[2] is True and st[3], f"page reloaded after background update (rev {st[0]}→{st[1]}, still unsaved={st[2]}, NHK shown={st[3]})")
     code = None
     try: req("PUT", B + "/local/layout", dict(lay(), rev=1))

@@ -780,6 +780,18 @@ async function writeLayout() {
   }
 }
 async function flushLayout() { if (saveTimer) await writeLayout(); }
+// Don't lose the last change when the tab is hidden or closed within the save delay. Hidden: save now (the page
+// still runs). Closing: a keepalive request outlives the page, but browsers cap its body at 64 KB, so a bigger
+// layout goes as a normal request, which usually still gets there.
+document.addEventListener("visibilitychange", () => { if (document.visibilityState === "hidden") flushLayout(); });
+function flushOnLeave() {
+  if (!saveTimer || !S.layout) return;
+  clearTimeout(saveTimer); saveTimer = null; S.layout.unsaved = !!S.dirty;
+  const body = JSON.stringify(S.layout);
+  fetch("/local/layout", { method: "PUT", headers: { "Content-Type": "application/json" }, body, keepalive: body.length < 60000 }).catch(() => {});
+}
+window.addEventListener("beforeunload", flushOnLeave);
+window.addEventListener("pagehide", flushOnLeave);
 // A message that needs a decision, shown above the board
 function banner(html, actions = []) {
   const el = $("#banner");
