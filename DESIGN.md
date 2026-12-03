@@ -285,7 +285,7 @@ filed automatically from Unsorted; `fileLowerCopies` only ever moves the arrivin
 - `APP_VERSION` in `src/server_template.py`; a `v*` tag must match it (CI). Images get `LINEUP_BUILD_REF/COMMIT/BUILT`
   build args; a git checkout is asked with `git`; `/local/config` → `build`, shown in About.
 - `/local/diagnostics`: plain text without addresses, source names or channel names.
-- CI: `build.py --check`, runs on Python 3.8, `tests/run_all.sh` (all Playwright tests against the mock DVR), then the image.
+- CI: `build.py --check`, runs on Python 3.8, `tests/lint.sh`, `tests/run_all.sh` (all Playwright tests against the mock DVR), then the image.
 
 ## Docs and in-app help (2026-12-02)
 

@@ -146,7 +146,7 @@ problem, use ⚙ Settings → About → **Copy diagnostics…** and
   current.
 - `src/mock_dvr.py` is a fake DVR for testing: `python3 src/mock_dvr.py & python3 channels_lineup.py 127.0.0.1:18089`.
   `tests/big_dvr.py` fakes a large one.
-- `tests/run_all.sh` runs every test (needs Playwright). CI runs them on each push, then builds and publishes the
+- `tests/lint.sh` checks for undefined names (pyflakes, eslint). `tests/run_all.sh` runs every test (needs Playwright). CI runs them on each push, then builds and publishes the
   image.
 
 ## License

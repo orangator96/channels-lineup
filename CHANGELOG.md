@@ -14,6 +14,12 @@
 - Backups: earlier versions of each collection the app overwrites, with restore.
 - The DVR address is entered in the app the first time it opens (or set with `CHANNELS_DVR`); no built-in default. When it can't be reached, the message says what the address resolves to from the
   app's server and what happened with each address.
+- Playlist labels that aren't categories (HD, 4K, "General", or one label on every channel of a source) never become groups.
+- Stacking is read from the DVR's `lineup.merge_mode` setting.
+- A banner offers to remove channels that are no longer on the DVR (such as ended events in an existing collection).
+- Status filters combine; **+ Group** and **Rules…** in the toolbar; About in the ••• menu; "Working…" while an action runs.
+- The log records each action with its duration, channel and guide reads, saves and logo problems.
+- In a container, logos served from the same machine are fetched through the host alias.
 - In-app User Guide, About box with the running version, diagnostics for bug reports.
 - DVR address settable in the app.
 - Docker image for amd64 and arm64; Python 3.8+ with no other dependencies.

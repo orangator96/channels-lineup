@@ -4,7 +4,8 @@
 # edited like any other. See DESIGN.md → Rules.
 
 RULE_KINDS = ("custom", "networks", "names", "playlist", "guide", "language", "categories")
-GENERIC_PLAYLIST = re.compile(r"^(undefined|none|other|misc|all|channels?)$", re.I)
+# Playlist group titles that say nothing about content (quality tags, catch-alls): never made into groups
+GENERIC_PLAYLIST = re.compile(r"^(undefined|none|other|others|misc|miscellaneous|all|channels?|general|default|uncategori[sz]ed|unknown|live|live tv|tv|fast|free|hd|sd|fhd|uhd|4k|8k|hevc|h\.?26[45]|1080p?|720p?|backup)$", re.I)
 _META = re.compile(r"([.^$*+?{}\[\]\\|()])")
 
 
@@ -136,6 +137,7 @@ class Rules:
 
     def __init__(self, L, devices=()):
         self.L = L
+        self.vague = set()  # (deviceId, group title) pairs that cover a whole source: a label, not a category
         self.group_ids = [g["id"] for g in L["groups"]]
         self.src_names = {d["DeviceID"]: d.get("FriendlyName") or d["DeviceID"] for d in devices}
         pos = {g: i for i, g in enumerate(self.group_ids)}
@@ -251,7 +253,8 @@ class Rules:
                 r, m = self.map_label(gen)
             if r:
                 return G(r["group"], f"M3U group “{grp}”" if grp else f"M3U genres “{gen}”")
-            if grp and self.L.get("playlistGroups") is not False and not GENERIC_PLAYLIST.match(first_group(grp)):
+            if (grp and self.L.get("playlistGroups") is not False and not GENERIC_PLAYLIST.match(first_group(grp).strip())
+                    and (c.get("deviceId"), grp) not in self.vague):
                 return {"name": first_group(grp)}, f"M3U group “{grp}”"
         gt = self.guide_type(c)
         if gt:

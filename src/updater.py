@@ -205,6 +205,7 @@ class Snapshot:
     def load(self, layout):
         """Channels plus playlist categories (no guide data yet: see load_guide)."""
         L = layout or {}
+        self._t0 = time.time()
         self.devices = self.get("/devices") or []
         self.prio = {d["DeviceID"]: i for i, d in enumerate(self.devices)}
         self.stack_found, self.priority_raw = None, {}
@@ -218,7 +219,7 @@ class Snapshot:
                     except (TypeError, ValueError):
                         pass
             for k, v in st.items():
-                if re.search(r"stack", k, re.I) and isinstance(v, str) and re.search(r"guide|program|number|channel", v, re.I):
+                if re.search(r"stack|merge_mode", k, re.I) and isinstance(v, str) and re.search(r"guide|program|number|channel", v, re.I):
                     self.stack_found = {"key": k, "value": "guide" if re.search(r"guide|program", v, re.I) else "number"}
                     break
         except Exception:
@@ -325,6 +326,10 @@ class Snapshot:
         self.m3u_summary = (f"Read M3U groups for {with_group} channel{'' if with_group == 1 else 's'}" if devs else "") + \
             (f" · couldn't read: {', '.join(misses)}" if misses else "")
         self.m3u_misses = misses
+        log(f"Read {len(self.ch)} channels from {len(self.devices)} sources in {(time.time() - getattr(self, '_t0', time.time())) * 1000:.0f} ms"
+            + (f"; offline: {', '.join(self.offline.values())}" if self.offline else "")
+            + (f"; {self.m3u_summary}" if self.m3u_summary else "")
+            + (f"; stacking: {self.stack_found['value']} ({self.stack_found['key']})" if self.stack_found else "; stacking setting not found on the DVR"))
 
     def load_ref(self, url):
         """A category playlist (e.g. a FastChannels feed): labels channels that have no group yet, by Gracenote ID, then name."""
@@ -353,10 +358,14 @@ class Snapshot:
             try:
                 if refresh:
                     _guide_cache["at"] = 0
+                t0 = time.time()
                 r = guide_profiles(self.dvr)
                 profiles = r.get("profiles") or []
+                log(f"Guide data: {len(profiles)} stations read in {(time.time() - t0) * 1000:.0f} ms"
+                    + (f" ({'; '.join(map(str, r.get('notes') or []))[:300]})" if not profiles else ""))
             except Exception as e:
                 profiles, r = [], {"notes": [str(e)]}
+                log(f"Guide data couldn't be read: {type(e).__name__}: {e}")
             idx = {}
             for p in profiles:
                 for k in p["keys"]:
@@ -543,9 +552,10 @@ class Lineup:
                 c.pop(k, None)
         self.devices, self.prio, self.hidden_uids = snap.devices, snap.prio, snap.hidden_uids
         seed_layout_rules(self.L)
-        self.rules = Rules(self.L, self.devices)
         self.stack_found = (snap.stack_found or {}).get("value")
         self.ch = dict(snap.ch)
+        self.rules = Rules(self.L, self.devices)
+        self.rules.vague = self.vague_groups()
         self.missing = {}
         self.key_override = {}
         self.collections = None
@@ -623,6 +633,14 @@ class Lineup:
         self.L["knownInfo"] = {u: dict({"name": c["name"], "number": c["number"], "key": c["key"], "hdhr": c["hdhr"], "logo": c["logo"],
                                         "source": c["source"]}, **({"missing": True, "reason": c["reason"]} if c.get("missing") else {}))
                                for u, c in self.ch.items()}
+
+    def vague_groups(self):
+        """Playlist group titles shared by every channel of a source (5 or more): a label like "HD", not a category."""
+        by_dev = {}
+        for c in self.ch.values():
+            if not c.get("missing"):
+                by_dev.setdefault(c["deviceId"], []).append(c.get("m3uGroup") or "")
+        return {(d, gs[0]) for d, gs in by_dev.items() if len(gs) >= 5 and gs[0] and all(g == gs[0] for g in gs)}
 
     def enforce_dynamic(self):
         """Each dynamic (event) source: its group exists, its channels are in it, sorted."""
@@ -815,6 +833,7 @@ class Lineup:
                 self.L[k] = settings[k]
         seed_layout_rules(self.L)
         self.rules = Rules(self.L, self.devices)
+        self.rules.vague = self.vague_groups()
 
     def rule_moves(self, old):
         """Channels whose destination changed because the rules changed, as suggestions (same shape as propose)."""
@@ -1041,6 +1060,7 @@ class Lineup:
             backup_collection(slug, p["name"], before)  # Collections… → Versions can put it back
         self.put(f"/dvr/collections/channels/{urllib.parse.quote(slug)}", dict(fresh, items=p["items"]))
         self.L.setdefault("lastSaved", {})[slug] = [_jstr(x) for x in p["items"]]
+        log(f"Saved collection “{p['name']}”: {len(p['items'])} channels{' (created)' if p.get('create') else ''}")
         return slug
 
     def page_json(self):

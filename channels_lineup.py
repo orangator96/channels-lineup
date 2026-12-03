@@ -93,6 +93,11 @@ header h1{font-size:16px;margin:0 8px 0 0;font-weight:650;white-space:nowrap}
 .dp-row{padding:6px 0;border-bottom:1px solid var(--line)}
 #notes .note{display:block;padding:6px 0;border-bottom:1px solid var(--line)}
 #notes .warn{color:var(--warn)} #notes .bad{color:var(--bad)}
+#banner{display:flex;align-items:center;gap:10px;margin:8px 14px 0;padding:8px 12px;border:1px solid var(--warn);border-radius:8px;background:var(--panel);color:var(--text)}
+#banner .msg{flex:1}
+#busy{position:fixed;top:64px;left:50%;transform:translateX(-50%);z-index:60;display:flex;align-items:center;gap:8px;padding:7px 14px;border-radius:999px;background:var(--panel2);border:1px solid var(--accent);box-shadow:0 4px 18px #0008;font-size:13px}
+#busy .spin{width:12px;height:12px;border-radius:50%;border:2px solid var(--accent);border-top-color:transparent;animation:spin .8s linear infinite}
+@keyframes spin{to{transform:rotate(360deg)}}
 #dataBtn{display:flex;align-items:center;gap:6px;padding:4px 8px}
 .warnbadge{background:var(--warn);color:#0f1115;font-weight:800;border-radius:999px;width:16px;height:16px;display:inline-flex;align-items:center;justify-content:center;font-size:11px}
 #settingsBtn{font-size:26px;line-height:1;padding:1px 9px 3px;min-height:34px}
@@ -157,7 +162,7 @@ button.danger{color:var(--bad);border-color:#5a2a2a}
 .updrow .t{color:var(--dim)} .updrow .sk{color:var(--warn)} .updrow .er{color:var(--bad,#ef5b5b)}
 .updrow ul{margin:4px 0 0 16px;padding:0;color:var(--dim)}
 .board{display:flex;gap:12px;padding:12px 16px;overflow-x:auto;overflow-y:hidden;align-items:stretch}
-.col{flex:0 0 280px;display:flex;flex-direction:column;background:var(--panel);border:1px solid var(--line);border-radius:var(--radius);min-height:0;max-height:100%}
+.col{flex:0 0 280px;min-width:0;display:flex;flex-direction:column;background:var(--panel);border:1px solid var(--line);border-radius:var(--radius);min-height:0;max-height:100%}
 .col.special{background:#14161c}
 .col.collapsed{flex-basis:170px}
 .col.collapsed .list{display:flex;align-items:center;justify-content:center}
@@ -311,17 +316,20 @@ kbd{font-size:11px;background:var(--panel2);border:1px solid var(--line);border-
     <span class="spacer"></span>
     <div class="tgroup">
       <select id="jumpSel" title="Scroll to a group"><option value="">Jump to Group…</option></select>
+      <button id="addGroupBtn" title="Add a group">+ Group</button>
+      <button id="rulesBtn" title="The rules that decide which group a channel is filed into">Rules…</button>
       <button id="arrangeBtn" title="Reorder groups in a compact list">Arrange Groups</button>
       <button id="numMode" title="Type a number on each row, then sort by your numbers">#&nbsp;Number Rows</button>
       <button id="applyNums" class="primary" style="display:none" title="Re-order every group by the numbers you typed">Sort by My Numbers</button>
     </div>
     <div class="tgroup">
-      <button id="settingsBtn" title="Settings">⚙</button>
       <button class="ghost" id="moreBtn" title="More tools">•••</button>
+      <button id="settingsBtn" title="Settings">⚙</button>
       <button id="helpBtn" title="Help: the User Guide">?</button>
     </div>
   </div>
   <div class="filterbar" id="filterBar" style="display:none"><span id="filterText"></span><span id="filterActions" style="display:inline-flex;gap:8px"></span></div>
+  <div id="banner" style="display:none"></div>
   <div class="board" id="board"><div class="loading">Loading channels from your DVR…</div></div>
 </div>
 
@@ -392,6 +400,7 @@ kbd{font-size:11px;background:var(--panel2);border:1px solid var(--line);border-
 
 <div class="modal-bg" id="modalBg"><div class="modal" id="modal"></div></div>
 <div class="toast" id="toast"></div>
+<div id="busy" style="display:none"><span class="spin"></span><span id="busyText">Working…</span></div>
 <input type="file" id="fileIn" accept="application/json" style="display:none">
 <input type="file" id="m3uIn" accept=".m3u,.m3u8,audio/x-mpegurl,text/plain" style="display:none">
 
@@ -413,7 +422,12 @@ const S = {
   selected: new Set(), lastClicked: null,
   filter: "", sources: new Set(), showHidden: false,
   dirty: false, dragUids: null, dragGroup: null,
+  statuses: new Set(),              // Status filters that are on: a channel shows if it matches any of them
 };
+// S.status: the single-filter view of S.statuses (older code and tests set it)
+Object.defineProperty(S, "status", { get: () => [...S.statuses][0] || "", set: v => { S.statuses = new Set(v ? [v] : []); } });
+const hasStatus = k => S.statuses.has(k);
+function setStatusFilter(k) { S.statuses = new Set(k ? [k] : []); render(); }
 const $ = s => document.querySelector(s);
 const fmtList = (xs, n = 3) => xs.length <= n ? xs.join(", ") : `${xs.slice(0, n).join(", ")} and ${xs.length - n} more`;
 const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
@@ -628,9 +642,21 @@ function adoptLayout(r) {
   if (r.deleted?.length) S.deletedWarn = `${fmtList(r.deleted.map(n => `“${n}”`))} ${r.deleted.length === 1 ? "was" : "were"} deleted in Channels, so the app stopped saving ${r.deleted.length === 1 ? "it" : "them"}. Use the group's ⋯ menu to recreate or stop.`;
   return r;
 }
+// "Working…" while something takes more than a moment (shown after 250 ms, so quick actions don't flicker)
+let busyN = 0, busyTimer = null;
+async function busy(label, fn) {
+  busyN++; $("#busyText").textContent = label;
+  if (!busyTimer) busyTimer = setTimeout(() => { if (busyN) $("#busy").style.display = ""; }, 250);
+  try { return await (typeof fn === "function" ? fn() : fn); }
+  finally { if (!--busyN) { clearTimeout(busyTimer); busyTimer = null; $("#busy").style.display = "none"; } }
+}
+const OP_LABELS = { apply: "Moving channels…", propose: "Working out where channels go…", sort: "Sorting…", "file-new": "Filing new channels…", "file-selected": "Filing…",
+  open: "Applying your layout…", reset: "Resetting…", save: "Saving to the DVR…", plan: "Preparing the save…", keep: "Updating…", match: "Reading the collection…" };
 async function engineOp(op, body = {}) {
-  await flushLayout();
-  return adoptLayout(await api("/local/engine/" + op, { method: "POST", body: JSON.stringify(body) }));
+  return busy(OP_LABELS[op] || "Working…", async () => {
+    await flushLayout();
+    return adoptLayout(await api("/local/engine/" + op, { method: "POST", body: JSON.stringify(body) }));
+  });
 }
 // After a change that affects which channels belong where (sources, import, reset): let the server re-apply the layout
 async function reapplyLayout() { S.dirty = true; persistLayout(); await engineOp("open"); render(); }
@@ -706,6 +732,23 @@ async function writeLayout() {
   }
 }
 async function flushLayout() { if (saveTimer) await writeLayout(); }
+// A message that needs a decision, shown above the board
+function banner(html, actions = []) {
+  const el = $("#banner");
+  if (!html) { el.style.display = "none"; el.innerHTML = ""; return; }
+  el.innerHTML = `<span class="msg">${html}</span>` + actions.map((a, i) => `<button data-bi="${i}" class="${a.primary ? "primary" : ""}">${esc(a.label)}</button>`).join("") + `<button class="ghost" data-bi="x" title="Dismiss">✕</button>`;
+  el.style.display = "";
+  el.onclick = e => { const b = e.target.closest("[data-bi]"); if (!b) return; banner(""); if (b.dataset.bi !== "x") actions[+b.dataset.bi].run(); };
+}
+function staleBanner() {
+  const off = new Set(Object.keys(S.offline ? Object.fromEntries(S.offline) : {}));
+  const gone = [...S.channels.values()].filter(c => c.missing && !off.has(c.deviceId));
+  if (!gone.length) return banner("");
+  const names = gone.slice(0, 4).map(c => c.name).join(", ");
+  banner(`<b>${gone.length} channel${gone.length === 1 ? " is" : "s are"} no longer on the DVR</b> (${esc(names)}${gone.length > 4 ? "…" : ""}), for example ended events or removed channels. They're marked missing and keep their places until you remove them.`,
+    [{ label: `Remove ${gone.length}`, primary: true, run: () => { const n = forgetMissing(gone.map(c => c.uid)); touch(); toast(`Removed ${n} missing channel${n === 1 ? "" : "s"}`, "ok"); } },
+     { label: "Show them", run: () => setStatusFilter("missing") }]);
+}
 function touch() { S.dirty = true; persistLayout(); render(); }
 
 /* ---------- Grouping helpers ---------- */
@@ -856,7 +899,7 @@ function statusMatch(c, st) {
 }
 function visible(c) {
   if (srcOff(c)) return false;
-  if (S.status && !statusMatch(c, S.status)) return false;
+  if (S.statuses.size && ![...S.statuses].some(k => statusMatch(c, k))) return false;
   if (!S.showHidden && c.hidden && !isNew(c.uid)) return false;
   if (S.sources.size && !S.sources.has(c.deviceId)) return false;
   if (S.filter) { const f = S.filter; return c.name.toLowerCase().includes(f) || String(c.number).includes(f) || c.callsign.toLowerCase().includes(f); }
@@ -1287,28 +1330,32 @@ $("#sourcesBtn").addEventListener("click", () => {
 // ----- filters: what you see, never what's saved
 function statusCounts() { const n = {}; for (const [k] of STATUSES) n[k] = 0; for (const c of S.channels.values()) { if (srcOff(c)) continue; for (const [k] of STATUSES) if (statusMatch(c, k)) n[k]++; } return n; }
 function renderFilters() {
-  const n = statusCounts(), st = STATUSES.find(x => x[0] === S.status);
-  if (S.status && !n[S.status] && S.status !== "stacked" && S.status !== "dupall") S.status = ""; // nothing left to review: back to all
-  const b = $("#statusPick"); b.classList.toggle("filtering", !!S.status);
-  b.innerHTML = S.status ? `<span class="k">Status:</span> ${esc(st[1])} ▾` : `<span class="k">Status:</span> All${n.review ? ` <span class="cnt">· ${n.review} Need Review</span>` : ""} ▾`;
-  const active = S.status || S.sources.size || S.filter;
+  const n = statusCounts();
+  for (const k of [...S.statuses]) if (!n[k] && k !== "stacked" && k !== "dupall") S.statuses.delete(k); // nothing left to review
+  const on = STATUSES.filter(x => S.statuses.has(x[0]));
+  const b = $("#statusPick"); b.classList.toggle("filtering", on.length > 0);
+  b.innerHTML = on.length ? `<span class="k">Status:</span> ${esc(on.length > 2 ? `${on.length} filters` : on.map(x => x[1]).join(" + "))} ▾` : `<span class="k">Status:</span> All${n.review ? ` <span class="cnt">· ${n.review} Need Review</span>` : ""} ▾`;
+  const active = S.statuses.size || S.sources.size || S.filter;
   $("#clearFilters").style.display = active ? "" : "none";
   const fb = $("#filterBar"); fb.style.display = active ? "" : "none";
   if (active) {
     const all = [...S.channels.values()].filter(c => !srcOff(c)), shown = all.filter(visible).length;
-    const parts = [S.filter && `“${esc(S.filter)}”`, S.sources.size && `${S.sources.size} source${S.sources.size === 1 ? "" : "s"}`, st && esc(st[1].toLowerCase())].filter(Boolean);
+    const parts = [S.filter && `“${esc(S.filter)}”`, S.sources.size && `${S.sources.size} source${S.sources.size === 1 ? "" : "s"}`, on.length && esc(on.map(x => x[1].toLowerCase()).join(" or "))].filter(Boolean);
     $("#filterText").innerHTML = `Showing <b>${shown}</b> of ${all.length} channels · ${parts.join(" · ")}`;
     const acts = [];
-    if (S.status === "dup" || (S.status === "review" && n.dup)) acts.push(`<button data-fa="resolve">Resolve Duplicates…</button>`);
-    if (S.status === "review" || S.status === "new" || S.status === "missing") acts.push(`<button data-fa="reviewed">Mark These Reviewed</button>`);
-    if (S.status === "missing") acts.push(`<button data-fa="forget">Remove Missing Channels…</button>`);
+    if (hasStatus("dup") || (hasStatus("review") && n.dup)) acts.push(`<button data-fa="resolve">Resolve Duplicates…</button>`);
+    if (hasStatus("review") || hasStatus("new") || hasStatus("missing")) acts.push(`<button data-fa="reviewed">Mark These Reviewed</button>`);
+    if (hasStatus("missing")) acts.push(`<button data-fa="forget">Remove Missing Channels…</button>`);
     $("#filterActions").innerHTML = acts.join("");
   }
 }
 $("#statusPick").addEventListener("click", e => { e.stopPropagation(); const n = statusCounts();
-  openMenu([{ label: "All Channels", html: `<span class="k" style="font-size:11px">VIEW FILTER · doesn't change what's saved</span><br><span class="sw ${S.status ? "" : "on"}"></span><b>All Channels</b>`, run: () => { S.status = ""; render(); } },
-    ...STATUSES.map(([k, label, hint]) => ({ label, html: `<span class="sw ${S.status === k ? "on" : ""}"></span>${esc(label)} <span class="k">(${n[k]}) · ${esc(hint)}</span>`, run: () => { S.status = k; render(); } }))], e.currentTarget); });
-$("#clearFilters").addEventListener("click", () => { S.status = ""; S.sources = new Set(); S.filter = ""; $("#search").value = ""; renderChips(); render(); });
+  const anchor = e.currentTarget;
+  const open = () => openMenu([{ label: "All Channels", html: `<span class="k" style="font-size:11px">VIEW FILTER · turn on several to combine · doesn't change what's saved</span><br><span class="sw ${S.statuses.size ? "" : "on"}"></span><b>All Channels</b>`, run: () => { S.statuses.clear(); render(); } },
+    ...STATUSES.map(([k, label, hint]) => ({ label, html: `<span class="sw ${S.statuses.has(k) ? "on" : ""}"></span>${esc(label)} <span class="k">(${statusCounts()[k]}) · ${esc(hint)}</span>`,
+      run: () => { S.statuses.has(k) ? S.statuses.delete(k) : S.statuses.add(k); render(); setTimeout(open, 0); } }))], anchor);
+  open(); });
+$("#clearFilters").addEventListener("click", () => { S.statuses.clear(); S.sources = new Set(); S.filter = ""; $("#search").value = ""; renderChips(); render(); });
 $("#filterActions").addEventListener("click", e => { const a = e.target.closest("[data-fa]")?.dataset.fa; if (!a) return;
   if (a === "resolve") tool("Resolve duplicates").run();
   if (a === "forget") tool("Remove missing channels").run();
@@ -1545,16 +1592,16 @@ async function saveRules(g, R) {
   } catch (e) { toast("Couldn't save rules: " + e.message, "err"); }
 }
 async function refileGroup(g) {
-  if (guidePromise) await guidePromise;
+  if (guidePromise) await busy("Reading guide data…", guidePromise);
   proposalDialog(`Re-file “${g.name}”`, "These channels match a different group.", await proposals({ uids: [...(S.layout.members[g.id] || [])] }), n => `Moved ${n} out of “${g.name}”`);
 }
 async function autoGroup(asIs = false) {
-  if (guidePromise) { toast("Waiting for guide data…"); await guidePromise; }
+  if (guidePromise) await busy("Reading guide data…", guidePromise);
   proposalDialog("Auto-file Unsorted", asIs ? "Using playlist group names as-is, where they exist." : "Where the rules would put each unsorted channel.",
     await proposals({ uids: [...(S.layout.members[UNSORTED] || [])], asIs }), n => `Filed ${n} channel${n === 1 ? "" : "s"}`);
 }
 async function refileAll() {
-  if (guidePromise) await guidePromise;
+  if (guidePromise) await busy("Reading guide data…", guidePromise);
   const uids = [UNSORTED, ...S.layout.groups.map(g => g.id)].flatMap(g => S.layout.members[g] || []);
   proposalDialog("Re-file every channel", "Every channel the current rules would put somewhere else.", await proposals({ uids }), n => `Moved ${n} channel${n === 1 ? "" : "s"}`);
 }
@@ -1605,6 +1652,10 @@ const TOOL_ITEMS = () => [
 ];
 const tool = prefix => TOOL_ITEMS().find(it => it !== "-" && it.label.startsWith(prefix));
 const MORE_KEEP = ["Re-file every channel", "Auto-group unsorted using M3U", "Sort every group by", "Remove empty groups", "Remove missing channels"];
+$("#addGroupBtn").addEventListener("click", () => addGroupDialog());
+$("#rulesBtn").addEventListener("click", e => { e.stopPropagation();
+  openMenu([{ label: "", html: `<span class="k" style="font-size:11px">RULES FOR WHICH GROUP?</span>`, run: () => {} },
+    ...S.layout.groups.map(g => ({ label: g.name, html: `<span class="swatch" style="display:inline-block;width:9px;height:9px;border-radius:3px;background:${g.color || "#888"};margin-right:6px"></span>${esc(g.name)}`, run: () => rulesDialog(g) }))], e.currentTarget); });
 $("#moreBtn").addEventListener("click", e => openMenu([...MORE_KEEP.map(tool).filter(Boolean), "-", tool("About Channels Lineup")].filter(Boolean), e.currentTarget));
 $("#managedBtn").addEventListener("click", () => tool("Managed collections").run());
 
@@ -1934,6 +1985,7 @@ async function boot() {
       if (!S.layout.tipSeen) toast("Tip: drag channels to move them · right-click a channel for actions · ⌘/Ctrl- or Shift-click to select several");
       else persistLayout();
     });
+    staleBanner();
     if (!S.channels.size) note("The DVR returned no channels.", "bad");
     if (S.offline?.size) note(`Couldn't load channels from ${fmtList([...S.offline.values()])}. ${opened.offlineKept ? `${opened.offlineKept} of their channels are marked missing but keep their places and are still saved.` : ""} Try Reload channels.`, "bad");
     if (S.deletedWarn) { note(S.deletedWarn, "warn"); S.deletedWarn = null; }
@@ -1966,25 +2018,36 @@ the app: click **?** in the toolbar, or a **?** next to a feature.
 1. **Open the app** and enter your Channels DVR's address: its IP or hostname with port 8089 (e.g.
    `192.168.1.50:8089`), the same address you use for the DVR's web admin. Every channel from every source starts
    in **Unsorted**.
-2. **Click Auto-file** at the top of the Unsorted column. A list of moves appears ("CNN → News · name matches
+2. **Set up your sources first: click Sources…** For each source, choose:
+   - **Include**: a normal source.
+   - **Include as dynamic**: a source whose channels come and go, such as live sports events. Its channels always
+     go to their own group, sorted automatically, and ended ones disappear on their own. See [Sources](#sources).
+   - **Exclude**: left out of your collections.
+
+   Do this before filing, so event channels don't end up spread across your groups.
+3. **Choose the collection** in the header: an existing one, such as one you made in Channels, or **New…** to
+   create one. If it already has channels, they're placed as it has them.
+4. **Click Auto-file** at the top of the Unsorted column. A list of moves appears ("CNN → News · name matches
    CNN"), each with a switch. Switch off any you disagree with, then click **Move**.
-3. **Arrange.** Drag channels between groups and drag columns to reorder groups. Adjust the [rules](#rules) for
-   anything that keeps landing in the wrong place.
-4. **Save.** Pick a collection in the header (or create one with **New…**), check it with **Preview**, then click
-   **Save to DVR**. The collection's previous contents are kept, so you can go back (see
-   [Earlier versions](#earlier-versions)).
-5. **Show the collection in Channels.** In the DVR's web admin, go to Settings → **Channel Collections** →
+5. **Arrange.** Drag channels between groups and drag columns to reorder groups. Use **+ Group** to add a group and
+   **Rules…** to change what gets filed where (see [Groups](#groups) and [Rules](#rules)).
+6. **Save.** Check the result with **Preview**, then click **Save to DVR**. The collection's previous contents are
+   kept, so you can go back (see [Earlier versions](#earlier-versions)).
+7. **Show the collection in Channels.** In the DVR's web admin, go to Settings → **Channel Collections** →
    **Add Collection** and add it. A collection only appears in the Channels apps once it's added there; see
    [Showing collections in Channels](#showing-collections-in-channels).
-6. **Leave it running.** New channels are filed and saved automatically and flagged for review
-   (**Status ▾ → Needs review**).
+8. **Leave it running.** New channels are filed and saved automatically and flagged for review
+   (**Status ▾ → Needs Review**).
+
+Moving to a new install? ⚙ Settings → **Export layout** on the old one and **Import layout** on the new one brings
+your groups, rules and choices across.
 
 ## The screen
 
 | Area | What's there |
 |---|---|
 | Header | Connection status (click it for what was loaded and any problems) · **↻ Update Now** · the collection to save into · **New…** · **Sources…** · **Collections…** · **Preview** · **Save to DVR** |
-| Toolbar | Filters: search (`/`), **Show** (sources), **Status** (Needs review, New, Duplicates, Missing, Stacked). Tools: Jump to Group, Arrange Groups, **# Number Rows**, ⚙ Settings, **?** Help, ••• more |
+| Toolbar | Filters: search (`/`), **Show** (sources), **Status** (Needs Review, New, Duplicates, Missing, Stacked; turn on several to combine them). Tools: Jump to Group, **+ Group**, **Rules…**, Arrange Groups, **# Number Rows**, ••• more (including **About**), ⚙ Settings, **?** Help |
 | Board | One column per group, in saved order. **Unsorted** is first; **Excluded** is last and is never saved |
 
 Hover over a channel for its details: source, number, Gracenote ID, guide content, and the rule that filed it.
@@ -2002,7 +2065,8 @@ Channels hidden on the DVR don't appear and aren't saved.
 
 A group is a column on the board and a section of the saved collection, in board order.
 
-- **Add a group:** the **+ Add Group** column at the end of the board, or a column's **⋯ → Add group after this…**.
+- **Add a group:** **+ Group** in the toolbar, the **+ Add Group** column at the end of the board, or a column's
+  **⋯ → Add group after this…**.
 - **Reorder:** drag a column header, use **⋯ → Move left / Move right**, or **Arrange Groups** for a compact list.
 - **Column ⋯ menu:** Rules…, Re-file this group…, sort (by number, name, source and more), Rename…, Change
   colour, Collapse, where the group is saved, and Delete group (its channels go back to Unsorted).
@@ -2029,8 +2093,8 @@ writes.
 
 ## Rules
 
-Rules decide which group a channel goes to. Every group has its own rules; open them with the column's
-**⋯ → Rules…**.
+Rules decide which group a channel goes to. Every group has its own rules; open them with **Rules…** in the
+toolbar (then pick the group) or the column's **⋯ → Rules…**.
 
 ### How a channel is filed
 
@@ -2041,7 +2105,9 @@ The rules of all groups are checked together and the first match decides:
    channel's name, then guide data (a category filling at least 55% of the next 24 hours). Anything left goes to
    the group marked **Antenna channels that nothing else matches go here**.
 3. For channels from **playlists**: the playlist group or genre. A playlist group no rule recognizes becomes a group
-   with that name (switch this off in ⚙ Settings → **Playlist groups become groups**).
+   with that name (switch this off in ⚙ Settings → **Playlist groups become groups**). Labels that aren't
+   categories are skipped: quality tags such as HD or 4K, catch-alls such as "General", and a label every
+   channel of a source has.
 4. **Guide data:** the kind of program that fills most of the next 24 hours.
 5. **DVR categories:** categories the DVR itself lists for the channel.
 6. **Channel name or call sign.**
@@ -2440,6 +2506,33 @@ def reach_detail(url):
         return ""
 
 
+def log(msg):
+    """One line in the container log (docker logs / Portainer → Logs)."""
+    print(f"{time.strftime('%Y-%m-%d %H:%M:%S')} {msg}", flush=True)
+
+
+def host_alias():
+    """The name a container uses for the machine it runs on, if it's in one."""
+    for name, marker in (("host.containers.internal", "/run/.containerenv"), ("host.docker.internal", "/.dockerenv")):
+        if os.path.exists(marker):
+            try:
+                socket.getaddrinfo(name, None)
+                return name
+            except OSError:
+                return ""
+    return ""
+
+
+def host_alias_url(url):
+    alias = host_alias()
+    if not alias:
+        return ""
+    p = urllib.parse.urlsplit(url)
+    if not p.hostname or p.hostname == alias:
+        return ""
+    return urllib.parse.urlunsplit((p.scheme, alias + (f":{p.port}" if p.port else ""), p.path, p.query, p.fragment))
+
+
 def bareaddr(url):
     return re.sub(r"^https?://", "", url or "")
 
@@ -2758,6 +2851,7 @@ class Snapshot:
     def load(self, layout):
         """Channels plus playlist categories (no guide data yet: see load_guide)."""
         L = layout or {}
+        self._t0 = time.time()
         self.devices = self.get("/devices") or []
         self.prio = {d["DeviceID"]: i for i, d in enumerate(self.devices)}
         self.stack_found, self.priority_raw = None, {}
@@ -2771,7 +2865,7 @@ class Snapshot:
                     except (TypeError, ValueError):
                         pass
             for k, v in st.items():
-                if re.search(r"stack", k, re.I) and isinstance(v, str) and re.search(r"guide|program|number|channel", v, re.I):
+                if re.search(r"stack|merge_mode", k, re.I) and isinstance(v, str) and re.search(r"guide|program|number|channel", v, re.I):
                     self.stack_found = {"key": k, "value": "guide" if re.search(r"guide|program", v, re.I) else "number"}
                     break
         except Exception:
@@ -2878,6 +2972,10 @@ class Snapshot:
         self.m3u_summary = (f"Read M3U groups for {with_group} channel{'' if with_group == 1 else 's'}" if devs else "") + \
             (f" · couldn't read: {', '.join(misses)}" if misses else "")
         self.m3u_misses = misses
+        log(f"Read {len(self.ch)} channels from {len(self.devices)} sources in {(time.time() - getattr(self, '_t0', time.time())) * 1000:.0f} ms"
+            + (f"; offline: {', '.join(self.offline.values())}" if self.offline else "")
+            + (f"; {self.m3u_summary}" if self.m3u_summary else "")
+            + (f"; stacking: {self.stack_found['value']} ({self.stack_found['key']})" if self.stack_found else "; stacking setting not found on the DVR"))
 
     def load_ref(self, url):
         """A category playlist (e.g. a FastChannels feed): labels channels that have no group yet, by Gracenote ID, then name."""
@@ -2906,10 +3004,14 @@ class Snapshot:
             try:
                 if refresh:
                     _guide_cache["at"] = 0
+                t0 = time.time()
                 r = guide_profiles(self.dvr)
                 profiles = r.get("profiles") or []
+                log(f"Guide data: {len(profiles)} stations read in {(time.time() - t0) * 1000:.0f} ms"
+                    + (f" ({'; '.join(map(str, r.get('notes') or []))[:300]})" if not profiles else ""))
             except Exception as e:
                 profiles, r = [], {"notes": [str(e)]}
+                log(f"Guide data couldn't be read: {type(e).__name__}: {e}")
             idx = {}
             for p in profiles:
                 for k in p["keys"]:
@@ -3096,9 +3198,10 @@ class Lineup:
                 c.pop(k, None)
         self.devices, self.prio, self.hidden_uids = snap.devices, snap.prio, snap.hidden_uids
         seed_layout_rules(self.L)
-        self.rules = Rules(self.L, self.devices)
         self.stack_found = (snap.stack_found or {}).get("value")
         self.ch = dict(snap.ch)
+        self.rules = Rules(self.L, self.devices)
+        self.rules.vague = self.vague_groups()
         self.missing = {}
         self.key_override = {}
         self.collections = None
@@ -3176,6 +3279,14 @@ class Lineup:
         self.L["knownInfo"] = {u: dict({"name": c["name"], "number": c["number"], "key": c["key"], "hdhr": c["hdhr"], "logo": c["logo"],
                                         "source": c["source"]}, **({"missing": True, "reason": c["reason"]} if c.get("missing") else {}))
                                for u, c in self.ch.items()}
+
+    def vague_groups(self):
+        """Playlist group titles shared by every channel of a source (5 or more): a label like "HD", not a category."""
+        by_dev = {}
+        for c in self.ch.values():
+            if not c.get("missing"):
+                by_dev.setdefault(c["deviceId"], []).append(c.get("m3uGroup") or "")
+        return {(d, gs[0]) for d, gs in by_dev.items() if len(gs) >= 5 and gs[0] and all(g == gs[0] for g in gs)}
 
     def enforce_dynamic(self):
         """Each dynamic (event) source: its group exists, its channels are in it, sorted."""
@@ -3368,6 +3479,7 @@ class Lineup:
                 self.L[k] = settings[k]
         seed_layout_rules(self.L)
         self.rules = Rules(self.L, self.devices)
+        self.rules.vague = self.vague_groups()
 
     def rule_moves(self, old):
         """Channels whose destination changed because the rules changed, as suggestions (same shape as propose)."""
@@ -3594,6 +3706,7 @@ class Lineup:
             backup_collection(slug, p["name"], before)  # Collections… → Versions can put it back
         self.put(f"/dvr/collections/channels/{urllib.parse.quote(slug)}", dict(fresh, items=p["items"]))
         self.L.setdefault("lastSaved", {})[slug] = [_jstr(x) for x in p["items"]]
+        log(f"Saved collection “{p['name']}”: {len(p['items'])} channels{' (created)' if p.get('create') else ''}")
         return slug
 
     def page_json(self):
@@ -3926,7 +4039,8 @@ class Scheduler:
 # edited like any other. See DESIGN.md → Rules.
 
 RULE_KINDS = ("custom", "networks", "names", "playlist", "guide", "language", "categories")
-GENERIC_PLAYLIST = re.compile(r"^(undefined|none|other|misc|all|channels?)$", re.I)
+# Playlist group titles that say nothing about content (quality tags, catch-alls): never made into groups
+GENERIC_PLAYLIST = re.compile(r"^(undefined|none|other|others|misc|miscellaneous|all|channels?|general|default|uncategori[sz]ed|unknown|live|live tv|tv|fast|free|hd|sd|fhd|uhd|4k|8k|hevc|h\.?26[45]|1080p?|720p?|backup)$", re.I)
 _META = re.compile(r"([.^$*+?{}\[\]\\|()])")
 
 
@@ -4058,6 +4172,7 @@ class Rules:
 
     def __init__(self, L, devices=()):
         self.L = L
+        self.vague = set()  # (deviceId, group title) pairs that cover a whole source: a label, not a category
         self.group_ids = [g["id"] for g in L["groups"]]
         self.src_names = {d["DeviceID"]: d.get("FriendlyName") or d["DeviceID"] for d in devices}
         pos = {g: i for i, g in enumerate(self.group_ids)}
@@ -4173,7 +4288,8 @@ class Rules:
                 r, m = self.map_label(gen)
             if r:
                 return G(r["group"], f"M3U group “{grp}”" if grp else f"M3U genres “{gen}”")
-            if grp and self.L.get("playlistGroups") is not False and not GENERIC_PLAYLIST.match(first_group(grp)):
+            if (grp and self.L.get("playlistGroups") is not False and not GENERIC_PLAYLIST.match(first_group(grp).strip())
+                    and (c.get("deviceId"), grp) not in self.vague):
                 return {"name": first_group(grp)}, f"M3U group “{grp}”"
         gt = self.guide_type(c)
         if gt:
@@ -4536,7 +4652,11 @@ class Handler(BaseHTTPRequestHandler):
         if path == "/local/help" and method == "GET":
             return self._send(200, GUIDE, "text/markdown; charset=utf-8")
         if path.startswith("/local/engine/"):
-            return self._engine(path[len("/local/engine/"):], method)
+            op, t0 = path[len("/local/engine/"):], time.time()
+            try:
+                return self._engine(op, method)
+            finally:
+                log(f"{op}: {(time.time() - t0) * 1000:.0f} ms")
         if path.startswith("/local/m3u/") and method == "GET":
             dev = urllib.parse.unquote(path[len("/local/m3u/"):])
             entries, origin, notes = m3u_for_device(self.dvr, dev)
@@ -4552,15 +4672,28 @@ class Handler(BaseHTTPRequestHandler):
             hit = _img_cache.get(url)
             if hit is None:
                 hit = (b"", "")
-                for attempt in range(2):  # retry once; failures are never cached
+                # In a container, a logo served from this same machine by its LAN name may not be reachable
+                # (Podman maps that address to the container itself): then try the host alias.
+                import errno
+                tries = [url, url]
+                while tries:
+                    u = tries.pop(0)
                     try:
-                        req = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0 (ChannelsLineup)"})
-                        with _urlopen(req, 15) as r:
+                        req = urllib.request.Request(u, headers={"User-Agent": "Mozilla/5.0 (ChannelsLineup)"})
+                        with _urlopen(req, 8) as r:
                             hit = (r.read(2_000_000), r.headers.get("Content-Type", "image/png"))
                         break
                     except Exception as e:
+                        if u != url:
+                            break
+                        if Handler.img_error != f"{type(e).__name__}: {e}"[:300]:
+                            log(f"Logo couldn't be fetched ({urllib.parse.urlsplit(url).netloc}): {type(e).__name__}: {e}")
                         Handler.img_error = f"{type(e).__name__}: {e}"[:300]
-                        time.sleep(0.3)
+                        code = getattr(getattr(e, "reason", None), "errno", None)
+                        if code in (errno.ENETUNREACH, errno.EHOSTUNREACH, errno.ECONNREFUSED) and host_alias_url(url):
+                            tries = [host_alias_url(url)]  # unreachable by name: try the host alias instead
+                        else:
+                            time.sleep(0.2)
                 if hit[0]:
                     if len(_img_cache) > 3000:
                         _img_cache.clear()

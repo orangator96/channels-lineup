@@ -8,25 +8,36 @@ the app: click **?** in the toolbar, or a **?** next to a feature.
 1. **Open the app** and enter your Channels DVR's address: its IP or hostname with port 8089 (e.g.
    `192.168.1.50:8089`), the same address you use for the DVR's web admin. Every channel from every source starts
    in **Unsorted**.
-2. **Click Auto-file** at the top of the Unsorted column. A list of moves appears ("CNN → News · name matches
+2. **Set up your sources first: click Sources…** For each source, choose:
+   - **Include**: a normal source.
+   - **Include as dynamic**: a source whose channels come and go, such as live sports events. Its channels always
+     go to their own group, sorted automatically, and ended ones disappear on their own. See [Sources](#sources).
+   - **Exclude**: left out of your collections.
+
+   Do this before filing, so event channels don't end up spread across your groups.
+3. **Choose the collection** in the header: an existing one, such as one you made in Channels, or **New…** to
+   create one. If it already has channels, they're placed as it has them.
+4. **Click Auto-file** at the top of the Unsorted column. A list of moves appears ("CNN → News · name matches
    CNN"), each with a switch. Switch off any you disagree with, then click **Move**.
-3. **Arrange.** Drag channels between groups and drag columns to reorder groups. Adjust the [rules](#rules) for
-   anything that keeps landing in the wrong place.
-4. **Save.** Pick a collection in the header (or create one with **New…**), check it with **Preview**, then click
-   **Save to DVR**. The collection's previous contents are kept, so you can go back (see
-   [Earlier versions](#earlier-versions)).
-5. **Show the collection in Channels.** In the DVR's web admin, go to Settings → **Channel Collections** →
+5. **Arrange.** Drag channels between groups and drag columns to reorder groups. Use **+ Group** to add a group and
+   **Rules…** to change what gets filed where (see [Groups](#groups) and [Rules](#rules)).
+6. **Save.** Check the result with **Preview**, then click **Save to DVR**. The collection's previous contents are
+   kept, so you can go back (see [Earlier versions](#earlier-versions)).
+7. **Show the collection in Channels.** In the DVR's web admin, go to Settings → **Channel Collections** →
    **Add Collection** and add it. A collection only appears in the Channels apps once it's added there; see
    [Showing collections in Channels](#showing-collections-in-channels).
-6. **Leave it running.** New channels are filed and saved automatically and flagged for review
-   (**Status ▾ → Needs review**).
+8. **Leave it running.** New channels are filed and saved automatically and flagged for review
+   (**Status ▾ → Needs Review**).
+
+Moving to a new install? ⚙ Settings → **Export layout** on the old one and **Import layout** on the new one brings
+your groups, rules and choices across.
 
 ## The screen
 
 | Area | What's there |
 |---|---|
 | Header | Connection status (click it for what was loaded and any problems) · **↻ Update Now** · the collection to save into · **New…** · **Sources…** · **Collections…** · **Preview** · **Save to DVR** |
-| Toolbar | Filters: search (`/`), **Show** (sources), **Status** (Needs review, New, Duplicates, Missing, Stacked). Tools: Jump to Group, Arrange Groups, **# Number Rows**, ⚙ Settings, **?** Help, ••• more |
+| Toolbar | Filters: search (`/`), **Show** (sources), **Status** (Needs Review, New, Duplicates, Missing, Stacked; turn on several to combine them). Tools: Jump to Group, **+ Group**, **Rules…**, Arrange Groups, **# Number Rows**, ••• more (including **About**), ⚙ Settings, **?** Help |
 | Board | One column per group, in saved order. **Unsorted** is first; **Excluded** is last and is never saved |
 
 Hover over a channel for its details: source, number, Gracenote ID, guide content, and the rule that filed it.
@@ -44,7 +55,8 @@ Channels hidden on the DVR don't appear and aren't saved.
 
 A group is a column on the board and a section of the saved collection, in board order.
 
-- **Add a group:** the **+ Add Group** column at the end of the board, or a column's **⋯ → Add group after this…**.
+- **Add a group:** **+ Group** in the toolbar, the **+ Add Group** column at the end of the board, or a column's
+  **⋯ → Add group after this…**.
 - **Reorder:** drag a column header, use **⋯ → Move left / Move right**, or **Arrange Groups** for a compact list.
 - **Column ⋯ menu:** Rules…, Re-file this group…, sort (by number, name, source and more), Rename…, Change
   colour, Collapse, where the group is saved, and Delete group (its channels go back to Unsorted).
@@ -71,8 +83,8 @@ writes.
 
 ## Rules
 
-Rules decide which group a channel goes to. Every group has its own rules; open them with the column's
-**⋯ → Rules…**.
+Rules decide which group a channel goes to. Every group has its own rules; open them with **Rules…** in the
+toolbar (then pick the group) or the column's **⋯ → Rules…**.
 
 ### How a channel is filed
 
@@ -83,7 +95,9 @@ The rules of all groups are checked together and the first match decides:
    channel's name, then guide data (a category filling at least 55% of the next 24 hours). Anything left goes to
    the group marked **Antenna channels that nothing else matches go here**.
 3. For channels from **playlists**: the playlist group or genre. A playlist group no rule recognizes becomes a group
-   with that name (switch this off in ⚙ Settings → **Playlist groups become groups**).
+   with that name (switch this off in ⚙ Settings → **Playlist groups become groups**). Labels that aren't
+   categories are skipped: quality tags such as HD or 4K, catch-alls such as "General", and a label every
+   channel of a source has.
 4. **Guide data:** the kind of program that fills most of the next 24 hours.
 5. **DVR categories:** categories the DVR itself lists for the channel.
 6. **Channel name or call sign.**

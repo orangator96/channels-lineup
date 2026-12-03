@@ -109,7 +109,7 @@ class H(BaseHTTPRequestHandler):
             b=PLUTO.encode();self.send_response(200);self.send_header("Content-Length",str(len(b)));self.end_headers();self.wfile.write(b);return
         if p.startswith("/logo/"):
             b=DARK if "dark" in p else PADDED if "padded" in p else WHITE; self.send_response(200); self.send_header("Content-Type","image/png"); self.send_header("Content-Length",str(len(b))); self.end_headers(); self.wfile.write(b); return
-        if p=="/settings": return self.j({"device.priority.TVE-Comcast":"13","device.priority.M3U-Pluto":"12","device.priority.1053C0CA":"11","some.other":"x", **({"client.stack_duplicates":"guide"} if __import__("os").path.exists("/tmp/stackguide") else {})})
+        if p=="/settings": return self.j({"device.priority.TVE-Comcast":"13","device.priority.M3U-Pluto":"12","device.priority.1053C0CA":"11","some.other":"x", **({"client.stack_duplicates":"guide"} if __import__("os").path.exists("/tmp/stackguide") else {}), **({"clients.settings.global.lineup.merge_mode":"guide"} if __import__("os").path.exists("/tmp/mergemode") else {})})
         if p=="/mock/rename":
             colls[0]["slug"]="all-renamed"; colls[0]["name"]="Everything"; return self.j({})
         if p=="/mock/rename-keep-slug":

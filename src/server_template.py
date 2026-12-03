@@ -233,6 +233,33 @@ def reach_detail(url):
         return ""
 
 
+def log(msg):
+    """One line in the container log (docker logs / Portainer → Logs)."""
+    print(f"{time.strftime('%Y-%m-%d %H:%M:%S')} {msg}", flush=True)
+
+
+def host_alias():
+    """The name a container uses for the machine it runs on, if it's in one."""
+    for name, marker in (("host.containers.internal", "/run/.containerenv"), ("host.docker.internal", "/.dockerenv")):
+        if os.path.exists(marker):
+            try:
+                socket.getaddrinfo(name, None)
+                return name
+            except OSError:
+                return ""
+    return ""
+
+
+def host_alias_url(url):
+    alias = host_alias()
+    if not alias:
+        return ""
+    p = urllib.parse.urlsplit(url)
+    if not p.hostname or p.hostname == alias:
+        return ""
+    return urllib.parse.urlunsplit((p.scheme, alias + (f":{p.port}" if p.port else ""), p.path, p.query, p.fragment))
+
+
 def bareaddr(url):
     return re.sub(r"^https?://", "", url or "")
 
@@ -644,7 +671,11 @@ class Handler(BaseHTTPRequestHandler):
         if path == "/local/help" and method == "GET":
             return self._send(200, GUIDE, "text/markdown; charset=utf-8")
         if path.startswith("/local/engine/"):
-            return self._engine(path[len("/local/engine/"):], method)
+            op, t0 = path[len("/local/engine/"):], time.time()
+            try:
+                return self._engine(op, method)
+            finally:
+                log(f"{op}: {(time.time() - t0) * 1000:.0f} ms")
         if path.startswith("/local/m3u/") and method == "GET":
             dev = urllib.parse.unquote(path[len("/local/m3u/"):])
             entries, origin, notes = m3u_for_device(self.dvr, dev)
@@ -660,15 +691,28 @@ class Handler(BaseHTTPRequestHandler):
             hit = _img_cache.get(url)
             if hit is None:
                 hit = (b"", "")
-                for attempt in range(2):  # retry once; failures are never cached
+                # In a container, a logo served from this same machine by its LAN name may not be reachable
+                # (Podman maps that address to the container itself): then try the host alias.
+                import errno
+                tries = [url, url]
+                while tries:
+                    u = tries.pop(0)
                     try:
-                        req = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0 (ChannelsLineup)"})
-                        with _urlopen(req, 15) as r:
+                        req = urllib.request.Request(u, headers={"User-Agent": "Mozilla/5.0 (ChannelsLineup)"})
+                        with _urlopen(req, 8) as r:
                             hit = (r.read(2_000_000), r.headers.get("Content-Type", "image/png"))
                         break
                     except Exception as e:
+                        if u != url:
+                            break
+                        if Handler.img_error != f"{type(e).__name__}: {e}"[:300]:
+                            log(f"Logo couldn't be fetched ({urllib.parse.urlsplit(url).netloc}): {type(e).__name__}: {e}")
                         Handler.img_error = f"{type(e).__name__}: {e}"[:300]
-                        time.sleep(0.3)
+                        code = getattr(getattr(e, "reason", None), "errno", None)
+                        if code in (errno.ENETUNREACH, errno.EHOSTUNREACH, errno.ECONNREFUSED) and host_alias_url(url):
+                            tries = [host_alias_url(url)]  # unreachable by name: try the host alias instead
+                        else:
+                            time.sleep(0.2)
                 if hit[0]:
                     if len(_img_cache) > 3000:
                         _img_cache.clear()

@@ -27,16 +27,27 @@ jobs:
           PY38=$(python3.12 -m uv python find 3.8)
           $PY38 -m py_compile channels_lineup.py
           $PY38 -c "import importlib.util as u; s=u.spec_from_file_location('cl','channels_lineup.py'); m=u.module_from_spec(s); s.loader.exec_module(m); print(m.APP_VERSION, len(m.SEED_RULES), 'default rules')"
+      - uses: actions/setup-node@v7
+        with:
+          node-version: "22"
+      - name: Lint (undefined names in the server and the page)
+        run: |
+          python3.12 -m pip install -q pyflakes
+          sudo ln -sf "$(command -v python3.12)" /usr/local/bin/python3
+          tests/lint.sh
       - name: Release tag matches the app's version
         if: startsWith(github.ref, 'refs/tags/v')
         run: |
           v=$(python3.12 -c "import re;print(re.search(r'APP_VERSION = \"([^\"]+)\"', open('src/server_template.py').read()).group(1))")
           [ "v$v" = "${GITHUB_REF_NAME}" ] || { echo "Tag ${GITHUB_REF_NAME} but APP_VERSION is $v"; exit 1; }
+      - uses: actions/cache@v5
+        with:
+          path: ~/.cache/ms-playwright
+          key: playwright-${{ runner.os }}-${{ hashFiles('.github/workflows/docker.yml') }}
       - name: Tests (mock DVR + browser)
         run: |
           python3.12 -m pip install -q playwright
-          python3.12 -m playwright install --with-deps chromium
-          sudo ln -sf "$(command -v python3.12)" /usr/local/bin/python3
+          python3.12 -m playwright install --with-deps --only-shell chromium
           tests/run_all.sh
   image:
     needs: test
