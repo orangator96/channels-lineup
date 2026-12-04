@@ -773,8 +773,16 @@ function persistLayout() {
   saveTimer = setTimeout(writeLayout, 400);
 }
 // The layout carries a revision; the server refuses a stale write (the scheduled update changed it meanwhile).
-async function writeLayout() {
+// One save at a time: a second save sent while the first is on its way would carry the old revision and be refused
+// as if something else had changed the layout. Each waits for the one before, which updates S.layout.rev.
+let layoutChain = Promise.resolve();
+function writeLayout() {
   clearTimeout(saveTimer); saveTimer = null;
+  const p = layoutChain.then(writeLayoutNow);
+  layoutChain = p.catch(() => {});
+  return p;
+}
+async function writeLayoutNow() {
   if (!S.layout) return;
   S.layout.unsaved = !!S.dirty; // the scheduled update won't write to the DVR while you have unsaved changes
   try {
@@ -981,16 +989,17 @@ function chHTML(c, numbering = false) {
 const logoSrc = u => /^https?:\/\//.test(u) ? "/local/img?u=" + encodeURIComponent(u) + (S.logoGen ? "&v=" + S.logoGen : "") : u;
 // If the sorter's copy of a logo fails, load it straight from its address; only give up if that fails too
 function logoFallback(img) {
-  if (!img.dataset.fb && img.dataset.u) { S.logoFallbacks = (S.logoFallbacks || 0) + 1; scheduleLogoNote(); img.dataset.fb = "1"; img.removeAttribute("onload"); img.src = img.dataset.u; return; }
+  if (!img.dataset.fb && img.dataset.u) { S.logoFailed ||= new Set(); if (!S.logoFailed.has(img.dataset.u)) { S.logoFailed.add(img.dataset.u); scheduleLogoNote(); } img.dataset.fb = "1"; img.removeAttribute("onload"); img.src = img.dataset.u; return; }
   img.remove(); // keep the empty slot so rows stay aligned
 }
 let logoNoteTimer;
 function scheduleLogoNote() { clearTimeout(logoNoteTimer); logoNoteTimer = setTimeout(async () => {
-  let why = ""; try { why = (await api("/local/config")).imgError || ""; } catch {}
-  $("#logoStatus").innerHTML = `${S.logoOk || 0} analyzed${S.logoFallbacks ? ` · <span style="color:var(--warn)">${S.logoFallbacks} couldn't be fetched by the sorter and were loaded directly (no dark-logo fix or zoom for those)</span>${why ? `<br><span class="k">Reason: ${esc(why)}</span>` : ""}` : ""}`;
+  let why = ""; if (S.logoFailed?.size) try { why = (await api("/local/config")).imgError || ""; } catch {} // only worth asking when one failed
+  const ok = S.logoSeen?.size || 0, failed = S.logoFailed?.size || 0; // distinct logos, however often the board redraws
+  $("#logoStatus").innerHTML = `${ok} analyzed${failed ? ` · <span style="color:var(--warn)">${failed} couldn't be fetched by the sorter and were loaded directly (no dark-logo fix or zoom for those)</span>${why ? `<br><span class="k">Reason: ${esc(why)}</span>` : ""}` : ""}`;
 }, 1500); }
 function checkLogo(img) {
-  const u = img.dataset.u; if (!u) return; if (!img.dataset.fb) { S.logoOk = (S.logoOk || 0) + 1; scheduleLogoNote(); } S.logoTone ||= {}; S.logoTrim ||= {};
+  const u = img.dataset.u; if (!u) return; S.logoSeen ||= new Set(); if (!img.dataset.fb && !S.logoSeen.has(u)) { S.logoSeen.add(u); scheduleLogoNote(); } S.logoTone ||= {}; S.logoTrim ||= {};
   if (!S.logoTone[u]) {
     try {
       const nw = img.naturalWidth || 80, nh = img.naturalHeight || 60, W = 80, H = Math.max(8, Math.round(80 * nh / nw));
@@ -1299,7 +1308,10 @@ function openColMenu(gid, anchor) {
   openMenu(items, anchor);
 }
 function modal(html, onOk, wide = false, onCancel = null) {
-  $("#modal").onclick = null; $("#modal").onchange = null; // handlers from a previous dialog must not leak into this one
+  // handlers from a previous dialog must not leak into this one: on* properties are cleared, and listeners added
+  // with { signal: modalSignal() } go when the dialog does
+  const m = $("#modal"); m.onclick = m.onchange = m.oninput = null;
+  S.modalAC?.abort(); S.modalAC = new AbortController();
   $("#modal").innerHTML = html; $("#modal").classList.toggle("wide", wide); $("#modalBg").classList.add("show");
   const inp = $("#modal input[type=text]"), texts = $("#modal").querySelectorAll("input[type=text]");
   const first = $("#modal [autofocus]") || (texts.length === 1 ? inp : null); first?.focus(); if (first === inp) inp?.select();
@@ -1308,6 +1320,7 @@ function modal(html, onOk, wide = false, onCancel = null) {
   $("#modal").querySelector("[data-cancel]").onclick = () => done(false);
   $("#modal").onkeydown = e => { if (e.key === "Enter" && !e.target.matches("select,[type=search]")) done(true); if (e.key === "Escape") done(false); };
 }
+const modalSignal = () => S.modalAC.signal; // for addEventListener on the open dialog: removed when the next one opens
 function prompt2(title, desc, value, okLabel, cb) {
   modal(`<h3>${esc(title)}</h3>${desc ? `<p>${desc}</p>` : ""}<input type="text" value="${esc(value)}"><div class="row"><button data-cancel>Cancel</button><button class="primary" data-ok>${esc(okLabel)}</button></div>`, v => (v || title === "Category playlist") && cb(v));
 }
@@ -1403,7 +1416,7 @@ function sourcesDialog(opts = {}) {
   $("#modal").addEventListener("change", e => {
     const m = e.target.closest(".mode"); if (m) m.closest(".srcrow").querySelector(".dynopts").style.display = m.value === "dynamic" ? "" : "none";
     const dg = e.target.closest(".dgroup"); if (dg) dg.closest(".srcrow").querySelector(".dname").style.display = dg.value === "__new" ? "" : "none";
-  });
+  }, { signal: modalSignal() });
 }
 // ----- filters: what you see, never what's saved
 function statusCounts() { const n = {}; for (const [k] of STATUSES) n[k] = 0; for (const c of S.channels.values()) { if (srcOff(c)) continue; for (const [k] of STATUSES) if (statusMatch(c, k)) n[k]++; } return n; }
@@ -1691,9 +1704,8 @@ function rulesDialog(g, opts = {}) {
   const addTerm = inp => { const [r] = at(inp.dataset.addterm), v = inp.value.trim(); if (!v) return;
     r.terms = [...(r.terms || []), ...v.split(/\s*,\s*/).filter(Boolean)]; redraw(); $(`[data-addterm="${inp.dataset.addterm}"]`)?.focus(); };
   const m = $("#modal"); // one Enter-adds-a-term handler at a time: an earlier dialog's would act on its own, closed rules
-  if (m._termKey) m.removeEventListener("keydown", m._termKey, true);
-  m._termKey = e => { if (e.target.dataset?.addterm != null && e.key === "Enter") { e.preventDefault(); e.stopPropagation(); addTerm(e.target); } };
-  m.addEventListener("keydown", m._termKey, true);
+  m.addEventListener("keydown", e => { if (e.target.dataset?.addterm != null && e.key === "Enter") { e.preventDefault(); e.stopPropagation(); addTerm(e.target); } },
+    { capture: true, signal: modalSignal() });
   $("#modal").onclick = e => {
     const t = e.target;
     if (t.dataset.delterm != null) { const ri = +t.closest(".rule").dataset.ri; R.rules[ri].terms = R.rules[ri].terms.filter(x => x !== t.dataset.delterm); redraw(); }
@@ -1811,7 +1823,7 @@ $("#guideBtn").addEventListener("click", () => loadGuide(true));
 $("#logosBtn").addEventListener("click", async () => {
   try {
     const r = await busy("Refreshing logos…", api("/local/logos/refresh", { method: "POST" }));
-    S.logoGen = r.logoGen; S.logoTone = {}; S.logoTrim = {}; S.logoOk = 0; S.logoFallbacks = 0; render();
+    S.logoGen = r.logoGen; S.logoTone = {}; S.logoTrim = {}; S.logoSeen = new Set(); S.logoFailed = new Set(); render();
     toast(`Refreshing logos: ${r.cleared} cached logo${r.cleared === 1 ? "" : "s"} cleared; each is fetched again as it's shown.`, "ok");
   } catch (e) { toast(e.why || e.message, "err"); }
 });

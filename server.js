@@ -9,7 +9,7 @@
 const http = require("node:http"), fs = require("node:fs"), fsp = require("node:fs/promises"), path = require("node:path");
 const os = require("node:os"), dgram = require("node:dgram"), dns = require("node:dns").promises, { execFileSync, spawn } = require("node:child_process");
 const E = require("./src/engine.js");
-const { DvrNotSetUp, bareAddr, normaliseDvr, why, errCode, request, dvrIo, reachDetail } = require("./src/dvr_io.js");
+const { DvrNotSetUp, bareAddr, normaliseDvr, why, errCode, request, dvrIo, reachDetail, parseDns } = require("./src/dvr_io.js");
 
 const HERE = __dirname;
 const APP_VERSION = require("./package.json").version;
@@ -239,8 +239,15 @@ async function subscribeEvents() {
 
 // ---------------------------------------------------------------- events for open pages (/local/events)
 const pageStreams = new Set();
-function pageEvent(obj) { const s = `data: ${JSON.stringify(obj)}\n\n`; for (const res of pageStreams) res.write(s); }
-setInterval(() => { for (const res of pageStreams) res.write(": keep-alive\n\n"); }, 25000).unref();
+// A page that vanished (closed laptop, dropped Wi-Fi) may leave a broken socket behind: drop it, never let it throw
+function streamWrite(text) {
+  for (const res of pageStreams) {
+    if (res.destroyed || res.writableEnded) { pageStreams.delete(res); continue; }
+    try { res.write(text); } catch { pageStreams.delete(res); }
+  }
+}
+function pageEvent(obj) { streamWrite(`data: ${JSON.stringify(obj)}\n\n`); }
+setInterval(() => streamWrite(": keep-alive\n\n"), 25000).unref();
 
 // ---------------------------------------------------------------- finding a DVR (Welcome screen)
 // mDNS (Bonjour): Channels DVR advertises _channels_dvr._tcp.local. Multicast doesn't leave a container's bridge
@@ -266,30 +273,6 @@ function mdnsQuery(timeout = 1500) {
       sock.bind(0, () => { sock.send(q, 5353, "224.0.0.251"); setTimeout(done, timeout); });
     } catch { resolve([]); }
   });
-}
-function parseDns(b) {
-  let o = 12;
-  const name = (off, depth = 0) => {
-    const parts = [];
-    while (depth < 20) {
-      const len = b[off];
-      if (len === 0) { off++; break; }
-      if ((len & 0xc0) === 0xc0) { const [p] = name(((len & 0x3f) << 8) | b[off + 1], depth + 1); parts.push(p); off += 2; return [parts.join("."), off]; }
-      parts.push(b.toString("utf8", off + 1, off + 1 + len)); off += len + 1;
-    }
-    return [parts.join("."), off];
-  };
-  const qd = b.readUInt16BE(4), n = b.readUInt16BE(6) + b.readUInt16BE(8) + b.readUInt16BE(10), out = [];
-  for (let i = 0; i < qd; i++) { o = name(o)[1] + 4; }
-  for (let i = 0; i < n; i++) {
-    const [nm, o2] = name(o); const type = b.readUInt16BE(o2), len = b.readUInt16BE(o2 + 8), d = o2 + 10;
-    const r = { name: nm, type };
-    if (type === 1) r.data = [...b.subarray(d, d + 4)].join(".");
-    else if (type === 12) r.data = name(d)[0];
-    else if (type === 33) { r.port = b.readUInt16BE(d + 4); r.target = name(d + 6)[0]; }
-    out.push(r); o = d + len;
-  }
-  return out;
 }
 function gateway() { // the default route's gateway: on a bridge network, the machine the container runs on
   try {
@@ -448,7 +431,7 @@ async function route(req, res) {
   if (p === "/local/help" && method === "GET") return send(res, 200, await fsp.readFile(GUIDE_FILE), "text/markdown; charset=utf-8");
   if (p === "/local/events" && method === "GET") { // updates and DVR changes, for open pages
     res.writeHead(200, { "Content-Type": "text/event-stream", "Cache-Control": "no-store", Connection: "keep-alive" });
-    res.write(": hello\n\n"); pageStreams.add(res); req.on("close", () => pageStreams.delete(res)); return;
+    res.write(": hello\n\n"); pageStreams.add(res); req.on("close", () => pageStreams.delete(res)); res.on("error", () => pageStreams.delete(res)); return;
   }
   if (p === "/local/diagnostics" && method === "GET") return send(res, 200, await diagnostics(), "text/plain; charset=utf-8");
   if (p === "/local/layout") {

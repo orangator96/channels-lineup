@@ -76,4 +76,48 @@ async function reachDetail(url) {
   } catch { return ""; }
 }
 
-module.exports = { DvrNotSetUp, bareAddr, normaliseDvr, why, errCode, request, dvrIo, reachDetail };
+// A DNS message → its records. Anything on the network can send mDNS packets, so every read is bounds-checked: a
+// truncated or malformed packet throws (the caller skips it) instead of looping or reading past the end.
+function parseDns(b) {
+  const bad = () => { throw new Error("malformed DNS packet"); };
+  const need = (off, n) => { if (!Number.isInteger(off) || off < 0 || off + n > b.length) bad(); };
+  const name = (off, depth = 0) => {
+    if (depth > 10) bad(); // compression pointers pointing round in circles
+    const parts = [];
+    for (let labels = 0; ; labels++) {
+      if (labels > 127) bad();
+      need(off, 1);
+      const len = b[off];
+      if (len === 0) return [parts.join("."), off + 1];
+      if ((len & 0xc0) === 0xc0) {
+        need(off, 2);
+        const [rest] = name(((len & 0x3f) << 8) | b[off + 1], depth + 1);
+        parts.push(rest);
+        return [parts.join("."), off + 2];
+      }
+      if (len > 63) bad();
+      need(off + 1, len);
+      parts.push(b.toString("utf8", off + 1, off + 1 + len));
+      off += len + 1;
+    }
+  };
+  need(0, 12);
+  const qd = b.readUInt16BE(4), n = b.readUInt16BE(6) + b.readUInt16BE(8) + b.readUInt16BE(10), out = [];
+  let o = 12;
+  for (let i = 0; i < qd; i++) o = name(o)[1] + 4;
+  for (let i = 0; i < n; i++) {
+    const [nm, o2] = name(o);
+    need(o2, 10);
+    const type = b.readUInt16BE(o2), len = b.readUInt16BE(o2 + 8), d = o2 + 10;
+    need(d, len);
+    const r = { name: nm, type };
+    if (type === 1 && len >= 4) r.data = [...b.subarray(d, d + 4)].join(".");
+    else if (type === 12) r.data = name(d)[0];
+    else if (type === 33 && len >= 6) { r.port = b.readUInt16BE(d + 4); r.target = name(d + 6)[0]; }
+    out.push(r);
+    o = d + len;
+  }
+  return out;
+}
+
+module.exports = { DvrNotSetUp, bareAddr, normaliseDvr, why, errCode, request, dvrIo, reachDetail, parseDns };

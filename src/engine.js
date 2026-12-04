@@ -210,17 +210,19 @@ function guideShare(c, text) {
 const yes = v => !["no", "false", "0"].includes(String(v).toLowerCase());
 const pyFloat = v => { const s = String(v).trim(); const f = Number(s); if (s === "" || Number.isNaN(f)) throw new Error("not a number: " + v); return f; };
 const affiliateOf = c => jstr(first(c.raw?.Affiliate, c.raw?.affiliate, c.raw?.AffiliateName, ""));
+// A condition left blank matches nothing (an empty "contains" would otherwise match every channel)
+const filled = v => String(v ?? "").trim() !== "";
 const COND_FIELDS = {
-  name: ["name contains", (c, v) => `${c.name} ${c.callsign}`.toLowerCase().includes(v.toLowerCase())],
+  name: ["name contains", (c, v) => filled(v) && `${c.name} ${c.callsign}`.toLowerCase().includes(v.toLowerCase())],
   source: ["source is", (c, v) => c.deviceId === v],
-  playlist: ["playlist group contains", (c, v) => `${c.m3uGroup ?? ""} ${c.m3uGenres ?? ""}`.toLowerCase().includes(v.toLowerCase())],
-  guide: ["guide airs", (c, v, x) => guideShare(c, v) * 100 >= pyFloat(truthy(x) ? x : 50)],
+  playlist: ["playlist group contains", (c, v) => filled(v) && `${c.m3uGroup ?? ""} ${c.m3uGenres ?? ""}`.toLowerCase().includes(v.toLowerCase())],
+  guide: ["guide airs", (c, v, x) => filled(v) && guideShare(c, v) * 100 >= pyFloat(truthy(x) ? x : 50)],
   station: ["Gracenote ID is", (c, v) => String(v).split(",").map(s => s.trim()).filter(Boolean).includes(jstr(c.raw?.Station))],
   number: ["channel number between", (c, v, x) => (String(v).trim() ? numVal(v) : -1e18) <= numVal(c.number) && numVal(c.number) <= (String(x || "").trim() ? numVal(x) : 1e18)],
   antenna: ["antenna channel", (c, v) => !!c.hdhr === yes(v)],
-  affiliate: ["affiliate contains", (c, v) => affiliateOf(c).toLowerCase().includes(v.toLowerCase())],
+  affiliate: ["affiliate contains", (c, v) => filled(v) && affiliateOf(c).toLowerCase().includes(v.toLowerCase())],
   hd: ["HD", (c, v) => truthy(c.hd) === yes(v)],
-  category: ["DVR category contains", (c, v) => (c.categories || []).map(jstr).join(" ").toLowerCase().includes(v.toLowerCase())],
+  category: ["DVR category contains", (c, v) => filled(v) && (c.categories || []).map(jstr).join(" ").toLowerCase().includes(v.toLowerCase())],
 };
 function condText(cd, namesOfSources = null) {
   const f = cd.field; let v = cd.value ?? ""; const x = cd.value2 ?? "";
@@ -899,7 +901,14 @@ class Lineup {
     this.justArrived = [];
     for (const [u, c] of this.ch) if (!seen.has(u)) {
       L.members[UNSORTED].push(u);
-      if (!firstRun && !known.has(u) && !this.dynCfg(c.deviceId)) this.justArrived.push(u);
+      if (!firstRun && !known.has(u)) {
+        const dyn = this.dynCfg(c.deviceId);
+        if (!dyn) this.justArrived.push(u);
+        else if (this.log) { // a new live event: counted in the update summary ("events: N added")
+          const g = (L.groups || []).find(x => x.id === dyn.group);
+          this.log.new.push({ uid: u, name: c.name, source: c.source, group: g ? g.name : "", why: "event source" });
+        }
+      }
     }
     const liveKeys = new Set([...this.ch.values()].filter(c => !c.missing).map(c => jstr(c.key)));
     L.droppedKeys = dropped.filter(k => !liveKeys.has(k)).slice(-1000);
