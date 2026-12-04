@@ -42,7 +42,7 @@ your groups, rules and choices across.
 | Header | The **Collection** you save into (its menu also has **New collection…** and **Managed collections…**) · **Sources** · DVR status (click it for what was loaded and any problems) · **Update** (check the DVR now) · **Save to DVR** (a dot means unsaved changes) · **•••** whole-board tools · ⚙ Settings · **?** Help |
 | Filter bar | Search (`/`), the sources filter, the **Status** filter (Needs review, New, Duplicates, Missing, Stacked; turn on several to combine them), **Add group**, **Arrange groups**, **Jump to group** |
 | Board | One column per group, in saved order. **Unsorted** is first; **Excluded** is last and is never saved. Each group's header has **✎** (edit), **⇅** (sort) and **⋯** (more) |
-| ••• menu | Preview the saved order · Number rows · Sort every group by · Re-file every channel · Auto-group unsorted using M3U group names · Remove empty groups |
+| ••• menu | Preview the saved order · Sort every group by · Re-file every channel · Auto-group unsorted using M3U group names · Remove empty groups |
 
 Hover over a channel for its details: source, number, Gracenote ID, guide content, and the rule that filed it.
 Channels hidden on the DVR don't appear and aren't saved.
@@ -52,8 +52,9 @@ Channels hidden on the DVR don't appear and aren't saved.
 - Click a channel to select it; ⌘/Ctrl-click or Shift-click to select several. Drag them, or use the bar at the
   bottom of the screen.
 - Right-click a channel for its actions.
-- **••• → Number rows** shows a position box on every channel. Type positions (10, 20, 30; decimals go in
-  between), then click **Sort by my numbers**, and **Done** when you're finished.
+- **Set the order by typing numbers:** a group's **⇅ → Set the order by typing numbers…** puts a position box on each
+  of its rows (10, 20, 30…). Type a position (**35** goes between 30 and 40), then **Apply order**; **Cancel** leaves
+  the order as it was.
 
 ## Groups
 

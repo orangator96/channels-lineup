@@ -179,7 +179,7 @@ body.nochrome #moreBtn{display:none}
 .menu button .sub{margin-left:auto;padding-left:16px;color:var(--dim)}
 .menu .hdr{padding:6px 10px 4px;font-size:11px;color:var(--dim);text-transform:uppercase;letter-spacing:.05em}
 .menu .mi{display:flex;flex-direction:column;padding:4px 0;line-height:1.3}
-.numbar{display:inline-flex;align-items:center;gap:8px;padding:2px 4px 2px 12px;border:1px solid var(--accent);border-radius:var(--r);background:var(--accentbg)}
+.numsub{background:var(--accentbg);color:var(--text);font-size:12px}
 .menu hr{border:0;border-top:1px solid var(--line);margin:4px 0}
 .menu .danger{color:var(--bad)}
 .toast{position:fixed;bottom:20px;left:20px;max-width:min(640px,80vw);max-height:40vh;overflow:auto;background:var(--panel2);border:1px solid var(--line);border-radius:10px;padding:9px 14px;z-index:50;display:none;box-shadow:var(--shadow)}
@@ -320,9 +320,6 @@ body.nochrome #moreBtn{display:none}
     </div>
     <span class="spacer"></span>
     <div class="tgroup">
-      <span id="numBar" class="numbar" style="display:none"><span class="k">Numbering rows: type a number on any row</span>
-        <button id="applyNums" class="primary" title="Re-order every group by the numbers you typed">Sort by my numbers</button>
-        <button id="numMode" title="Leave numbering mode">Done</button></span>
       <button id="addGroupBtn" title="Add a group, with its name, colour, where it's saved and its rules"><i data-ic="plus"></i>Add group</button>
       <button class="ghost" id="arrangeBtn" title="Put the groups in order, in a compact list"><i data-ic="arrange"></i>Arrange groups</button>
       <select id="jumpSel" title="Scroll to a group"><option value="">Jump to group…</option></select>
@@ -968,11 +965,11 @@ function visible(c) {
   if (S.filter) { const f = S.filter; return c.name.toLowerCase().includes(f) || String(c.number).includes(f) || c.callsign.toLowerCase().includes(f); }
   return true;
 }
-function chHTML(c) {
+function chHTML(c, numbering = false) {
   const logo = c.logo ? `<div class="logo${S.logoTone?.[c.logo] === "dark" ? " darklogo" : ""}"><img src="${esc(logoSrc(c.logo))}" data-u="${esc(c.logo)}" loading="lazy" alt="" onload="checkLogo(this)" onerror="logoFallback(this)"></div>` : `<div class="logo"></div>`;
   const ov = S.layout.ord?.[c.uid] ?? "", bad = ov !== "" && !isFinite(parseFloat(ov));
-  const ord = S.numberMode ? `<input type="text" class="ord${bad ? " bad" : ""}" data-uid="${esc(c.uid)}" inputmode="decimal" value="${esc(S.layout.ord?.[c.uid] ?? "")}" title="Your number for this row. Rows are re-ordered when you click Sort by my numbers.">` : "";
-  return `<div class="ch${S.selected.has(c.uid) ? " sel" : ""}${c.hidden || c.missing ? " hidden" : ""}${S.numberMode ? " numbering" : ""}" draggable="${S.numberMode ? "false" : "true"}" data-uid="${esc(c.uid)}">
+  const ord = numbering ? `<input type="text" class="ord${bad ? " bad" : ""}" data-uid="${esc(c.uid)}" inputmode="decimal" value="${esc(S.layout.ord?.[c.uid] ?? "")}" title="Your number for this row. Rows are re-ordered when you click Sort by my numbers.">` : "";
+  return `<div class="ch${S.selected.has(c.uid) ? " sel" : ""}${c.hidden || c.missing ? " hidden" : ""}${numbering ? " numbering" : ""}" draggable="${S.numberMode ? "false" : "true"}" data-uid="${esc(c.uid)}">
     ${ord}${logo}<div class="num">${esc(c.number)}</div><div class="nm">${esc(c.name)}</div>
     ${c.missing ? `<span class="pill miss${(S.layout.missingAck || []).includes(c.uid) ? " ok" : ""}">missing</span>` : ""}
     ${isNew(c.uid) ? `<span class="pill new">new</span>` : ""}
@@ -1084,7 +1081,9 @@ function colHTML(gid, name, color, special, sub) {
       <span class="count">${vis.length === all.length ? all.length : `${vis.length}/${all.length}`}</span>
       ${special ? "" : `<button class="ghost gedit" data-gid="${gid}" title="Edit group: name, where it's saved, rules">${ic("edit")}</button>`}<button class="ghost colsort" data-gid="${gid}" title="Sort this group">${ic("sort")}</button><button class="ghost colmenu" data-gid="${gid}" title="Group options">${ic("more")}</button>
     </div>${sub ? `<div class="col-sub">${sub}</div>` : ""}
-    <div class="list${vis.length ? "" : " empty"}" data-gid="${gid}">${vis.map(chHTML).join("")}</div></section>`;
+    ${S.numberMode === gid ? `<div class="col-sub numsub">Type a position on any row. Rows are 10, 20, 30…, so <b>35</b> goes between 30 and 40. Enter moves down.
+      <div class="setbtns" style="margin-top:6px"><button class="primary" data-act="applynums">Apply order</button><button data-act="cancelnums">Cancel</button></div></div>` : ""}
+    <div class="list${vis.length ? "" : " empty"}" data-gid="${gid}">${vis.map(c => chHTML(c, S.numberMode === gid)).join("")}</div></section>`;
 }
 function render() {
   renderExtraColls();
@@ -1160,6 +1159,8 @@ $("#board").addEventListener("click", e => {
   const act = e.target.closest("[data-act]");
   if (act) { e.stopPropagation();
     if (act.dataset.act === "autofile") return autoGroup(false);
+    if (act.dataset.act === "applynums") return applyNumbers();
+    if (act.dataset.act === "cancelnums") return setNumberMode(null);
     }
   const ex = e.target.closest(".expand"); if (ex) { const g = S.layout.groups.find(g => g.id === ex.dataset.gid); if (g) { g.collapsed = false; persistLayout(); render(); } return; }
   if (e.target.closest(".ord")) return;
@@ -1269,12 +1270,12 @@ function openMenu(items, anchor) {
 function closeMenu() { $("#menu").classList.remove("show"); }
 document.addEventListener("click", e => { if (!e.target.closest("#menu") && !e.target.closest(".colmenu") && !e.target.closest(".colsort") && !e.target.closest("#moreBtn") && !e.target.closest(".dupbtn") && !e.target.closest("#srcPick")) closeMenu(); });
 
-function openSortMenu(gid, anchor) { openMenu([{ hdr: "Sort this group by" }, ...SORTS.map(([k, label]) => ({ label, run: () => sortGroups([gid], k).then(afterSort) }))], anchor); }
+function openSortMenu(gid, anchor) { openMenu([{ hdr: "Sort this group by" }, ...SORTS.filter(([k]) => k !== "mine").map(([k, label]) => ({ label, run: () => sortGroups([gid], k).then(afterSort) })),
+  "-", { label: "Set the order by typing numbers…", run: () => setNumberMode(gid) }], anchor); }
 function openColMenu(gid, anchor) {
   const g = S.layout.groups.find(g => g.id === gid);
   const items = [
     ...(g ? [{ label: "Edit group…", run: () => rulesDialog(g) }, "-"] : []),
-    ...(S.numberMode ? [{ label: "Renumber rows 10, 20, 30…", run: () => { renumber(gid, true); persistLayout(); render(); } }] : []),
     { label: "Remove missing channels in this group", run: () => { const n = forgetMissing([...(S.layout.members[gid] || [])]); toast(n ? `Removed ${n} missing channel${n === 1 ? "" : "s"}` : "No missing channels here", "ok"); if (n) touch(); } },
     { label: "Select all in this group", run: () => { (S.layout.members[gid] || []).filter(u => visible(S.channels.get(u))).forEach(u => S.selected.add(u)); render(); } },
   ];
@@ -1775,7 +1776,7 @@ const TOOL_ITEMS = () => [
       S.layout.refM3U || "", "Use", v => { S.layout.refM3U = v; persistLayout(); if (v) loadRefM3U(v); }) },
   "-",
   { label: "Arrange groups…", run: () => arrangeGroupsDialog() },
-  { label: "Sort every group by", sub: true, run: () => openMenu([{ hdr: "Sort every group by" }, ...SORTS.map(([k, label]) => ({ label, run: () => sortGroups(S.layout.groups.map(g => g.id), k).then(afterSort) }))], $("#moreBtn")) },
+  { label: "Sort every group by", sub: true, run: () => openMenu([{ hdr: "Sort every group by" }, ...SORTS.filter(([k]) => k !== "mine").map(([k, label]) => ({ label, run: () => sortGroups(S.layout.groups.map(g => g.id), k).then(afterSort) }))], $("#moreBtn")) },
   { label: "Remove empty groups", run: () => { S.layout.groups = S.layout.groups.filter(g => (S.layout.members[g.id] || []).length); touch(); } },
   "-",
   { label: "Remove missing channels…", run: () => {
@@ -1795,7 +1796,6 @@ const described = (it, desc) => it && { ...it, html: `<span class="mi"><span>${e
 $("#moreBtn").addEventListener("click", e => openMenu([
   { hdr: "Whole board" },
   described({ label: "Preview the saved order", run: openPreview }, "The channel list each collection will get, in order"),
-  described({ label: "Number rows", run: () => setNumberMode(true) }, "Type an order number on each row, then sort by them"),
   described(tool("Sort every group by"), "Sort the channels inside every group the same way"),
   "-",
   described(tool("Re-file every channel"), "Check every channel against the rules; you approve each move"),
@@ -1856,7 +1856,7 @@ $("#m3uIn").addEventListener("change", async e => {
 });
 $("#moveBtn").addEventListener("click", () => { moveUids([...S.selected], $("#moveTo").value); S.selected.clear(); touch(); });
 $("#clearSel").addEventListener("click", clearSel);
-function afterSort() { if (S.numberMode) allGids().forEach(g => renumber(g, true)); touch(); }
+function afterSort() { touch(); }
 function moveSelEdge(top) {
   for (const gid of allGids()) {
     const l = S.layout.members[gid] || []; const sel = l.filter(u => S.selected.has(u)); if (!sel.length) continue;
@@ -1882,19 +1882,19 @@ $("#autoSel").addEventListener("click", async () => {
   toast((r.moved.length ? `Filed ${r.moved.length}: ${fmtList(r.moved, 4)}` : "Nothing needed to move") + (r.none.length ? ` · no match for ${fmtList(r.none)}` : ""), "ok");
 });
 $("#toBottom").addEventListener("click", () => moveSelEdge(false));
-function setNumberMode(on) {
-  S.numberMode = on;
-  if (on) allGids().forEach(g => renumber(g)); // fill numbers from current order (keeps ones still in order)
-  $("#numBar").style.display = on ? "" : "none";
+// Set the order by numbers: one group at a time. Its rows get position boxes (10, 20, 30… from the current order);
+// Apply order sorts by them, Cancel leaves the order as it was.
+function setNumberMode(gid) {
+  S.numberMode = gid || null;
+  if (gid) { renumber(gid, true); setTimeout(() => { scrollToGroup(gid); document.querySelector(`.list[data-gid="${gid}"] .ord`)?.focus(); }, 50); }
   persistLayout(); render();
-  if (on) toast("Type a number on any row (decimals are fine, e.g. 15 goes between 10 and 20), then Sort by my numbers. Enter moves down.", "ok");
 }
-$("#numMode").addEventListener("click", () => setNumberMode(false));
-$("#applyNums").addEventListener("click", async () => {
-  const bad = [...document.querySelectorAll(".ord.bad")].length;
-  await sortGroups(allGids(), "mine"); touch();
-  toast(`Re-ordered by your numbers.${bad ? ` ${bad} row${bad === 1 ? "" : "s"} without a valid number went to the end of ${bad === 1 ? "its" : "their"} group.` : ""}`, "ok");
-});
+async function applyNumbers() {
+  const gid = S.numberMode; if (!gid) return;
+  const bad = [...document.querySelectorAll(`.list[data-gid="${gid}"] .ord.bad`)].length;
+  await sortGroups([gid], "mine"); S.numberMode = null; touch();
+  toast(`Re-ordered by your numbers.${bad ? ` ${bad} row${bad === 1 ? "" : "s"} without a valid number went to the end.` : ""}`, "ok");
+}
 $("#board").addEventListener("input", e => {
   const inp = e.target.closest(".ord"); if (!inp) return;
   const v = inp.value.trim(); S.layout.ord ||= {};

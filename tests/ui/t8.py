@@ -11,15 +11,16 @@ with sync_playwright() as p:
     pg.click('.col:has(.name:text-is("News")) .colsort'); pg.click('#menu button:text-is("Name (Z–A)")'); pg.wait_for_timeout(100)
     print("News Z-A:", grp(pg,"News"))
     # numbering
-    pg.click("#moreBtn"); pg.click('#menu button:has-text("Number rows")'); pg.wait_for_timeout(200)
     col='.col:has(.name:text-is("News"))'
+    pg.click(col + " .colsort"); pg.click('#menu button:has-text("typing numbers")'); pg.wait_for_timeout(200)
+    print(("PASS" if pg.locator(".ord").count() == pg.locator(col + " .ord").count() > 0 else "FAIL") + " only the chosen group gets number boxes")
     print("nums:", [i.input_value() for i in pg.locator(col+" .ord").all()])
     inputs=pg.locator(col+" .ord")
     inputs.nth(2).fill("5"); inputs.nth(0).fill("35"); inputs.nth(1).fill("abc")
-    pg.click("#applyNums"); pg.wait_for_timeout(200)
+    pg.click(col + ' [data-act="applynums"]'); pg.wait_for_timeout(200)
     print("after my numbers:", grp(pg,"News"), "| toast:", pg.inner_text("#toast"))
     pg.screenshot(path="/tmp/shot5.png", clip={"x":0,"y":140,"width":1600,"height":260})
-    pg.click("#numMode"); pg.wait_for_timeout(100)
+    print(("PASS" if pg.locator(".ord").count() == 0 else "FAIL") + " Apply order sorts and hides the boxes")
     # top/bottom
     pg.click(col+' .ch:has(.nm:text-is("Quirky TV"))'); pg.click("#toBottom"); pg.wait_for_timeout(100)
     print("Quirky to bottom:", grp(pg,"News"))
