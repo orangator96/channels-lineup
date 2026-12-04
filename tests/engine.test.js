@@ -1,0 +1,82 @@
+// Fast checks of the engine and the DVR helpers, with Node's own test runner (no packages, no browser):
+//   node --test tests/*.test.js
+"use strict";
+const test = require("node:test");
+const assert = require("node:assert/strict");
+const E = require("../src/engine.js");
+const { parseDns, normaliseDvr } = require("../src/dvr_io.js");
+
+test("parseDns rejects malformed packets instead of looping", () => {
+  const bad = [
+    [1, 2, 3], // shorter than a header
+    [0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 5, 97, 98], // a label running past the end
+    [0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0xc0, 12], // a name pointing at itself
+  ];
+  for (const b of bad) assert.throws(() => parseDns(Buffer.from(b)), /malformed/);
+});
+
+test("parseDns reads a PTR answer", () => {
+  const label = s => [s.length, ...Buffer.from(s)];
+  const name = ["_channels_dvr", "_tcp", "local"].flatMap(label).concat(0);
+  const target = ["box", "local"].flatMap(label).concat(0);
+  const pkt = [0, 0, 0x84, 0, 0, 0, 0, 1, 0, 0, 0, 0, ...name, 0, 12, 0, 1, 0, 0, 0, 120, 0, target.length, ...target];
+  const [r] = parseDns(Buffer.from(pkt));
+  assert.equal(r.name, "_channels_dvr._tcp.local");
+  assert.equal(r.type, 12);
+  assert.equal(r.data, "box.local");
+});
+
+test("normaliseDvr", () => {
+  const cases = {
+    "192.168.1.50": "http://192.168.1.50:8089",
+    "192.168.1.50:8089": "http://192.168.1.50:8089",
+    "http://192.168.1.50/admin": "http://192.168.1.50:8089",
+    "http://dvr.lan:9000/": "http://dvr.lan:9000",
+    "::1": "http://[::1]:8089",
+    "[::1]:8089": "http://[::1]:8089",
+    "host.containers.internal": "http://host.containers.internal:8089",
+  };
+  for (const [input, want] of Object.entries(cases)) assert.equal(normaliseDvr(input), want, input);
+});
+
+test("one bad /pattern/ doesn't disable the rest of a rule", () => {
+  const rx = E.compileTerms("word", ["espn", "/espn(/", "fox sports"]);
+  assert.ok(rx.test("ESPN2") && rx.test("FOX SPORTS 1"));
+  assert.equal(E.badTerm("word", "/espn(/"), true);
+  assert.equal(E.badTerm("word", "espn"), false);
+});
+
+test("a blank condition matches nothing", () => {
+  const c = { name: "CNN", callsign: "", m3uGroup: "News", m3uGenres: "", categories: ["News"], raw: {}, guide: null };
+  for (const f of ["name", "playlist", "category", "affiliate", "guide"]) assert.equal(!!E.COND_FIELDS[f][1](c, "", ""), false, f);
+  assert.equal(E.COND_FIELDS.name[1](c, "cnn"), true);
+});
+
+test("XMLTV times use their offset (a programme across the clock change is an hour)", () => {
+  const xml = `<tv><channel id="a"><display-name>A</display-name></channel>
+    <programme channel="a" start="20261101013000 -0400" stop="20261101013000 -0500"><title lang="ES">x</title><category>News</category></programme></tv>`;
+  const [p] = E.profilesFromXmltv(xml);
+  assert.equal(p.total, 3600);
+  assert.deepEqual(Object.keys(p.langs), ["es"]); // language codes are lower-cased
+});
+
+test("stationTable: guide logos from every lineup, local only from antenna ones", () => {
+  const t = E.stationTable({
+    "USA-OTA1": { 1: { callSign: "WFNKDT", affiliateCallSign: "CBS", preferredImage: { uri: "u1" } } },
+    "X-TVE": { 2: { callSign: "DISNHD", preferredImage: { uri: "u2" } }, 1: { preferredImage: { uri: "other" } } },
+  });
+  assert.deepEqual([t[1].ota, t[1].aff, t[1].logo], [true, "CBS", "u1"]);
+  assert.deepEqual([!!t[2].ota, t[2].logo], [false, "u2"]);
+});
+
+test("parseM3u reads attributes and the stream address", () => {
+  const [e] = E.parseM3u('#EXTM3U\n#EXTINF:-1 tvg-id="cnn" tvg-chno="100" group-title="News",CNN\nhttp://x/cnn.m3u8\n');
+  assert.equal(e.tvgId, "cnn");
+  assert.equal(e.group, "News");
+  assert.equal(e.name, "CNN");
+});
+
+test("summarize counts new live events separately", () => {
+  const lg = { new: [{ name: "A", why: "rules" }, { name: "Game", why: "event source" }], gone: [{ name: "Old" }], removed: [], saved: [], skipped: [] };
+  assert.equal(E.summarize(lg), "1 new channel; events: 1 added, 1 ended");
+});

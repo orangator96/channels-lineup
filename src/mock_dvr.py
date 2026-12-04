@@ -1,6 +1,5 @@
 import json, zlib, struct
 def _png(rgba, w=40, h=20):
-    raw=b"".join(b"\x00"+bytes(rgba(x,y) for x in range(w) for _ in [0]) if False else b"" for y in range(0))
     rows=b""
     for y in range(h):
         rows+=b"\x00"+b"".join(bytes(rgba(x,y)) for x in range(w))

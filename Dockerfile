@@ -17,4 +17,7 @@ ENV HOST=0.0.0.0 \
     NODE_ENV=production
 VOLUME ["/data"]
 EXPOSE 8189
+# Lets Portainer / docker ps show whether the app is answering (busybox wget is in the Alpine image)
+HEALTHCHECK --interval=60s --timeout=5s --start-period=20s --retries=3 \
+  CMD wget -q -O /dev/null "http://127.0.0.1:${PORT:-8189}/local/config" || exit 1
 CMD ["node", "/app/server.js"]

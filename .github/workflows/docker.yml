@@ -25,6 +25,7 @@ jobs:
           node --check server.js && node -e "const E=require('./src/engine.js'); console.log(E.SEED_RULES.length, 'default rules')"
           (DATA_DIR=/tmp/n20 node server.js --port 18190 --no-browser &) ; sleep 2
           curl -sf localhost:18190/local/config | grep -q '"version"' && curl -sf -o /dev/null localhost:18190/engine.js && echo "starts on $(node -v)"
+          node --test tests/*.test.js
       - uses: actions/setup-node@v7
         with:
           node-version: "22"

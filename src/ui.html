@@ -316,7 +316,7 @@ body.nochrome #moreBtn{display:none}
     <div class="tgroup">
       <span class="searchbox"><i data-ic="search"></i><input type="search" id="search" placeholder="Find a channel  (/)"></span>
       <div class="chips" id="sourceChips"></div>
-      <button id="statusPick" title="Show only channels in a given state: new, duplicates, missing… (a view filter; doesn't change what's saved)">All channels</button><span id="newChip" style="display:none"></span>
+      <button id="statusPick" title="Show only channels in a given state: new, duplicates, missing… (a view filter; doesn't change what's saved)">All channels</button>
       <button class="link" id="clearFilters" style="display:none">Clear filters</button>
     </div>
     <span class="spacer"></span>
@@ -422,7 +422,7 @@ const S = {
   collections: [], coll: null,      // current collection object
   layout: null,                     // {groups:[{id,name,color}], members:{gid:[uid]}}
   selected: new Set(), lastClicked: null,
-  filter: "", sources: new Set(), showHidden: false,
+  filter: "", sources: new Set(),
   dirty: false, dragUids: null, dragGroup: null,
   statuses: new Set(),              // Status filters that are on: a channel shows if it matches any of them
 };
@@ -523,7 +523,7 @@ function keeperOf(list, byPriority = false) {
 }
 function locate(uid) { for (const [g, l] of Object.entries(S.layout.members)) { const i = l.indexOf(uid); if (i >= 0) return [g, i]; } return [UNSORTED, -1]; }
 async function chooseCopy(uid) {
-  await engineOp("keep", { uid }); // the server keeps this copy and moves the others to Excluded
+  await engineOp("keep", { uid }); // the engine keeps this copy and moves the others to Excluded
   touch();
   toast(`Keeping ${S.channels.get(uid).name} from ${S.channels.get(uid).source}; other copies moved to Excluded.`, "ok");
 }
@@ -574,7 +574,6 @@ function openDupDialog(uid) {
     else if (inLineup) parts.push(`<span style="color:var(--ok)">● in your lineup</span>`);
     else parts.push(`<span class="k">○ excluded</span>`);
     if (c === best && !(c === keeper && decided)) parts.push(`<span class="k">top priority</span>`);
-    if (c.hidden) parts.push(`<span style="color:var(--warn)">hidden on the DVR</span>`);
     return parts.join(" · ");
   };
   const fields = [
@@ -713,7 +712,7 @@ async function reapplyLayout() { S.dirty = true; persistLayout(); await engineOp
 // Forget missing channels entirely (they stop being saved)
 function forgetMissing(uids) {
   uids = uids.filter(u => S.channels.get(u)?.missing);
-  for (const l of Object.values(S.layout.members)) for (const u of uids) { const i = l.indexOf(u); if (i >= 0) l.splice(i, 1); }
+  { const gone = new Set(uids); for (const [g, l] of Object.entries(S.layout.members)) if (l.some(u => gone.has(u))) S.layout.members[g] = l.filter(u => !gone.has(u)); } // one pass per list
   for (const u of uids) { S.channels.delete(u); S.selected.delete(u); }
   S.layout.known = [...S.channels.keys()];
   S.layout.knownInfo = Object.fromEntries(Object.entries(S.layout.knownInfo || {}).filter(([u]) => S.channels.has(u)));
@@ -819,7 +818,7 @@ function touch() { S.dirty = true; persistLayout(); render(); }
 
 /* ---------- Grouping helpers ---------- */
 function groupOf(uid) { for (const [g, l] of Object.entries(S.layout.members)) if (l.includes(uid)) return g; return UNSORTED; }
-// The category the server's rules give this channel (and why); asIs = use M3U group names unchanged
+// The group your rules give this channel (worked out by the engine, in this page) and why; asIs = use M3U group names unchanged
 function guessType(c, asIs = false) { // → the group's name ("X (new group)" if it doesn't exist yet)
   const r = (asIs ? S.guessesAsIs : S.guesses)?.[c.uid]; c.why = r ? r.why : "no rule matched"; return r ? r.label : null;
 }
@@ -844,7 +843,7 @@ function moveUids(uids, toGid, beforeUid = null, review = true) {
     while (i >= 0 && i < d.length && moving.has(d[i])) i++;
     beforeUid = i >= 0 && i < d.length ? d[i] : null;
   }
-  for (const l of Object.values(S.layout.members)) for (const u of uids) { const i = l.indexOf(u); if (i >= 0) l.splice(i, 1); }
+  { const gone = new Set(uids); for (const [g, l] of Object.entries(S.layout.members)) if (l.some(u => gone.has(u))) S.layout.members[g] = l.filter(u => !gone.has(u)); } // one pass per list
   const dest = S.layout.members[toGid] ||= [];
   let at = beforeUid ? dest.indexOf(beforeUid) : -1;
   if (at < 0) at = dest.length;
@@ -854,7 +853,7 @@ const SORTS = [
   ["number", "Channel number"], ["name", "Name (A–Z)"], ["name-desc", "Name (Z–A)"], ["source", "Source, then number"],
   ["callsign", "Call sign"], ["favorite", "Favorites first"], ["hd", "HD first"], ["mine", "My numbers"], ["reverse", "Reverse current order"],
 ];
-// Sorting a group by channel number, name, source… happens on the server (Lineup.sort_list)
+// Sorting a group by channel number, name, source… is done by the engine (Lineup.sortList)
 async function sortGroups(gids, by) { await engineOp("sort", { gids, by }); }
 // ---- "My numbers": user-assigned positions, remembered in layout.ord
 function ordVal(uid, pos) {
@@ -910,7 +909,7 @@ function setSaveTo(g, v) {
   if (v !== "main" && g.collState === "deleted") { delete g.collState; delete g.collSlug; } // choosing separate again = recreate
   touch();
 }
-// What a save will write (the server builds it: Lineup.plan): [{main, group, slug, name, items, create, adopt, edited}]
+// What a save will write (the engine builds it: Lineup.plan): [{main, group, slug, name, items, create, adopt, edited}]
 async function savePlan() {
   const r = await engineOp("plan");
   S.planSections = r.sections || [];
@@ -969,7 +968,6 @@ function statusMatch(c, st) {
 function visible(c) {
   if (srcOff(c)) return false;
   if (S.statuses.size && ![...S.statuses].some(k => statusMatch(c, k))) return false;
-  if (!S.showHidden && c.hidden && !isNew(c.uid)) return false;
   if (S.sources.size && !S.sources.has(c.deviceId)) return false;
   if (S.filter) { const f = S.filter; return c.name.toLowerCase().includes(f) || String(c.number).includes(f) || c.callsign.toLowerCase().includes(f); }
   return true;
@@ -978,7 +976,7 @@ function chHTML(c, numbering = false) {
   const logo = c.logo ? `<div class="logo${S.logoTone?.[c.logo] === "dark" ? " darklogo" : ""}"><img src="${esc(logoSrc(c.logo))}" data-u="${esc(c.logo)}" loading="lazy" alt="" onload="checkLogo(this)" onerror="logoFallback(this)"></div>` : `<div class="logo"></div>`;
   const ov = S.layout.ord?.[c.uid] ?? "", bad = ov !== "" && !isFinite(parseFloat(ov));
   const ord = numbering ? `<input type="text" class="ord${bad ? " bad" : ""}" data-uid="${esc(c.uid)}" inputmode="decimal" value="${esc(S.layout.ord?.[c.uid] ?? "")}" title="Your number for this row. Rows are re-ordered when you click Sort by my numbers.">` : "";
-  return `<div class="ch${S.selected.has(c.uid) ? " sel" : ""}${c.hidden || c.missing ? " hidden" : ""}${numbering ? " numbering" : ""}" draggable="${S.numberMode ? "false" : "true"}" data-uid="${esc(c.uid)}">
+  return `<div class="ch${S.selected.has(c.uid) ? " sel" : ""}${c.missing ? " hidden" : ""}${numbering ? " numbering" : ""}" draggable="${S.numberMode ? "false" : "true"}" data-uid="${esc(c.uid)}">
     ${ord}${logo}<div class="num">${esc(c.number)}</div><div class="nm">${esc(c.name)}</div>
     ${c.missing ? `<span class="pill miss${(S.layout.missingAck || []).includes(c.uid) ? " ok" : ""}">missing</span>` : ""}
     ${isNew(c.uid) ? `<span class="pill new">new</span>` : ""}
@@ -1051,7 +1049,6 @@ function cardHTML(c) {
     ${c.dup ? row("Also on", esc(c.dupOf) + ` <span class='k'>(${{ strong: "same Gracenote ID", good: "same guide ID", weak: "name match only" }[dupEvidence(S.dupSetOf.get(c.uid) || []).strength]}; click dup to compare)</span>`) : ""}
     ${moved ? row("Excluded", `duplicate of ${esc(moved.source)}'s copy`) : ""}
     ${c.missing ? row("Missing", esc(c.reason) + " <span class='k'>(still saved)</span>") : ""}
-    ${c.hidden ? row("Hidden", "on the DVR") : ""}
     ${filing}
     ${rs.length ? `<div class="rv">Needs review: ${esc(rs.join(", "))}</div>` : ""}`;
 }
@@ -1073,8 +1070,7 @@ $("#board").addEventListener("mousemove", e => {
   } else if ($("#hovercard").style.display === "block") placeCard(e.clientX, e.clientY);
 });
 for (const ev of ["mouseleave", "mousedown", "dragstart", "wheel"]) $("#board").addEventListener(ev, hideCard);
-$("#board").addEventListener("scroll", () => { hideCard(); if (S.selected.size) placeSelbar(); }, true); // list scrolls don't bubble
-addEventListener("resize", () => { if (S.selected.size) placeSelbar(); });
+$("#board").addEventListener("scroll", hideCard, true); // list scrolls don't bubble
 function colHTML(gid, name, color, special, sub) {
   const all = S.layout.members[gid] || [];
   const vis = all.map(u => S.channels.get(u)).filter(visible);
@@ -1100,7 +1096,7 @@ function render() {
   if (S.layout && S.analysisKey !== analysisInputs()) try { refreshAnalysis(); } catch (e) { console.warn("analyze", e); }
   markDuplicates();
   const b = $("#board"); const scroll = [...b.querySelectorAll(".list")].map(l => [l.dataset.gid, l.scrollTop]); const bx = b.scrollLeft;
-  const fileable = (S.layout.members[UNSORTED] || []).filter(u => { const c = S.channels.get(u); return c && !c.hidden && !c.missing && !srcOff(c) && !isDyn(c); }).length;
+  const fileable = (S.layout.members[UNSORTED] || []).filter(u => { const c = S.channels.get(u); return c && !c.missing && !srcOff(c) && !isDyn(c); }).length;
   const inbox = (fileable ? `<button class="primary" data-act="autofile">${ic("wand")}Auto-file ${fileable} channel${fileable === 1 ? "" : "s"}</button>` : "")
     + ($("#includeUnsorted").checked ? "Saved at the end of the collection" : "Not saved (Settings)");
   let h = colHTML(UNSORTED, "Unsorted", "#8b93a5", true, inbox);
@@ -1111,18 +1107,25 @@ function render() {
   b.innerHTML = h; b.scrollLeft = bx;
   for (const [gid, st] of scroll) { const l = b.querySelector(`.list[data-gid="${gid}"]`); if (l) l.scrollTop = st; }
   renderFilters();
-  // selection bar
+  renderSelbar();
+  $("#moveTo").innerHTML = [...S.layout.groups.map(g => [g.id, g.name]), [UNSORTED, "Unsorted"], [EXCLUDED, "Excluded"]].map(([id, nm]) => `<option value="${id}">${esc(nm)}</option>`).join("");
+  updateSaveBtn();
+  if ($("#drawer").classList.contains("show")) renderPreview();
+}
+// The selection bar, on its own: a click that only changes the selection updates this and the rows' highlight
+// (renderSelection), not the whole board, which on a big lineup is thousands of rows
+function renderSelbar() {
   const n = S.selected.size;
   $("#selbar").classList.toggle("show", n > 0);
-  if (n) requestAnimationFrame(placeSelbar);
   $("#selCount").textContent = `${n} selected`;
   $("#forgetSel").style.display = [...S.selected].some(u => S.channels.get(u)?.missing) ? "" : "none";
   if (n) { const pv = autoFilePreview([...S.selected]); $("#autoSel .lbl").textContent = n === 1 && pv ? `Auto-file ${pv}` : "Auto-file"; $("#autoSel").title = pv ? `Auto-file: ${pv}` : "File the selected channels into their best-matching groups"; }
 
   $("#reviewSel").style.display = [...S.selected].some(u => needsReview(S.channels.get(u))) ? "" : "none";
-  $("#moveTo").innerHTML = [...S.layout.groups.map(g => [g.id, g.name]), [UNSORTED, "Unsorted"], [EXCLUDED, "Excluded"]].map(([id, nm]) => `<option value="${id}">${esc(nm)}</option>`).join("");
-  updateSaveBtn();
-  if ($("#drawer").classList.contains("show")) renderPreview();
+}
+function renderSelection() {
+  for (const el of document.querySelectorAll("#board .ch")) el.classList.toggle("sel", S.selected.has(el.dataset.uid));
+  renderSelbar();
 }
 const SRC_COLORS = ["#4f8cff","#3ecf8e","#f5a524","#b67cff","#2fc6d6","#ff7ab6","#a3d35a","#ff9156","#8f9bb3","#e3c65b","#5ad1a3","#ef5b5b"];
 const srcLabel = id => S.layout?.srcLabels?.[id] || autoSrcLabel(id);
@@ -1133,7 +1136,6 @@ function autoSrcLabel(id) {
   return n.length > 16 ? n.slice(0, 15) + "…" : n;
 }
 function srcColor(id) { const i = S.devices.findIndex(d => d.DeviceID === id); return i < 0 ? "#555" : SRC_COLORS[i % SRC_COLORS.length]; }
-function placeSelbar() { /* the selection bar stays at the bottom centre */ }
 function renderChips() {
   const el = $("#sourceChips");
   const sel = [...S.sources], dot = id => `<i style="display:inline-block;width:9px;height:9px;border-radius:50%;background:${srcColor(id)};margin-right:7px"></i>`;
@@ -1179,17 +1181,17 @@ $("#board").addEventListener("click", e => {
   if (e.shiftKey && S.lastClicked) {
     const list = [...ch.parentElement.querySelectorAll(".ch")].map(x => x.dataset.uid);
     const a = list.indexOf(S.lastClicked), b = list.indexOf(uid);
-    if (a >= 0) { list.slice(Math.min(a, b), Math.max(a, b) + 1).forEach(u => S.selected.add(u)); render(); return; }
+    if (a >= 0) { list.slice(Math.min(a, b), Math.max(a, b) + 1).forEach(u => S.selected.add(u)); renderSelection(); return; }
   }
   if (e.metaKey || e.ctrlKey) { S.selected.has(uid) ? S.selected.delete(uid) : S.selected.add(uid); }
   else S.selected = (S.selected.size === 1 && S.selected.has(uid)) ? new Set() : new Set([uid]);
-  S.lastClicked = uid; render();
+  S.lastClicked = uid; renderSelection();
 });
 $("#board").addEventListener("contextmenu", e => {
   const row = e.target.closest(".ch"); if (!row || S.numberMode) return;
   e.preventDefault(); hideCard();
   const uid = row.dataset.uid;
-  if (!S.selected.has(uid)) { S.selected = new Set([uid]); S.lastClicked = uid; render(); }
+  if (!S.selected.has(uid)) { S.selected = new Set([uid]); S.lastClicked = uid; renderSelection(); }
   const sel = [...S.selected].map(u => S.channels.get(u)).filter(Boolean), one = sel.length === 1 ? sel[0] : null;
   const at = { getBoundingClientRect: () => ({ left: e.clientX, top: e.clientY, bottom: e.clientY }) };
   const groups = [...S.layout.groups.map(g => [g.id, g.name]), [UNSORTED, "Unsorted"], [EXCLUDED, "Excluded"]];
@@ -1212,7 +1214,7 @@ $("#board").addEventListener("dblclick", e => {
   const g = S.layout.groups.find(g => g.id === nm.dataset.gid); if (!g) return;
   renameGroup(g);
 });
-function clearSel() { if (S.selected.size) { S.selected.clear(); render(); } }
+function clearSel() { if (S.selected.size) { S.selected.clear(); renderSelection(); } }
 
 /* ---------- Interaction: drag & drop ---------- */
 let dropLine = null;
@@ -1287,7 +1289,7 @@ function openColMenu(gid, anchor) {
   const items = [
     ...(g ? [{ label: "Edit group…", run: () => rulesDialog(g) }, "-"] : []),
     { label: "Remove missing channels in this group", run: () => { const n = forgetMissing([...(S.layout.members[gid] || [])]); toast(n ? `Removed ${n} missing channel${n === 1 ? "" : "s"}` : "No missing channels here", "ok"); if (n) touch(); } },
-    { label: "Select all in this group", run: () => { (S.layout.members[gid] || []).filter(u => visible(S.channels.get(u))).forEach(u => S.selected.add(u)); render(); } },
+    { label: "Select all in this group", run: () => { (S.layout.members[gid] || []).filter(u => visible(S.channels.get(u))).forEach(u => S.selected.add(u)); renderSelection(); } },
   ];
   if (g) {
     const i = S.layout.groups.indexOf(g);
@@ -1302,7 +1304,6 @@ function openColMenu(gid, anchor) {
       "-",
       { label: "Delete group (channels → Unsorted)", danger: true, run: () => deleteGroup(g) });
   } else if (gid === UNSORTED) {
-    items.push("-", { label: "Move all hidden channels → Excluded", run: () => { moveUids((S.layout.members[UNSORTED] || []).filter(u => S.channels.get(u).hidden), EXCLUDED); touch(); } });
   } else if (gid === EXCLUDED) {
     items.push("-", { label: "Move all back to Unsorted", run: () => { moveUids([...(S.layout.members[EXCLUDED] || [])], UNSORTED); touch(); sortGroups([UNSORTED], "number").then(render); } });
   }
@@ -1562,7 +1563,7 @@ function arrangeGroupsDialog() {
 // ---- Proposals: the rules suggest, you confirm. Nothing already placed moves without a preview.
 // A suggestion you untick is remembered (layout.declined[uid] = destination) and comes back unticked next time.
 const groupLabel = gid => gid === EXCLUDED ? "Excluded" : gid === UNSORTED ? "Unsorted" : (S.layout.groups.find(g => g.id === gid)?.name || "?");
-// Suggestions come from the server (Lineup.propose): [{uid, from, key, to, why, do}]
+// Suggestions come from the engine (Lineup.propose): [{uid, from, key, to, why, do}]
 async function proposals(body) {
   const r = await engineOp("propose", body);
   return (r.items || []).map(it => ({ ...it, c: S.channels.get(it.uid) })).filter(it => it.c);
@@ -1592,7 +1593,7 @@ function proposalDialog(title, intro, items, doneMsg, top = "", back = null) {
   $("#modal").onchange = count; count();
 }
 // ---- Rules… : what sends channels to a group. The built-in categories are just default rules (src/engine.js → Rules);
-// the server evaluates them. Your own rules are checked first, then the defaults.
+// the engine evaluates them. Your own rules are checked first, then the defaults.
 const RULE_KIND_LABEL = {
   names: ["Channel name or call sign", "Words in the channel's name or call sign."],
   playlist: ["Playlist group or genre", "The M3U group-title / tvc-guide-genres of channels from playlists."],
@@ -1774,7 +1775,7 @@ async function resolveDupsDialog() {
 }
 
 const TOOL_ITEMS = () => [
-  { label: "Export layout (.json)", run: () => { const a = document.createElement("a"); a.href = URL.createObjectURL(new Blob([JSON.stringify(S.layout, null, 2)], { type: "application/json" })); a.download = "channels-layout.json"; a.click(); } },
+  { label: "Export layout (.json)", run: () => { const a = document.createElement("a"); a.href = URL.createObjectURL(new Blob([JSON.stringify(S.layout, null, 2)], { type: "application/json" })); a.download = "channels-layout.json"; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 1000); } },
   { label: "Import layout (.json)", run: () => $("#fileIn").click() },
   { label: "Auto-group unsorted using M3U group names as-is", run: () => autoGroup(true) },
   { label: "Resolve duplicates by source priority…", run: () => resolveDupsDialog() },

@@ -4,6 +4,8 @@
 cd "$(dirname "$0")/.." || exit 1
 source tests/common.sh
 fail=0; results=()
+# engine unit tests first: fast, no browser
+if node --test tests/*.test.js >/tmp/unit.log 2>&1; then results+=("ok   tests/engine.test.js"); else fail=$((fail+1)); results+=("FAIL tests/engine.test.js"); grep -E "not ok|Error" /tmp/unit.log | head -8; fi
 run() {  # run <test file> [env for the mock DVR]
   echo "$(date +%T) $1" >&2
   start "$2"

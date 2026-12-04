@@ -51,8 +51,8 @@ function pyDumps(x) {
   return JSON.stringify(x);
 }
 function sha1(str) {
-  const b = unescape(encodeURIComponent(str)), n = b.length, w = [], H = [0x67452301, 0xEFCDAB89, 0x98BADCFE, 0x10325476, 0xC3D2E1F0];
-  for (let i = 0; i < n; i++) w[i >> 2] |= b.charCodeAt(i) << (24 - (i % 4) * 8);
+  const b = new TextEncoder().encode(str), n = b.length, w = [], H = [0x67452301, 0xEFCDAB89, 0x98BADCFE, 0x10325476, 0xC3D2E1F0];
+  for (let i = 0; i < n; i++) w[i >> 2] |= b[i] << (24 - (i % 4) * 8);
   w[n >> 2] |= 0x80 << (24 - (n % 4) * 8);
   const len = ((n + 8) >> 6) * 16 + 16; for (let i = 0; i < len; i++) w[i] |= 0;
   w[len - 1] = n * 8;
@@ -1133,7 +1133,14 @@ class Lineup {
   ruleMatches(gid) { return [...this.snap.ch.values()].filter(c => { const r = this.guess(c); return r && this.targetGid(r[0]) === gid; }).map(c => c.name); }
 
   // --- duplicates: which copy stays
-  keeperOf(lst) { const keep = new Set(this.L.dupKeep || []); return lst.find(c => keep.has(c.uid)) || lst[0]; }
+  // The copy of a duplicate that stays: the one you chose; else, if only one copy is in the lineup, that one (it
+  // reflects what's actually there); else the best (lists are sorted best first). The page's keeperOf matches this.
+  keeperOf(lst) {
+    const keep = new Set(this.L.dupKeep || []), chosen = lst.find(c => keep.has(c.uid));
+    if (chosen) return chosen;
+    const inLineup = lst.filter(c => this.groupOf(c.uid) !== EXCLUDED);
+    return inLineup.length === 1 ? inLineup[0] : lst[0];
+  }
   locate(uid) { for (const [g, l] of Object.entries(this.L.members)) { const i = l.indexOf(uid); if (i >= 0) return [g, i]; } return [UNSORTED, -1]; }
   // Keep one copy in the lineup and move the others to Excluded; the keeper takes the best existing spot
   applyDupSet(lst, keeper) {
@@ -1355,7 +1362,7 @@ class Lineup {
       while (i >= 0 && i < d.length && moving.has(d[i])) i++;
       before = i >= 0 && i < d.length ? d[i] : null;
     }
-    for (const l of Object.values(this.L.members)) for (const u of uids) removeFirst(l, u);
+    for (const [g, l] of Object.entries(this.L.members)) if (l.some(u => moving.has(u))) this.L.members[g] = l.filter(u => !moving.has(u)); // one pass per list
     const dest = this.members(to), at = before && dest.includes(before) ? dest.indexOf(before) : dest.length;
     dest.splice(at, 0, ...uids);
   }
