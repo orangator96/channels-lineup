@@ -2,21 +2,32 @@
 
 ## 0.1.0 (first release)
 
-- Board of groups (Local Stations, News, Sports, …) for every channel from every source, saved in order to a
-  Channels DVR channel collection such as All Channels, and optionally each group to its own collection.
-- First-run setup: find or enter the DVR, choose how each source is used (event feeds suggested as dynamic),
-  choose where to save, then Auto-file. Nothing is written to the DVR until you save.
-- Filing by rules: the built-in categories are default rules (channel names, playlist groups, Gracenote guide
-  categories, DVR categories, broadcast networks, guide language) that you can edit, plus your own rules with
-  conditions. Every move is shown first, with a switch. A group's ✎ edits its name, where it's saved and its rules.
-- Local stations recognized by their network affiliation from the DVR's station list, on antenna or on a TV
-  Everywhere source.
-- Duplicates across sources resolved by the DVR's source priority; Channels' stacked duplicates recognized
-  (`lineup.merge_mode`).
-- New channels filed automatically and flagged for review; missing channels kept in place; event (dynamic)
-  sources kept current in their own group.
-- Automatic updates hourly by default, sooner when the DVR reports a change, and **Update Now**.
-- Backups of every collection the app overwrites, with restore. Start over in Settings.
-- Clear messages when the DVR can't be reached (what the address resolves to from the app and what happened).
-- In-app User Guide, About box with the running version, diagnostics for bug reports, a log line per action.
-- Docker image for amd64 and arm64; or Node.js 20+ with no packages to install.
+- **A board for your lineup.** Every channel from every source sits in a column per group (Local Stations, News,
+  Sports, …) and is saved in that order to a Channels DVR collection such as All Channels. Any group can also be
+  saved as its own collection. Unsorted is a column like the others; Excluded is never saved.
+- **Guided setup.** Finds the DVR on your network (or takes its address), then walks through sources (event feeds
+  are suggested as dynamic, with the reason), where to save, which groups you want, and filing every channel. Each
+  step has Back. Nothing is written to the DVR until you save.
+- **Filing by rules.** The built-in categories are ordinary rules you can edit: channel names, playlist groups,
+  Gracenote guide categories, DVR categories, broadcast networks and guide language. Add your own rules with
+  conditions. Every suggested move is shown first, with a switch.
+- **Local stations** are recognized by their network from the DVR's station list, whether they come from an
+  antenna or a TV Everywhere source.
+- **Duplicates across sources** are matched by Gracenote ID, guide ID or name (name matches are checked against the
+  guide), and resolved by the DVR's source priority. Channels' stacked duplicates are recognized.
+- **Keeping up by itself.** When the DVR's channels change, the app updates about a minute and a half later: new
+  channels are filed and flagged for review, missing ones are kept in place, event sources stay current, and
+  changed collections are saved (a setting turns saving off). A daily check is the safety net, and **Update**
+  runs one now. An open page says what changed.
+- **Reviewing:** a Status filter (needs review, new, duplicates, missing, stacked) with bulk actions: mark the
+  shown or all channels reviewed, remove all missing channels.
+- **Working with channels:** drag and drop, a selection bar beside the selected rows (Move to, Auto-file, Exclude,
+  top/bottom, Reviewed), per-group sorting, and ordering a group by typing position numbers.
+- **Saving safely:** the Save dialog lists every collection it will write, each with a switch. Collections changed
+  in Channels since the last save are flagged. The last 10 versions of each collection are kept, with Restore.
+- **Logos** from your sources, or from the guide when a source has none, cached by the app, with Refresh logos.
+- Clear messages when the DVR can't be reached (what the address resolves to and what happened), an in-app User
+  Guide, an About box with the running version, and diagnostics for bug reports.
+- Docker image for amd64 and arm64 with a health check, or Node.js 20+ with no packages to install.
+
+Thanks to @chance94 for a thorough code review and its fixes (#1).

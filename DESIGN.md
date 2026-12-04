@@ -41,15 +41,15 @@ synthetic one and a real layout: identical) before any behaviour changed; see co
 | Endpoint | Purpose |
 |---|---|
 | `GET /`, `/engine.js` | the page and the engine |
-| `/devices…`, `/dvr/collections/channels…` | forwarded to the DVR; a PUT to a collection backs it up first |
-| `GET /settings`, `GET /providers/m3u/sources…` | forwarded, read-only |
+| `/dvr/collections/channels…` | forwarded to the DVR (GET, POST, PUT only); a PUT to a collection backs it up first |
+| `GET /devices…`, `/settings`, `/providers/m3u/sources…` | forwarded, read-only (other methods get 405) |
 | `GET /local/config` | DVR address and where it came from, version/build, container, host alias |
 | `POST/PUT /local/dvr` | test / switch the DVR address (`{dvr}`; null = back to the default) |
 | `GET /local/discover` | DVRs found: Bonjour (`_channels_dvr._tcp.local`), the container's host, localhost |
 | `GET/PUT /local/layout` | the layout file; a PUT with a stale `rev` gets 409 |
 | `GET /local/m3u?dev=`, `/local/guide`, `/local/stations` | a source's playlist; guide profiles (cached 1 h); station affiliations (6 h) |
-| `GET /local/fetch?url=` | a playlist at another address (the page can't fetch other sites) |
-| `GET /local/img?u=` | a logo, same-origin (so the page can tell dark from light), cached on disk |
+| `GET /local/fetch?url=` | a playlist at another address (the page can't fetch other sites); http(s) only |
+| `GET /local/img?u=` | a logo, same-origin (so the page can tell dark from light), cached on disk; image types only, size-capped, sent with `nosniff` and a sandbox CSP |
 | `POST /local/logos/refresh` | clear the logo cache; bumps `logoGen` (in `/local/config`), which the page adds to logo URLs so browsers fetch again |
 | `GET/POST/PUT /local/update` | schedule status; run now; set the interval |
 | `GET /local/events` | server-sent events for open pages: `update` finished, `dvr` change seen, `reset` |
@@ -58,7 +58,8 @@ synthetic one and a real layout: identical) before any behaviour changed; see co
 | `GET /local/diagnostics`, `/local/help` | bug-report summary (no addresses or names); the User Guide |
 
 Changes (non-GET) are refused when the browser's `Origin` isn't the app's own page; requests without an Origin
-(scripts) are allowed. No Host check, so reverse proxies and custom names work.
+(scripts) are allowed. No Host check, so reverse proxies and custom names work. Request bodies over 50 MB get 413.
+The Docker image's `HEALTHCHECK` polls `/local/config`.
 
 ## Channels DVR API used
 
@@ -90,7 +91,8 @@ reported as "isn't set up yet".
   "members": { "<groupId>|__unsorted|__excluded": ["<uid>", …] },  // ordered
   "collection": "<slug>", "collectionName": "…",                    // the main collection; none on first run
   "rules": [{ "id", "group", "kind", "mode", "terms", "conds", "when", "default", "edited", "hash", … }],
-  "antennaGroup", "playlistGroups", "includeUnsorted", "autoNew", "stackBy",
+  "antennaGroup", "playlistGroups", "autoNew", "autoSave", "stackBy",
+  "unsortedPlace": "start|<groupId>|null",                           // Unsorted's column: first, after a group, or last
   "dynamicSources": { "<DeviceID>": { "group", "groupName", "sort" } }, "excludedSources": [], "srcLabels": {},
   "known": [uid…], "knownInfo": { uid: { name, number, key, hdhr, logo, source, missing?, reason? } },
   "pendingNew": [], "missingAck": [], "dupKeep": [], "dupMoved": {}, "notDup": [], "declined": {},
@@ -109,7 +111,8 @@ reported as "isn't set up yet".
 ## Behaviour
 
 **First run** (no `known` snapshot): no collection is chosen; setup walks through Sources (event feeds suggested
-as dynamic), where to save (new or existing collection), then Auto-file. Save without a collection asks.
+as dynamic, with the reason), where to save (new or existing collection), which groups, then Auto-file. Each step
+has Back. Save without a collection asks.
 
 **Load / reconcile** (`Lineup.open`): channels not seen before go to Unsorted and are flagged NEW (not on the
 first run); known channels that vanished stay in place marked missing (their source failing to load is
@@ -133,19 +136,29 @@ and unticked ones are remembered (`declined`) so they come back unticked.
 **Duplicates and stacks** (`analyzeDups`): stacks mirror Channels' Stack Duplicates (by number unless two
 different Gracenote IDs, or by Gracenote ID); the best copy represents the stack and the rest follow it. Duplicate
 sets: union-find over Gracenote ID, tvg-id, normalized name, strongest first; different station IDs never merge.
+Only all-digit `Station` values count as Gracenote IDs (`gnId`): Pluto, Samsung and others put their own IDs
+there. A name-only match is dropped when the two guides disagree (`guideAgree` compares what airs when; no guide
+data means no veto).
 Keeper: your choice, else source priority, favorite, HD, lower number; other copies go to Excluded.
 
-**Save** (`plan`/`write`): the main collection gets the groups saved to it in board order, then Unsorted (if on);
+**Logos:** the channel's own `Logo`; failing that, the guide station's `preferredImage` (`logoFrom: "guide"`).
+
+**Save** (`plan`/`write`): the main collection gets the groups saved to it in board order, with Unsorted at its
+board position (`unsortedIndex`; always saved; Excluded never is);
 each group saved separately gets its own collection (created on first save, or an existing one with that name
 adopted). A collection changed in Channels since the last save is flagged ("Overwrite and save").
 
-**Scheduled update** (`runUpdate`, server): every 60 minutes by default (`UPDATE_EVERY`, then the app's setting),
-first check 2 minutes after start, and also about 90 s after a DVR event that isn't playback activity (at most
-every 10 minutes; each event kind is logged the first time). It reads a fresh snapshot, runs `open` and `fileNew`,
-then saves only collections that were saved from the app before, unchanged in Channels since, with different
-items. It skips everything if a source failed to load, the layout has unsaved changes, or the layout changed while
-it ran (its commit checks `rev` under the server's layout lock). Open pages get an `update` event and reload if
-the layout changed and you're not mid-edit.
+**Updates** (`runUpdate`, server): mainly event-driven. A DVR event that isn't playback activity queues an update
+about 90 s later (`EVENT_DELAY`, so a burst becomes one update), and never sooner than 3 min after the last one
+(`EVENT_MIN_GAP`); events are queued, never dropped, and a manual Update cancels the queued one. Open pages get a
+`dvr` event with the time it will run. As a safety net there's also a schedule (daily by default: `UPDATE_EVERY`,
+then the app's setting) and a check 2 minutes after start. Each event kind is logged the first time.
+
+An update reads a fresh snapshot (guide cache cleared), runs `open` and `fileNew`, then saves only collections that
+were saved from the app before, unchanged in Channels since, with different items, and only if `autoSave` isn't
+off. It skips everything if a source failed to load, the layout has unsaved changes, or the layout changed while
+it ran (its commit checks `rev` under the server's layout lock). Open pages get an `update` event, show what
+changed (unless it was their own Update), and reload the layout if it changed and you're not mid-edit.
 
 ## Settings
 
@@ -156,7 +169,8 @@ match (CI). Images get `LINEUP_BUILD_REF/COMMIT/BUILT`, shown in About. Server t
 
 ## Tests
 
-`tests/run_all.sh`: every Playwright test against `src/mock_dvr.py` and the Node server (`NO_SETUP=1` except
+`tests/engine.test.js` (`node --test`): unit tests for the engine (rules, duplicates, save plan, parsing).
+`tests/run_all.sh`: those, then every Playwright test against `src/mock_dvr.py` and the Node server (`NO_SETUP=1` except
 `setup_flow.py`). `tests/lint.sh`: eslint (undefined names) on the page script, engine and server.
 `tests/big_dvr.py` fakes a large DVR or rebuilds one from a layout file; `tests/load.py` times it.
 
