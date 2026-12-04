@@ -119,7 +119,8 @@ const GUIDE_RULES = [
   ["Religious", String.raw`religio|spiritual`],
   ["Entertainment", String.raw`comedy|drama|sitcom|crime|mystery|suspense|action|adventure|game show|talk|soap|variety|horror|science fiction|fantasy|romance|western|thriller|awards|entertainment|standup`],
 ];
-const GUIDE_SKIP = /^(series|special|episode|paid programming|sports non-event|sports event|miniseries|theatre event)$/i;
+// Guide categories that say how a programme is packaged, not what it's about ("Sports event" is kept: it's content)
+const GUIDE_SKIP = /^(series|special|episode|paid programming|miniseries|theatre event)$/i;
 // broadcast networks; digits may follow ("FOX28", "CBS12"), letters may not ("Foxtel", "Ionic")
 const NETWORK_RE = String.raw`\b(abc|cbs|nbc|fox|pbs|cw|my ?network ?tv|mntv|mytv|ion|telemundo|univision|unimas)(?![a-z])`;
 const PALETTE = ["#4f8cff", "#3ecf8e", "#f5a524", "#ef5b5b", "#b67cff", "#2fc6d6", "#ff7ab6", "#a3d35a", "#ff9156", "#8f9bb3", "#5ad1a3", "#e3c65b"];
@@ -156,8 +157,13 @@ function termsSource(mode, terms) {
 function compileTerms(mode, terms) {
   const src = termsSource(mode, terms || []);
   if (!src) return null;
-  try { return new RegExp(src, "i"); } catch { return null; }
+  try { return new RegExp(src, "i"); } catch { /* one bad pattern: keep the terms that work */ }
+  const good = (terms || []).filter(t => { try { const x = termsSource(mode, [t]); return x && new RegExp(x, "i"); } catch { return false; } });
+  const ok = good.length ? termsSource(mode, good) : "";
+  try { return ok ? new RegExp(ok, "i") : null; } catch { return null; }
 }
+// A term the rule can't use (a /pattern/ that isn't a valid regular expression), so the editor can flag it
+function badTerm(mode, t) { try { const x = termsSource(mode, [t]); return !!x && !new RegExp(x, "i"); } catch { return true; } }
 function splitAlts(body) {
   const out = []; let depth = 0, cls = false, cur = "";
   for (let i = 0; i < body.length; i++) {
@@ -277,18 +283,22 @@ class Rules {
     const g = c.guide;
     if (!g || !g.total) return null;
     const total = g.total;
-    for (const r of this.k.language) for (const lang of r.terms || []) {
-      const share = ((g.langs || {})[lang] || 0) / total;
+    // language rules: the rule's own match (its mode: is exactly / contains…) against each guide language code
+    for (const r of this.k.language) {
+      let sec = 0;
+      for (const [lang, s] of Object.entries(g.langs || {})) if (r._rx.test(lang.toLowerCase())) sec += s;
+      const share = Math.min(1, sec / total);
       if (share >= 0.5) return { gid: r.group, share };
     }
     const rules = this.k.guide, score = new Map(), order = new Map();
     rules.forEach((r, i) => { if (!order.has(r.group)) order.set(r.group, i); });
     for (const [cat, sec] of Object.entries(g.cats || {})) {
-      if (!/^sports (non-)?event$/i.test(cat) && GUIDE_SKIP.test(cat)) continue;
+      if (GUIDE_SKIP.test(cat)) continue;
       const r = rules.find(r => r._rx.test(cat));
       if (r) score.set(r.group, Math.max(score.get(r.group) || 0, 0) + sec);
     }
-    for (const r of rules) if (r.outright && (score.get(r.group) || 0) / total >= 0.5) return { gid: r.group, share: score.get(r.group) / total };
+    // a programme listed under two categories of one group counts twice in the totals, so shares are capped at 100%
+    for (const r of rules) if (r.outright && (score.get(r.group) || 0) / total >= 0.5) return { gid: r.group, share: Math.min(1, score.get(r.group) / total) };
     if (!score.size) return null;
     const [gid, sec] = sortBy([...score.entries()], kv => [-kv[1], order.has(kv[0]) ? order.get(kv[0]) : 1e9])[0];
     const share = Math.min(1, sec / total);
@@ -336,8 +346,9 @@ class Rules {
     if (grp || gen) {
       if (asIs && grp) return [{ name: firstGroup(grp) }, `M3U group “${grp}”`];
       [r, m] = this.mapLabel(grp);
+      const byGroup = !!r;
       if (!r) [r, m] = this.mapLabel(gen);
-      if (r) return G(r.group, grp ? `M3U group “${grp}”` : `M3U genres “${gen}”`);
+      if (r) return G(r.group, byGroup ? `M3U group “${grp}”` : `M3U genres “${gen}”`);
       if (grp && this.L.playlistGroups !== false && !GENERIC_PLAYLIST.test(firstGroup(grp).trim()) && !this.vague.has(c.deviceId + "\u0000" + grp))
         return [{ name: firstGroup(grp) }, `M3U group “${grp}”`];
     }
@@ -459,13 +470,16 @@ const unxml = s => String(s).replace(/&(#x[0-9a-f]+|#\d+|amp|lt|gt|quot|apos);/g
   e[0] === "#" ? String.fromCodePoint(e[1].toLowerCase() === "x" ? parseInt(e.slice(2), 16) : parseInt(e.slice(1), 10)) : XML_ENT[e.toLowerCase()]);
 const xmlAttrs = s => { const a = {}; for (const m of String(s).matchAll(/([\w:-]+)\s*=\s*("([^"]*)"|'([^']*)')/g)) a[m[1]] = unxml(m[3] ?? m[4]); return a; };
 // "20250116123000 -0500" → seconds (the offset doesn't matter for durations); impossible dates are rejected
+// XMLTV time "20261203190000 -0500" → Unix seconds. The offset counts: without it, a programme that spans a clock
+// change would come out an hour long or short.
 const xmltvTime = t => {
-  const m = /^(\d{4})(\d\d)(\d\d)(\d\d)(\d\d)(\d\d)/.exec(t || "");
+  const m = /^(\d{4})(\d\d)(\d\d)(\d\d)(\d\d)(\d\d)(?:\s*([+-])(\d\d):?(\d\d))?/.exec(String(t || "").trim());
   if (!m) return null;
-  const [y, mo, d, h, mi, s] = m.slice(1).map(Number), ms = Date.UTC(y, mo - 1, d, h, mi, Math.min(s, 59));
+  const [y, mo, d, h, mi, s] = m.slice(1, 7).map(Number), ms = Date.UTC(y, mo - 1, d, h, mi, Math.min(s, 59));
   const back = new Date(ms);
   if (mo < 1 || mo > 12 || h > 23 || mi > 59 || s > 61 || back.getUTCDate() !== d || back.getUTCMonth() !== mo - 1) return null;
-  return ms / 1000 + Math.max(0, s - 59);
+  const off = m[7] ? (m[7] === "-" ? -1 : 1) * (Number(m[8]) * 3600 + Number(m[9]) * 60) : 0;
+  return ms / 1000 + Math.max(0, s - 59) - off;
 };
 function profilesFromXmltv(text) {
   const chans = new Map();
@@ -484,7 +498,8 @@ function profilesFromXmltv(text) {
     const cats = new Set([...body.matchAll(/<category\b[^>]*>([\s\S]*?)<\/category>/g)].map(x => unxml(x[1]).trim()));
     for (const cat of cats) if (cat) c.cats[cat] = (c.cats[cat] || 0) + dur;
     const t = /<title\b([^>]*)>/.exec(body), lang = t ? (xmlAttrs(t[1]).lang || "") : "";
-    if (lang) c.langs[lang.slice(0, 2)] = (c.langs[lang.slice(0, 2)] || 0) + dur;
+    const lg = lang.slice(0, 2).toLowerCase();
+    if (lg) c.langs[lg] = (c.langs[lg] || 0) + dur;
   }
   return [...chans.values()].filter(c => c.total);
 }
@@ -531,7 +546,7 @@ async function guideProfiles(io, hours = 24, refresh = false) {
 }
 function guideSummary(g) {
   if (!g || !g.total) return "";
-  const cats = Object.entries(g.cats || {}).filter(([c]) => !GUIDE_SKIP.test(c) || /sports/i.test(c));
+  const cats = Object.entries(g.cats || {}).filter(([c]) => !GUIDE_SKIP.test(c));
   sortBy(cats, ([c, v]) => [-v, c.toLowerCase()]);
   return cats.slice(0, 4).map(([c, v]) => `${pyRound(100 * v / g.total)}% ${c}`).join(", ");
 }
@@ -1270,7 +1285,10 @@ class Lineup {
   async write(p) {
     let slug = p.slug;
     const g = this.L.groups.find(g => g.id === p.gid) || null;
-    if (p.create) slug = ((await this.io.send("POST", "/dvr/collections/channels/new", { name: p.name })) || {}).slug;
+    if (p.create) {
+      slug = ((await this.io.send("POST", "/dvr/collections/channels/new", { name: p.name })) || {}).slug;
+      if (!slug) throw new Error(`the DVR didn't return the new collection “${p.name}”`);
+    }
     if (g && (p.create || p.adopt)) { g.collSlug = slug; g.collName = p.name; delete g.collState; }
     let fresh;
     try { fresh = (await this.io.json(`/dvr/collections/channels/${quote(slug)}`)) || {}; }
@@ -1485,7 +1503,7 @@ async function layoutOp(snap, L, op, body = {}, collections = null) {
 return {
   UNSORTED, EXCLUDED, PALETTE, DEFAULT_GROUPS, TYPE_DEFAULT_NAMES, RULE_KINDS, SEED_RULES, SEED_BY_KEY, GENERIC_PLAYLIST, GUIDE_SKIP,
   jstr, numVal, nat, pyRound, pyDumps, sha1, seedHash, sortBy, newId, isHdhr, isM3u, normName, firstGroup, collName, quote,
-  termFrag, compileTerms, patternTerms, condText, COND_FIELDS, Rules, seedLayoutRules, defaultRulesFor,
+  termFrag, compileTerms, badTerm, patternTerms, condText, COND_FIELDS, Rules, seedLayoutRules, defaultRulesFor,
   parseM3u, m3uForDevice, profilesFromXmltv, profilesFromJson, guideProfiles, guideSummary, guideCache,
   Snapshot, analyzeDups, betterKey, stationTable, CALL_SIGN, newLayout, Lineup, summarize, runUpdate, parseEvery, layoutOp, setIdGen,
 };

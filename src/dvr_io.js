@@ -5,12 +5,15 @@ const dns = require("node:dns").promises, net = require("node:net");
 
 class DvrNotSetUp extends Error {}
 const bareAddr = u => String(u || "").replace(/^https?:\/\//, "");
+// What someone types for their DVR → "http://host:port". Port 8089 unless one is given; a path (the web admin's
+// /admin, say) is dropped, as the DVR's API is at the root; a bare IPv6 address gets its brackets.
 function normaliseDvr(addr) {
   addr = String(addr).trim().replace(/\/+$/, "");
-  if (!/^https?:\/\//.test(addr)) addr = "http://" + addr;
-  const host = addr.split("://")[1].split("/")[0];
-  if (!/:\d+$/.test(host) || /^\[[^\]]*\]$/.test(host)) addr += ":8089";
-  return addr;
+  if (!/^https?:\/\//i.test(addr) && !addr.includes("[") && (addr.match(/:/g) || []).length > 1) addr = `[${addr}]`;
+  if (!/^https?:\/\//i.test(addr)) addr = "http://" + addr;
+  let u;
+  try { u = new URL(addr); } catch { return addr; } // leave it: connecting will say what's wrong
+  return `${u.protocol}//${u.hostname.includes(":") && !u.hostname.startsWith("[") ? `[${u.hostname}]` : u.hostname}:${u.port || 8089}`;
 }
 // An error's cause in plain words ("connection refused", "timed out", ...)
 function why(e) {

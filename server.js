@@ -37,7 +37,11 @@ fs.mkdirSync(DATA_DIR, { recursive: true });
 const LAYOUT_FILE = path.join(DATA_DIR, "channels_layout.json"), STATE_FILE = path.join(DATA_DIR, "lineup_state.json");
 const BACKUP_DIR = path.join(DATA_DIR, "backups"), BACKUPS_KEPT = 10;
 const readJson = f => { try { return JSON.parse(fs.readFileSync(f, "utf8")); } catch { return null; } };
-const writeJson = (f, x, indent) => { const tmp = f + ".tmp"; fs.writeFileSync(tmp, JSON.stringify(x, null, indent)); fs.renameSync(tmp, f); };
+// Write whole, then rename into place; each write has its own temporary file, so two at once can't trip over it
+const writeJson = (f, x, indent) => {
+  const tmp = `${f}.${process.pid}.${Math.random().toString(36).slice(2)}.tmp`;
+  fs.writeFileSync(tmp, JSON.stringify(x, null, indent)); fs.renameSync(tmp, f);
+};
 const readLayout = () => readJson(LAYOUT_FILE);
 const readState = () => readJson(STATE_FILE) || {};
 const writeState = st => writeJson(STATE_FILE, st, 1);
@@ -181,9 +185,11 @@ async function runUpdate(trigger) {
     rec = await E.runUpdate(io, readLayout(), { locked, revNow: async () => (readLayout() || {}).rev || 0, commit: async L => writeLayout(L) });
   } catch (e) { rec = { status: "error", summary: why(e).slice(0, 300) }; }
   rec = { ...rec, trigger, started: t0, finished: Date.now() / 1000 };
-  const st = readState();
-  st.history = [rec, ...(st.history || [])].slice(0, 50);
-  writeState(st);
+  await locked(async () => { // with the lock, so Start over can't be undone by an update finishing just after it
+    const st = readState();
+    st.history = [rec, ...(st.history || [])].slice(0, 50);
+    writeState(st);
+  });
   S.running = null;
   log(`Update (${trigger}): ${rec.status}: ${rec.summary}`);
   pageEvent({ type: "update", status: rec.status, summary: rec.summary, trigger, rev: (readLayout() || {}).rev || 0 });
@@ -212,6 +218,7 @@ function onDvrEvent(ev) {
   pageEvent({ type: "dvr", event: type, name, at: events.at });
 }
 async function subscribeEvents() {
+  clearTimeout(events.timer); events.timer = null; events.at = 0; // a change queued for the previous DVR (or before Start over) is moot
   if (events.abort) events.abort.abort();
   events.dvr = S.dvr;
   if (!S.dvr) return;
@@ -326,8 +333,10 @@ async function downloadLogo(url, meta = null) {
       const r = await fetch(u, { headers, signal: AbortSignal.timeout(8000) });
       if (r.status === 304 && meta) return { ...meta, checked: Date.now(), unchanged: true };
       if (!r.ok) throw new Error(`HTTP ${r.status}`);
-      const body = Buffer.from(await r.arrayBuffer()).subarray(0, 2000000);
-      return { type: r.headers.get("content-type") || "image/png", etag: r.headers.get("etag") || "", modified: r.headers.get("last-modified") || "", checked: Date.now(), body };
+      const type = (r.headers.get("content-type") || "image/png").split(";")[0].trim().toLowerCase();
+      if (!/^image\//.test(type) && type !== "application/octet-stream") throw new Error(`not an image (${type})`);
+      const body = await readCapped(r, 4 * 1024 * 1024);
+      return { type: type === "application/octet-stream" ? "image/png" : type, etag: r.headers.get("etag") || "", modified: r.headers.get("last-modified") || "", checked: Date.now(), body };
     } catch (e) {
       if (u !== url) break;
       const msg = `${new URL(url).host}: ${why(e)}`;
@@ -339,7 +348,13 @@ async function downloadLogo(url, meta = null) {
   }
   return null;
 }
-async function fetchImg(url) {
+// Several rows with the same logo ask at once: one download serves them all
+const logoPending = new Map();
+function fetchImg(url) {
+  if (!logoPending.has(url)) logoPending.set(url, fetchImgNow(url).finally(() => logoPending.delete(url)));
+  return logoPending.get(url);
+}
+async function fetchImgNow(url) {
   const k = logoKey(url), file = path.join(LOGO_DIR, k), metaFile = file + ".json";
   const meta = readJson(metaFile);
   if (meta && fs.existsSync(file)) {
@@ -359,14 +374,32 @@ async function fetchImg(url) {
 
 // ---------------------------------------------------------------- HTTP
 const PAGE_FILE = path.join(HERE, "src", "ui.html"), ENGINE_FILE = path.join(HERE, "src", "engine.js"), GUIDE_FILE = path.join(HERE, "docs", "USER_GUIDE.md");
-const PROXY_PREFIXES = ["/devices", "/dvr/collections/channels"];
-const READ_ONLY = ["/settings", "/providers/m3u/sources"];
+// What the page may reach on the DVR through this server, and how. The README promises that only channel
+// collections can be changed, and that the app never deletes one: so collections take GET, POST (create) and
+// PUT (save), and everything else is read only.
+const PROXY_PREFIXES = ["/dvr/collections/channels"];
+const READ_ONLY = ["/devices", "/settings", "/providers/m3u/sources"];
+const under = (p, x) => p === x || p.startsWith(x + "/");
 const send = (res, code, body, type = "application/json") => {
   if (res.headersSent) return;
   const buf = Buffer.isBuffer(body) ? body : Buffer.from(typeof body === "string" ? body : JSON.stringify(body));
   res.writeHead(code, { "Content-Type": type, "Content-Length": buf.length, "Cache-Control": "no-store" }); res.end(buf);
 };
-const readBody = req => new Promise((ok, fail) => { const parts = []; req.on("data", c => parts.push(c)); req.on("end", () => ok(Buffer.concat(parts))); req.on("error", fail); });
+// A request's body, up to 50 MB (a layout or a collection is far smaller; anything bigger is a mistake or worse)
+const BODY_MAX = 50 * 1024 * 1024;
+const readBody = req => new Promise((ok, fail) => {
+  const parts = []; let n = 0;
+  req.on("data", c => { n += c.length; if (n > BODY_MAX) { fail(Object.assign(new Error("request too large"), { status: 413 })); req.destroy(); } else parts.push(c); });
+  req.on("end", () => ok(Buffer.concat(parts))); req.on("error", fail);
+});
+// At most `max` bytes of a fetch response, without reading the rest
+async function readCapped(r, max) {
+  const len = Number(r.headers.get("content-length") || 0);
+  if (len > max) throw new Error(`too large (${len} bytes)`);
+  const out = []; let n = 0;
+  for await (const chunk of r.body) { n += chunk.length; if (n > max) throw new Error("too large"); out.push(chunk); }
+  return Buffer.concat(out.map(c => Buffer.from(c)));
+}
 const jsonBody = async req => { const b = (await readBody(req)).toString("utf8"); return b ? JSON.parse(b) : {}; };
 // A change requested by some other website's page (a browser on your network can be told to send one): browsers
 // say which page a request comes from, so only the app's own page may change things. No Origin (curl, scripts): allowed.
@@ -381,7 +414,8 @@ async function proxy(req, res, p) {
   const m = /^\/dvr\/collections\/channels\/([^/?]+)$/.exec(p);
   if (req.method === "PUT" && m && body) { try { await beforePut(decodeURIComponent(m[1]), JSON.parse(body.toString("utf8"))); } catch { /* not JSON: forwarded as is */ } }
   try {
-    const r = await fetch(S.dvr + req.url, { method: req.method, body, headers: { Accept: "application/json", ...(body ? { "Content-Type": "application/json" } : {}) }, signal: AbortSignal.timeout(120000) });
+    const u = new URL(req.url, "http://x");
+    const r = await fetch(S.dvr + u.pathname + u.search, { method: req.method, body, headers: { Accept: "application/json", ...(body ? { "Content-Type": "application/json" } : {}) }, signal: AbortSignal.timeout(120000) });
     if (/\/welcome\/?$/.test(new URL(r.url).pathname)) throw new DvrNotSetUp(`The Channels DVR at ${new URL(S.dvr).origin} isn't set up yet: open it in a browser and sign in to your Channels account first`);
     send(res, r.status, Buffer.from(await r.arrayBuffer()), r.headers.get("content-type") || "application/json");
   } catch (e) { throw e; }
@@ -469,10 +503,13 @@ async function route(req, res) {
   }
   if (p === "/local/img" && method === "GET") {
     const url = u.searchParams.get("u") || "";
-    if (!/^https?:\/\//.test(url)) return send(res, 400, "{}");
+    try { if (!/^https?:$/.test(new URL(url).protocol)) throw 0; } catch { return send(res, 400, "{}"); }
     const hit = await fetchImg(url);
     if (!hit) return send(res, 404, "{}");
-    res.writeHead(200, { "Content-Type": hit[1], "Content-Length": hit[0].length, "Cache-Control": "max-age=86400" }); return res.end(hit[0]);
+    // served from this app's own address, so make sure it can only ever be a picture: no sniffing, no scripts
+    res.writeHead(200, { "Content-Type": hit[1], "Content-Length": hit[0].length, "Cache-Control": "max-age=86400",
+      "X-Content-Type-Options": "nosniff", "Content-Security-Policy": "default-src 'none'; style-src 'unsafe-inline'; sandbox" });
+    return res.end(hit[0]);
   }
   if (p === "/local/fetch" && method === "GET") { // a playlist the page's engine needs (pages can't fetch other sites themselves)
     const url = u.searchParams.get("url") || "";
@@ -480,7 +517,8 @@ async function route(req, res) {
     try { return send(res, 200, await (await request(url, { timeout: 60 })).text(), "text/plain; charset=utf-8"); }
     catch (e) { return send(res, 502, { error: `Couldn't fetch ${url}: ${why(e)}` }); }
   }
-  if (!S.dvr && (p.startsWith("/local/engine/") || PROXY_PREFIXES.some(x => p.startsWith(x)) || READ_ONLY.some(x => p.startsWith(x))))
+  const NEEDS_DVR = ["/local/m3u", "/local/stations", "/local/guide"];
+  if (!S.dvr && (p.startsWith("/local/engine/") || NEEDS_DVR.includes(p) || PROXY_PREFIXES.some(x => under(p, x)) || READ_ONLY.some(x => under(p, x))))
     return send(res, 409, { error: "No Channels DVR set yet. Enter its address to get started.", needsDvr: true });
   if (p === "/local/m3u" && method === "GET") return send(res, 200, await E.m3uForDevice(io, u.searchParams.get("dev") || "")); // an M3U source's playlist
   if (p === "/local/stations" && method === "GET") { // stations' network affiliations, compact (the DVR's list is large)
@@ -502,8 +540,8 @@ async function route(req, res) {
     // overwriting it and scheduled updates leave it as restored
     return send(res, 200, { ok: true, items: v.items.length });
   }
-  if (READ_ONLY.some(x => p === x || p.startsWith(x + "/"))) return method === "GET" ? proxy(req, res, p) : send(res, 405, { error: "read only" });
-  if (PROXY_PREFIXES.some(x => p.startsWith(x))) return proxy(req, res, p);
+  if (READ_ONLY.some(x => under(p, x))) return method === "GET" ? proxy(req, res, p) : send(res, 405, { error: "read only" });
+  if (PROXY_PREFIXES.some(x => under(p, x))) return ["GET", "POST", "PUT"].includes(method) ? proxy(req, res, p) : send(res, 405, { error: "collections can be read, created and saved, not deleted" });
   send(res, 404, { error: "not found" });
 }
 
@@ -513,6 +551,7 @@ const server = http.createServer(async (req, res) => {
   catch (e) {
     if (e instanceof DvrNotSetUp) return send(res, 502, { error: e.message });
     if (e instanceof SyntaxError) return send(res, 400, { error: "That request wasn't valid JSON." });
+    if (e.status === 413) return send(res, 413, { error: "That request is too large." });
     if (e.status) return send(res, 502, { error: `The Channels DVR answered ${req.url.split("?")[0]} with HTTP ${e.status}.` });
     if (errCode(e) || e.name === "TimeoutError" || /fetch failed/.test(e.message)) {
       const detail = S.dvr ? await reachDetail(S.dvr) : "";

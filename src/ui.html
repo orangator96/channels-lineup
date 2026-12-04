@@ -271,6 +271,7 @@ body.nochrome #moreBtn{display:none}
 .rule .del{background:none;border:0;color:var(--dim);min-height:0;padding:0 4px} .rule .del:hover{color:var(--bad)}
 .terms{display:flex;gap:5px;flex-wrap:wrap;align-items:center}
 .term{font-size:12px;padding:2px 4px 2px 9px;border-radius:999px;border:1px solid var(--line);background:var(--panel2);display:inline-flex;align-items:center;gap:2px}
+.term.bad{border-color:var(--bad);color:#ffb3b3}
 .term.re{font-family:var(--mono);font-size:11px;color:#b9d0ff}
 .term button{background:none;border:0;color:var(--dim);min-height:0;padding:0 3px;font-size:13px;line-height:1}
 .terms input{width:150px!important;min-height:24px;padding:0 8px!important;font-size:12px}
@@ -497,10 +498,10 @@ const stackMode = () => S.layout?.stackBy || S.stackFound?.value || "number";
 S.analysis = null; S.analysisKey = null;
 const analysisInputs = () => { const L = S.layout || {};
   return JSON.stringify({ notDup: L.notDup || [], excludedSources: L.excludedSources || [], dynamicSources: Object.fromEntries(Object.keys(L.dynamicSources || {}).map(k => [k, 1])), stackBy: L.stackBy || null, channels: S.channelsRev || 0 }); };
-async function refreshAnalysis() {
+function refreshAnalysis() { // duplicate and stacking analysis, worked out in the page (synchronous)
   const key = analysisInputs(); S.analysisKey = key;
-  const a = Engine.analyzeDups(S.snap.ch, S.snap.prio, JSON.parse(key), S.stackFound?.value || null);
-  if (S.analysisKey === key) { S.analysis = a; markDuplicates(); }
+  S.analysis = Engine.analyzeDups(S.snap.ch, S.snap.prio, JSON.parse(key), S.stackFound?.value || null);
+  markDuplicates();
 }
 function markDuplicates() {
   const a = S.analysis || { stackOf: {}, stackN: {}, sets: [] };
@@ -1096,7 +1097,7 @@ function colHTML(gid, name, color, special, sub) {
 }
 function render() {
   renderExtraColls();
-  if (S.layout && S.analysisKey !== analysisInputs()) refreshAnalysis().then(render).catch(e => console.warn("analyze", e));
+  if (S.layout && S.analysisKey !== analysisInputs()) try { refreshAnalysis(); } catch (e) { console.warn("analyze", e); }
   markDuplicates();
   const b = $("#board"); const scroll = [...b.querySelectorAll(".list")].map(l => [l.dataset.gid, l.scrollTop]); const bx = b.scrollLeft;
   const fileable = (S.layout.members[UNSORTED] || []).filter(u => { const c = S.channels.get(u); return c && !c.hidden && !c.missing && !srcOff(c) && !isDyn(c); }).length;
@@ -1299,7 +1300,7 @@ function openColMenu(gid, anchor) {
       { label: "Re-file this group…", run: () => refileGroup(g) },
       { label: "Add group after this…", run: () => addGroupDialog(g.id) },
       "-",
-      { label: "Delete group (channels → Unsorted)", danger: true, run: () => { moveUids(S.layout.members[gid] || [], UNSORTED); delete S.layout.members[gid]; S.layout.groups.splice(i, 1); touch(); } });
+      { label: "Delete group (channels → Unsorted)", danger: true, run: () => deleteGroup(g) });
   } else if (gid === UNSORTED) {
     items.push("-", { label: "Move all hidden channels → Excluded", run: () => { moveUids((S.layout.members[UNSORTED] || []).filter(u => S.channels.get(u).hidden), EXCLUDED); touch(); } });
   } else if (gid === EXCLUDED) {
@@ -1326,6 +1327,16 @@ function prompt2(title, desc, value, okLabel, cb) {
 }
 function confirm2(title, desc, okLabel, cb) {
   modal(`<h3>${esc(title)}</h3><p>${desc}</p><div class="row"><button data-cancel>Cancel</button><button class="primary" data-ok>${esc(okLabel)}</button></div>`, cb);
+}
+// Delete a group, the same way from anywhere: its channels go to Unsorted, its rules go, and a dynamic source that
+// filed into it goes back to choosing a group of its own
+function deleteGroup(g) {
+  moveUids(S.layout.members[g.id] || [], UNSORTED); delete S.layout.members[g.id];
+  S.layout.groups = S.layout.groups.filter(x => x !== g);
+  S.layout.rules = (S.layout.rules || []).filter(r => r.group !== g.id);
+  if (S.layout.antennaGroup === g.id) S.layout.antennaGroup = null;
+  for (const cfg of Object.values(S.layout.dynamicSources || {})) if (cfg.group === g.id) delete cfg.group;
+  touch();
 }
 function renameGroup(g) {
   prompt2("Rename group", g.collSlug ? `Its separate collection “${esc(g.collName)}” keeps its name; rename it in Channels if you want them to match.` : "", g.name, "Rename", v => { g.name = v; touch(); });
@@ -1402,12 +1413,13 @@ function sourcesDialog(opts = {}) {
       if (v && v !== autoSrcLabel(id)) S.layout.srcLabels[id] = v; }
     S.sources = new Set([...S.sources].filter(d => !off.includes(d)));
     S.layout.pendingNew = (S.layout.pendingNew || []).filter(u => !nd[u.slice(0, u.indexOf("|"))]);
-    renderChips(); reapplyLayout();
+    renderChips();
+    const applied = reapplyLayout();
     const parts = [];
     if (Object.keys(nd).length) parts.push(`dynamic: ${fmtList(Object.keys(nd).map(devName))}`);
     if (off.length) parts.push(`excluded: ${fmtList(off.map(devName))}`);
     toast(parts.length ? "Sources updated — " + parts.join("; ") : "All sources included normally", "ok");
-    if (opts.onDone) setTimeout(opts.onDone, 300);
+    if (opts.onDone) applied.finally(() => opts.onDone());
   }, true);
   $("#srcImport").onclick = () => { $("#modalBg").classList.remove("show"); $("#m3uIn").click(); };
   $("#srcRef").onclick = () => { $("#modalBg").classList.remove("show"); tool(S.layout.refM3U ? "Change category playlist" : "Use a category playlist").run(); };
@@ -1443,7 +1455,7 @@ function renderFilters() {
 $("#statusPick").addEventListener("click", e => { e.stopPropagation(); const n = statusCounts();
   const anchor = e.currentTarget;
   const open = () => openMenu([{ hdr: "Show only · turn on several to combine" }, { label: "All channels", html: `<span class="sw ${S.statuses.size ? "" : "on"}"></span><b>All channels</b>`, run: () => { S.statuses.clear(); render(); } },
-    ...STATUSES.map(([k, label, hint]) => ({ label, html: `<span class="sw ${S.statuses.has(k) ? "on" : ""}"></span>${esc(label)} <span class="k">(${statusCounts()[k]}) · ${esc(hint)}</span>`,
+    ...STATUSES.map(([k, label, hint]) => ({ label, html: `<span class="sw ${S.statuses.has(k) ? "on" : ""}"></span>${esc(label)} <span class="k">(${n[k]}) · ${esc(hint)}</span>`,
       run: () => { S.statuses.has(k) ? S.statuses.delete(k) : S.statuses.add(k); render(); setTimeout(open, 0); } })),
     ...(() => { const all = [...S.channels.values()].filter(c => !srcOff(c) && needsReview(c)).map(c => c.uid);
       return all.length ? ["-", { label: `Mark all ${all.length} reviewed…`, html: `${ic("check")}Mark all ${all.length} reviewed…`, run: () => confirm2("Mark all reviewed",
@@ -1621,8 +1633,8 @@ async function versionsDialog(slug) {
 document.addEventListener("click", e => { const a = e.target.closest("[data-versions]"); if (!a) return; e.preventDefault(); versionsDialog(a.dataset.versions); });
 function rulesDialog(g, opts = {}) {
   const R = { gid: g.id, rules: structuredClone((S.layout.rules || []).filter(r => r.group === g.id)), antenna: S.layout.antennaGroup === g.id };
-  const termHtml = t => { const re = t.length > 2 && t.startsWith("/") && t.endsWith("/");
-    return `<span class="term${re ? " re" : ""}" title="${re ? "pattern" : ""}">${esc(re ? t.slice(1, -1) : t)}<button type="button" data-delterm="${esc(t)}" title="Remove">×</button></span>`; };
+  const termHtml = (t, mode) => { const re = t.length > 2 && t.startsWith("/") && t.endsWith("/"), bad = re && Engine.badTerm(mode, t);
+    return `<span class="term${re ? " re" : ""}${bad ? " bad" : ""}" title="${bad ? "This pattern isn't a valid regular expression, so it's ignored (the rule's other words still work)" : re ? "pattern" : ""}">${esc(re ? t.slice(1, -1) : t)}<button type="button" data-delterm="${esc(t)}" title="Remove">×</button></span>`; };
   const condHtml = (cd, i) => {
     const f = cd.field || "name";
     const fsel = `<select data-cf="${i}">${COND_FIELDS.map(([k, l]) => `<option value="${k}"${k === f ? " selected" : ""}>${esc(l)}</option>`).join("")}</select>`;
@@ -1646,7 +1658,7 @@ function rulesDialog(g, opts = {}) {
     return `<div class="rule" data-ri="${ri}"><div class="rhead"><b>${esc(title)}</b>${modeSel}${tag}<span class="sp"></span>
         <button type="button" class="del" data-delrule="${ri}" title="Delete rule">${ic("trash")}</button></div>
       <div class="k" style="margin:-4px 0 6px">${esc(help)}</div>
-      <div class="terms">${(r.terms || []).map(termHtml).join("")}<input type="text" data-addterm="${ri}" placeholder="add…  (Enter)"></div>
+      <div class="terms">${(r.terms || []).map(t => termHtml(t, r.mode || "word")).join("")}<input type="text" data-addterm="${ri}" placeholder="add…  (Enter)"></div>
       ${r.kind === "names" ? `<label class="opt"><input type="checkbox" data-flag="antenna" data-fr="${ri}"${r.antenna === false ? "" : " checked"}>Also use for antenna channels</label>` : ""}
       ${r.kind === "guide" ? `<label class="opt"><input type="checkbox" data-flag="outright" data-fr="${ri}"${r.outright ? " checked" : ""}>Wins outright when it's at least half the day</label>` : ""}
       ${r.newerDefault ? `<div class="k" style="color:var(--warn);margin-top:6px">The default for this rule has changed since you edited it. Restore defaults to take the new one.</div>` : ""}</div>`;
@@ -1690,8 +1702,7 @@ function rulesDialog(g, opts = {}) {
   $("#gSave").onchange = e => { $("#modal .gcoll").style.display = e.target.value === "main" ? "none" : ""; };
   $("#modal .gcolors").onclick = e => { const b = e.target.closest(".gcolor"); if (!b) return; $("#modal").querySelectorAll(".gcolor").forEach(x => x.classList.toggle("on", x === b)); };
   if ($("#gDelete")) $("#gDelete").onclick = () => confirm2("Delete group", `Delete “${esc(g.name)}”? Its ${(S.layout.members[g.id] || []).length} channels go back to Unsorted, and its rules are removed.`, "Delete", () => {
-    const i = S.layout.groups.indexOf(g); moveUids(S.layout.members[g.id] || [], UNSORTED); delete S.layout.members[g.id]; S.layout.groups.splice(i, 1);
-    S.layout.rules = (S.layout.rules || []).filter(r => r.group !== g.id); touch(); });
+    deleteGroup(g); });
   const redraw = () => { const sc = $("#rBody").scrollTop; $("#rBody").innerHTML = body(); $("#rBody").scrollTop = sc; preview(); };
   const at = k => { const [ri, ci] = String(k).split(".").map(Number); return [R.rules[ri], ci]; };
   let pt = null;
@@ -2246,8 +2257,7 @@ async function boot() {
     const opened = adoptLayout(await runOp("open"));
     S.dirty = !!S.layout.unsaved; // unsaved changes survive a reload
     await writeLayout();
-    await refreshAnalysis();
-    S.dirty = !!S.layout.unsaved; // unsaved changes survive a reload
+    refreshAnalysis();
     $("#includeUnsorted").checked = S.layout.includeUnsorted !== false;
     $("#autoNew").checked = S.layout.autoNew !== false;
     $("#playlistGroups").checked = S.layout.playlistGroups !== false;
@@ -2257,8 +2267,10 @@ async function boot() {
     renderChips(); render();
     if (S.firstRun && S.channels.size) { S.firstRun = false; firstRunSetup(); }
     const removed = opened.removed || [], removedNames = opened.removedNames || [];
+    const bootId = S.bootSeq = (S.bootSeq || 0) + 1; // a later boot (Reload) supersedes this one's follow-up
     loadGuide().then(async () => {
-      await refreshAnalysis();
+      if (bootId !== S.bootSeq) return;
+      refreshAnalysis();
       const arrived = (opened.arrived || []).length;
       const placed = arrived ? (await engineOp("file-new", { uids: opened.arrived })).placed : 0;
       const msgs = [];
@@ -2266,7 +2278,6 @@ async function boot() {
       if (removed.length) msgs.push(`${removed.length} channel${removed.length === 1 ? " is" : "s are"} no longer on the DVR and now marked missing: ${removedNames.slice(0, 6).join(", ")}${removedNames.length > 6 ? "…" : ""}.`);
       if (arrived || removed.length) { S.dirty = true; persistLayout(); render(); note(msgs.join(" "), "warn"); }
       if (!S.layout.tipSeen) toast("Tip: drag channels to move them · right-click a channel for actions · ⌘/Ctrl- or Shift-click to select several");
-      else persistLayout();
     });
     if (!S.channels.size) note("The DVR returned no channels.", "bad");
     if (S.offline?.size) note(`Couldn't load channels from ${fmtList([...S.offline.values()])}. ${opened.offlineKept ? `${opened.offlineKept} of their channels are marked missing but keep their places and are still saved.` : ""} Try Reload channels.`, "bad");
