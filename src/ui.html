@@ -875,7 +875,7 @@ function collName(c) { return c.name || c.title || c.slug; }
 function fillCollSel() {
   const sel = $("#collSel");
   sel.innerHTML = S.collections.length ? "" : `<option value="">(no collections yet)</option>`;
-  for (const c of S.collections) sel.insertAdjacentHTML("beforeend", `<option value="${esc(c.slug)}">${esc(collName(c))}${(c.items || []).length ? ` · ${(c.items || []).length} on DVR` : " · empty on DVR"}</option>`);
+  for (const c of S.collections) sel.insertAdjacentHTML("beforeend", `<option value="${esc(c.slug)}">${esc(collName(c))}</option>`);
   // Remembered by slug (the DVR's id for the collection); fall back to the remembered name.
   let want = null;
   if (S.layout.collection) {
@@ -1460,7 +1460,10 @@ $("#statusPick").addEventListener("click", e => { e.stopPropagation(); const n =
     ...STATUSES.map(([k, label, hint]) => ({ label, html: `<span class="sw ${S.statuses.has(k) ? "on" : ""}"></span>${esc(label)} <span class="k">(${n[k]}) · ${esc(hint)}</span>`,
       run: () => { S.statuses.has(k) ? S.statuses.delete(k) : S.statuses.add(k); render(); setTimeout(open, 0); } })),
     ...(() => { const all = [...S.channels.values()].filter(c => !srcOff(c) && needsReview(c)).map(c => c.uid);
-      return all.length ? ["-", { label: `Mark all ${all.length} reviewed…`, html: `${ic("check")}Mark all ${all.length} reviewed…`, run: () => confirm2("Mark all reviewed",
+      const filtering = S.statuses.size || S.sources.size || S.filter, shown = filtering ? all.filter(u => visible(S.channels.get(u))) : [];
+      const markShown = shown.length && shown.length < all.length ? [{ label: `Mark the ${shown.length} shown reviewed`, html: `${ic("check")}Mark the ${shown.length} shown reviewed`,
+        run: () => { markAllReviewed(shown); persistLayout(); render(); toast(`Marked ${shown.length} reviewed`, "ok"); } }] : [];
+      return all.length ? ["-", ...markShown, { label: `Mark all ${all.length} reviewed…`, html: `${ic("check")}Mark all ${all.length} reviewed…`, run: () => confirm2("Mark all reviewed",
         `Clear the review flag on all ${all.length} channels (new, duplicates, missing)? They stay where they are, and duplicates are accepted as they are.`, "Mark reviewed",
         () => { markAllReviewed(all); persistLayout(); render(); toast(`Marked ${all.length} reviewed`, "ok"); }) }] : []; })()], anchor);
   open(); });
@@ -1479,7 +1482,7 @@ function renderExtraColls() {
   const b = $("#extraColls"); if (!b || !S.layout) return;
   const own = S.layout.groups.filter(g => saveToOf(g) !== "main" && g.collState !== "deleted");
   b.style.display = own.length ? "" : "none";
-  b.querySelector("span").textContent = `+${own.length} collection${own.length === 1 ? "" : "s"}`;
+  b.querySelector("span").textContent = own.length === 1 ? `Also saves “${own[0].collName || own[0].name}”` : `Also saves ${own.length} more`;
   b.title = `Also saved, from groups that have collections of their own: ${own.map(g => `“${g.collName || g.name}” (group “${g.name}”)`).join(", ")}. Click for details.`;
 }
 $("#extraColls").addEventListener("click", () => tool("Managed collections").run());

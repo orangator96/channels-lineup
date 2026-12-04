@@ -74,6 +74,13 @@ with sync_playwright() as p:
     pg.evaluate("() => { S.statuses = new Set(['missing']); for (const c of S.channels.values()) if (c.missing) c.missing = false; render(); }")
     ok(pg.evaluate("S.statuses.has('missing')") and "No channels match" in pg.inner_text("#filterBar") and "Missing" in pg.inner_text("#statusPick"), "an empty filter stays on and says no channels match")
     pg.click("#clearFilters")
+    # Status menu with a filter on: mark just the shown ones
+    pg.evaluate("() => { const r = [...S.channels.values()].find(c => !srcOff(c) && needsReview(c)); S.filter = r.name.toLowerCase(); render(); }")
+    shown = pg.evaluate("[...S.channels.values()].filter(c => !srcOff(c) && needsReview(c) && visible(c)).length")
+    total = pg.evaluate("[...S.channels.values()].filter(c => !srcOff(c) && needsReview(c)).length")
+    pg.click("#statusPick"); t = pg.inner_text("#menu"); pg.keyboard.press("Escape"); pg.mouse.click(5, 5)
+    ok(shown >= total or f"Mark the {shown} shown reviewed" in t, f"with a filter on, the menu offers just the {shown} shown (of {total})")
+    pg.evaluate("() => { S.filter = ''; render(); }")
     # Status menu: mark everything reviewed in one go
     n0 = pg.evaluate("[...S.channels.values()].filter(c => !srcOff(c) && needsReview(c)).length")
     pg.click("#statusPick"); pg.click('#menu button:has-text("reviewed…")'); pg.click("#modal [data-ok]"); pg.wait_for_timeout(300)
@@ -81,11 +88,14 @@ with sync_playwright() as p:
     # hover card on an Unsorted channel explains filing
     u = pg.locator(".col.special").first.locator(".ch").first
     if u.count():
-        u.hover(); pg.wait_for_timeout(900); t = pg.inner_text("#hovercard")
+        pg.mouse.move(5, 5); u.hover(); u.hover(position={"x": 60, "y": 10})
+        try: pg.wait_for_selector("#hovercard", state="visible", timeout=3000)
+        except Exception: pass
+        t = pg.inner_text("#hovercard")
         ok("Rules suggest" in t or "No rule matched" in t, "an Unsorted channel's card says what the rules make of it")
     # Save with two collections in play: one can be switched off, and the board stays unsaved
     pg.evaluate("() => { if (!S.layout.groups.some(g => saveToOf(g) !== 'main')) { const g = S.layout.groups[1]; setSaveTo(g, 'own'); g.collName = 'Lineup Test News'; } touch(); }"); pg.wait_for_timeout(300)
-    ok(pg.is_visible("#extraColls") and "+1" in pg.inner_text("#extraColls"), "the header shows a second collection is in play")
+    ok(pg.is_visible("#extraColls") and "Also saves" in pg.inner_text("#extraColls"), "the header shows a second collection is in play")
     open("/tmp/puts.jsonl", "a").close(); n0 = sum(1 for _ in open("/tmp/puts.jsonl"))
     pg.click("#saveBtn"); pg.wait_for_selector("#modal input[data-save]")
     ok(pg.locator("#modal input[data-save]").count() == 2, "the Save dialog has a switch per collection")
