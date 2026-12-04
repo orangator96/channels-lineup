@@ -154,7 +154,9 @@ async function diagnostics() {
 }
 
 // ---------------------------------------------------------------- scheduled update
-const DEFAULT_EVERY = 60;
+// The DVR's event stream starts an update soon after its channels change, so the schedule is only a safety net
+// (an event missed while this app was down, say): once a day, plus a check shortly after the app starts
+const DEFAULT_EVERY = 1440;
 let envEvery = null;
 if (env("UPDATE_EVERY") !== null) { try { envEvery = E.parseEvery(env("UPDATE_EVERY")); } catch (e) { warn(`Warning: ${e.message}; using ${DEFAULT_EVERY} minutes.`); } }
 function every() {

@@ -67,6 +67,14 @@ with sync_playwright() as p:
     # source fails → whole run skipped
     open("/tmp/fail_TVE-Comcast", "w").write("x"); r = req("POST", B + "/local/update"); os.remove("/tmp/fail_TVE-Comcast")
     ok(r["status"] == "skipped" and "Couldn't load" in r["summary"], f"offline source skips: {r['summary']}")
+    # saving after updates switched off → filed on the board, DVR untouched
+    pg.goto(B); pg.wait_for_selector(".ch"); pg.wait_for_timeout(1500)
+    pg.evaluate("async () => { S.layout.autoSave = false; await writeLayout(); }")
+    json.dump({"add": [{"ID": "9006", "GuideNumber": "906", "GuideName": "France 24", "CallSign": "F24"}], "remove": []}, open("/tmp/extra.json", "w"))
+    n0 = puts(); r = req("POST", B + "/local/update")
+    ok(puts() == n0 and any("saving after updates is off" in s for s in r["skipped"]) and any(x["name"] == "France 24" for x in r["new"]), f"autoSave off: filed but not saved ({r['summary']})")
+    pg.goto(B); pg.wait_for_selector(".ch"); pg.wait_for_timeout(1500)
+    pg.evaluate("async () => { S.layout.autoSave = true; await writeLayout(); }")
     # unsaved changes in the page → layout updated, DVR untouched
     pg.goto(B); pg.wait_for_selector(".ch"); pg.wait_for_timeout(1500)
     pg.evaluate("async () => { const g = S.layout.groups[1]; moveUids([S.layout.members[g.id][0]], '__unsorted'); touch(); await flushLayout(); }")

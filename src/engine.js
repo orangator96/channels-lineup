@@ -1417,6 +1417,7 @@ class Lineup {
   // --- the scheduled update's save: the same plan as Save in the app, written only where that's safe
   async saveCollections() {
     const L = this.L;
+    if (L.autoSave === false) { this.log.skipped.push("saving after updates is off (Settings), so nothing was saved to the DVR"); return; }
     if (L.unsaved) { this.log.skipped.push("you have unsaved changes in the app, so nothing was saved to the DVR (Save there when you're ready)"); return; }
     if (!this.mainCollection()) this.log.skipped.push(!L.collection ? "no collection is chosen in the app yet" : "the collection you save to isn't on the DVR any more; open the app to pick one");
     const [plan] = this.plan(), last = L.lastSaved || {};

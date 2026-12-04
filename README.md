@@ -29,7 +29,7 @@ channels come and go.
   you apply them.
 - **Duplicates across sources:** matched by Gracenote station ID, guide ID or name. The copy from your
   highest-priority source is kept. Channels' stacked duplicates are recognized.
-- **Automatic updates:** hourly by default, or on demand. New channels are filed by your rules and flagged for
+- **Automatic updates:** when the DVR's channels change (it listens to the DVR's event stream), daily as a safety net, or on demand. New channels are filed by your rules and flagged for
   review, event sources are kept current, and changed collections are saved.
 - **Several collections:** save a group into the main collection, into a collection of its own, or both.
 - **Safe with your DVR:** it changes only channel collections. It never deletes one, never overwrites one edited in

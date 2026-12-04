@@ -384,6 +384,7 @@ body.nochrome #moreBtn{display:none}
     <h4>Automatic updates<button type="button" class="helpq" data-help="automatic-updates" title="Help">?</button></h4>
     <div class="setcol"><b>Check the DVR for changes</b><br><span class="k">Files new channels by your rules (flagged for review), keeps event sources current, and saves your collections. It never overwrites a collection that was edited in Channels, and doesn't save while you have unsaved changes here.</span>
       <select id="updEvery"><option value="">Default</option><option value="0">Off</option><option value="15">Every 15 minutes</option><option value="30">Every 30 minutes</option><option value="60">Every hour</option><option value="180">Every 3 hours</option><option value="360">Every 6 hours</option><option value="720">Every 12 hours</option><option value="1440">Once a day</option></select></div>
+    <label class="setrow"><input type="checkbox" id="autoSave" checked><span><b>Save to the DVR after an update</b><br><span class="k">When an update files new channels or changes an event group, write the result to your collections. Never while you have unsaved changes here, and never over a collection edited in Channels. Off: updates change the board only, and you Save when you're ready.</span></span></label>
     <p class="k" id="updInfo"></p>
     <div id="updHistory"></div>
     <h4>Display</h4>
@@ -1476,6 +1477,7 @@ $("#filterActions").addEventListener("click", e => { const a = e.target.closest(
   if (a === "forget") tool("Remove missing channels").run();
   if (a === "reviewed") { const u = [...S.channels.values()].filter(c => visible(c) && needsReview(c)).map(c => c.uid); markAllReviewed(u); persistLayout(); render(); toast(`Marked ${u.length} reviewed`, "ok"); } });
 $("#autoNew").addEventListener("change", e => { S.layout.autoNew = e.target.checked; persistLayout(); });
+$("#autoSave").addEventListener("change", e => { S.layout.autoSave = e.target.checked; persistLayout(); });
 $("#playlistGroups").addEventListener("change", async e => { S.layout.playlistGroups = e.target.checked; await engineOp("match"); render(); }); // re-read guesses
 
 $("#unsortedAt").addEventListener("change", e => { const v = e.target.value; S.layout.includeUnsorted = v !== "none"; S.layout.unsortedFirst = v === "start"; touch(); });
@@ -1511,7 +1513,9 @@ $("#saveBtn").addEventListener("click", async () => {
   const plan = await savePlan();
   const key = p => p.main ? "main" : p.gid, many = plan.length > 1;
   // one row per collection; with several, each has a switch (on by default) so you can save just some of them
-  const li = plan.map(p => `<label class="setrow saverow"${many ? "" : ' style="cursor:default"'}>${many ? `<input type="checkbox" data-save="${esc(key(p))}" checked>` : ""}<span><b>${esc(p.name)}</b>: ${p.items.length} channels${p.main ? " (your grouped lineup)" : ` (group “${esc(p.group.name)}”)`}${p.create ? " · <i>will be created (then add it in Channels: Settings → Channel Collections)</i>" : ""}${p.adopt ? ` · <span style="color:var(--warn)">already exists in Channels; its channels will be replaced</span>` : ""}${p.edited ? ` · <span style="color:var(--warn)">edited in Channels since your last save; will be overwritten</span>` : ""}</span></label>`).join("");
+  const li = plan.map(p => `<label class="setrow saverow"${many ? "" : ' style="cursor:default"'}>${many ? `<input type="checkbox" data-save="${esc(key(p))}" checked>` : ""}<span><b>${esc(p.name)}</b>: ${p.items.length} channels${p.main ? (() => { // say how many of them are Unsorted, since those are saved too
+      const un = (S.planSections || []).find(x => x.gid === UNSORTED)?.uids.length || 0;
+      return un ? ` (${p.items.length - un} in your groups + ${un} unsorted, ${S.layout.unsortedFirst ? "first" : "at the end"})` : " (your groups)"; })() : ` (group “${esc(p.group.name)}”)`}${p.create ? " · <i>will be created (then add it in Channels: Settings → Channel Collections)</i>" : ""}${p.adopt ? ` · <span style="color:var(--warn)">already exists in Channels; its channels will be replaced</span>` : ""}${p.edited ? ` · <span style="color:var(--warn)">edited in Channels since your last save; will be overwritten</span>` : ""}</span></label>`).join("");
   const anyEdited = plan.some(p => p.edited || p.adopt);
   confirm2("Save to Channels DVR", `This replaces the channel list of ${many ? `these ${plan.length} collections. Switch off any you don't want to save now` : "this collection"}:<div style="margin:8px 0 0">${li}</div>` +
     (anyEdited ? `<p style="color:var(--warn)">The current contents of the marked collection${plan.filter(p => p.edited || p.adopt).length > 1 ? "s" : ""} will be replaced. A copy of what's there now is kept (Managed collections… → Versions).</p>` : ""), anyEdited ? "Overwrite and save" : "Save",
@@ -2190,9 +2194,9 @@ function renderUpdateSettings() {
   const st = S.upd; if (!st) return;
   const sel = $("#updEvery");
   if (document.activeElement !== sel) sel.value = st.everyFrom === "app" ? String(st.every) : "";
-  sel.options[0].textContent = `Default (${st.everyFrom === "env" ? `${everyText(st.every)}, from UPDATE_EVERY` : "every hour"})`;
+  sel.options[0].textContent = `Default (${st.everyFrom === "env" ? `${everyText(st.every)}, from UPDATE_EVERY` : "once a day"})`;
   $("#updInfo").innerHTML = (st.every ? `Checks ${everyText(st.every)}${st.next ? `; next ${esc(fmtTime(st.next))}` : ""}.` : "Automatic updates are off; use <b>Update</b> at the top.") +
-    " Channels re-reads M3U playlists once a day by default (each source can be set to refresh more often), so an hourly check picks up new channels soon after the DVR does. A check that finds nothing writes nothing.";
+    " When your DVR's channels change, the app hears about it and updates about a minute and a half later; this schedule is a safety net for anything missed while the app wasn't running. A check that finds nothing writes nothing.";
   $("#updHistory").innerHTML = (st.history || []).slice(0, 8).map(r => {
     const lines = [
       ...(r.new || []).map(x => `New: ${esc(x.name)} (${esc(x.source)}) → ${esc(x.group)}${x.why ? ` <span class="t">· ${esc(x.why)}</span>` : ""}`),
@@ -2270,6 +2274,7 @@ async function boot() {
     refreshAnalysis();
     $("#unsortedAt").value = S.layout.includeUnsorted === false ? "none" : S.layout.unsortedFirst ? "start" : "end";
     $("#autoNew").checked = S.layout.autoNew !== false;
+    $("#autoSave").checked = S.layout.autoSave !== false;
     $("#playlistGroups").checked = S.layout.playlistGroups !== false;
     S.status = "";
     const matchedFor = S.layout.collection;

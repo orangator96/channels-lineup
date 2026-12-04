@@ -273,13 +273,16 @@ asks before overwriting it.
 
 ## Automatic updates
 
-The app checks the DVR on a schedule (every hour by default) and when you click **Update** in the header. Each update:
+The app updates when your DVR says its channels changed (about a minute and a half later, so a burst of changes
+becomes one update), when you click **Update** in the header, shortly after the app starts, and on a schedule as a
+safety net (once a day by default; Settings → Automatic updates). Each update:
 
 - files new channels by the rules and flags them for review (a new lower-priority copy of a channel you already
   have goes to Excluded; channels no rule matches go to Unsorted);
 - adds new events to event-source groups and removes ended ones;
 - marks removed channels missing, leaving them in place;
-- saves each collection whose contents changed.
+- saves each collection whose contents changed, unless **Save to the DVR after an update** is off in Settings (then
+  updates change the board only, and you save when you're ready).
 
 An update doesn't save when:
 
