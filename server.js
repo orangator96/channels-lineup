@@ -211,6 +211,8 @@ function onDvrEvent(ev) {
   const kind = type + (name && !/^\d|[-_]\d/.test(name) ? ":" + name : "");
   if (!events.seen.has(kind)) { events.seen.add(kind); log(`DVR event (first of its kind): ${kind}${ev.Value ? " · " + String(ev.Value).slice(0, 120) : ""}`); }
   if (/^activities\./.test(type)) return; // someone watching or recording
+  // the lineup changed (a source added, rescanned…): the cached guide may predate the new channels, so read it afresh
+  E.guideCache.clear(); S.stations = null;
   // One update per burst of events, and not more often than EVENT_MIN_GAP: a change that comes sooner is queued
   // for when the gap is up, never dropped
   if (events.timer) return;

@@ -1840,7 +1840,7 @@ $("#moreBtn").addEventListener("click", e => openMenu([
   described(tool("About Channels Lineup"), "Version, build, and where to report a problem"),
 ].filter(Boolean), e.currentTarget));
 
-$("#reloadBtn").addEventListener("click", () => { $("#dataPanel").classList.remove("show"); boot(); });
+$("#reloadBtn").addEventListener("click", () => { $("#dataPanel").classList.remove("show"); S.freshGuide = true; boot(); }); // channels and guide both read afresh
 $("#dataBtn").addEventListener("click", e => { e.stopPropagation(); $("#dataConn").innerHTML = `<b>Connected</b> to ${esc(S.dvrAddr || "?")}: ${S.devices.length} sources, ${S.channels.size} channels (hidden ones ignored)`; const p = $("#dataPanel"), r = e.currentTarget.getBoundingClientRect(); p.classList.toggle("show");
   S.warnSeen = new Set(S.notes.filter(n => n.level === "warn" || n.level === "bad").map(n => n.text)); $("#dataWarn").style.display = "none"; p.style.left = Math.max(8, Math.min(r.left, innerWidth - p.offsetWidth - 8)) + "px"; p.style.top = r.bottom + 6 + "px"; });
 document.addEventListener("click", e => { if (!e.target.closest("#dataPanel") && !e.target.closest("#dataBtn")) $("#dataPanel").classList.remove("show"); });
@@ -2283,7 +2283,8 @@ async function boot() {
     if (S.firstRun && S.channels.size) { S.firstRun = false; firstRunSetup(); }
     const removed = opened.removed || [], removedNames = opened.removedNames || [];
     const bootId = S.bootSeq = (S.bootSeq || 0) + 1; // a later boot (Reload) supersedes this one's follow-up
-    loadGuide().then(async () => {
+    const fresh = !!S.freshGuide; S.freshGuide = false;
+    loadGuide(fresh).then(async () => {
       if (bootId !== S.bootSeq) return;
       refreshAnalysis();
       const arrived = (opened.arrived || []).length;
