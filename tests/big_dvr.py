@@ -3,6 +3,7 @@
 
   python3 tests/big_dvr.py --channels 5000        synthetic lineup: antennas, TVE, playlists with groups,
                                                    duplicates across sources, guide data for most channels
+  python3 tests/big_dvr.py --channels 2500 --slow 4   the same, with playlists and guide data 4 s late
   python3 tests/big_dvr.py --layout layout.json   rebuild a DVR from a layout file's channel snapshot
                                                    (names, numbers, logos, sources): no real DVR needed
 """
@@ -13,6 +14,7 @@ ap = argparse.ArgumentParser()
 ap.add_argument("--channels", type=int, default=0)
 ap.add_argument("--layout")
 ap.add_argument("--port", type=int, default=18089)
+ap.add_argument("--slow", type=float, default=0, help="seconds to delay playlists, station details and guide data (load-time tests)")
 a = ap.parse_args()
 R = random.Random(7)
 
@@ -113,6 +115,8 @@ class H(BaseHTTPRequestHandler):
         m = re.match(r"^/devices/([^/]+)/channels$", p)
         if m:
             return self.send(json.dumps(chans.get(m.group(1), [])))
+        if a.slow and (p.startswith(("/providers/m3u/", "/devices/ANY/guide", "/dvr/guide/stations"))):
+            time.sleep(a.slow)
         if p.startswith("/devices/ANY/guide/xmltv"):
             return self.send(XML, ctype="application/xml")
         m = re.match(r"^/providers/m3u/sources/(.+)$", p)

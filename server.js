@@ -318,6 +318,10 @@ async function discover() {
 // version once a day ("has this changed?", so usually nothing is downloaded). A failure is remembered for 10 minutes.
 const LOGO_DIR = path.join(DATA_DIR, "logos"), LOGO_RECHECK = 24 * 3600 * 1000, LOGO_FAIL = 10 * 60 * 1000;
 const logoFailed = new Map();
+// A logo server that doesn't answer is skipped for a while, so a page of its logos fails fast instead of each one
+// waiting for its own timeout (and holding one of the browser's few connections to this app meanwhile)
+const LOGO_HOST_DOWN = 5 * 60 * 1000, logoHostDown = new Map();
+const hostOf = u => { try { return new URL(u).host; } catch { return ""; } };
 // Bumped by "Refresh logos" so browsers (which keep each logo for a day) ask again instead of using their copy
 const LOGO_GEN_FILE = path.join(DATA_DIR, "logo_gen.json");
 let logoGen = (readJson(LOGO_GEN_FILE) || {}).gen || 0;
@@ -333,6 +337,7 @@ async function downloadLogo(url, meta = null) {
   let tries = [url, url];
   while (tries.length) {
     const u = tries.shift();
+    if (Date.now() - (logoHostDown.get(hostOf(u)) || 0) < LOGO_HOST_DOWN) { if (u === url && onDvrHost(url)) { tries = [onDvrHost(url)]; continue; } break; }
     try {
       const headers = { "User-Agent": "Mozilla/5.0 (ChannelsLineup)" };
       if (meta && meta.etag) headers["If-None-Match"] = meta.etag;
@@ -349,7 +354,10 @@ async function downloadLogo(url, meta = null) {
       const msg = `${new URL(url).host}: ${why(e)}`;
       if (S.imgError !== msg) log(`Logo couldn't be fetched (${msg})`);
       S.imgError = msg;
-      if (["ECONNREFUSED", "ENETUNREACH", "EHOSTUNREACH"].includes(errCode(e)) && onDvrHost(url)) tries = [onDvrHost(url)];
+      const unreachable = ["ECONNREFUSED", "ENETUNREACH", "EHOSTUNREACH", "ENOTFOUND", "EAI_AGAIN"].includes(errCode(e)) || e?.name === "TimeoutError";
+      if (unreachable) logoHostDown.set(hostOf(u), Date.now()); // the host itself isn't answering: don't retry it, or its other logos
+      if (unreachable && onDvrHost(url)) tries = [onDvrHost(url)];
+      else if (unreachable) break;
       else await new Promise(r => setTimeout(r, 200));
     }
   }
@@ -379,6 +387,15 @@ async function fetchImgNow(url) {
   return [n.body, n.type];
 }
 
+// Guide profiles for the page: one read at a time (a request while one is under way gets that one)
+let guideInflight = null;
+function guideFor(refresh) {
+  if (guideInflight && (!refresh || guideInflight.refresh)) return guideInflight.p;
+  const p = E.guideProfiles(io, 24, refresh).finally(() => { if (guideInflight && guideInflight.p === p) guideInflight = null; });
+  guideInflight = { refresh, p };
+  return p;
+}
+
 // ---------------------------------------------------------------- HTTP
 const PAGE_FILE = path.join(HERE, "src", "ui.html"), ENGINE_FILE = path.join(HERE, "src", "engine.js"), GUIDE_FILE = path.join(HERE, "docs", "USER_GUIDE.md");
 // What the page may reach on the DVR through this server, and how. The README promises that only channel
@@ -387,10 +404,19 @@ const PAGE_FILE = path.join(HERE, "src", "ui.html"), ENGINE_FILE = path.join(HER
 const PROXY_PREFIXES = ["/dvr/collections/channels"];
 const READ_ONLY = ["/devices", "/settings", "/providers/m3u/sources"];
 const under = (p, x) => p === x || p.startsWith(x + "/");
+// Text bigger than a few KB (the page, the engine, channel lists, guide data) goes gzipped when the browser accepts it
+const zlib = require("node:zlib");
 const send = (res, code, body, type = "application/json") => {
   if (res.headersSent) return;
   const buf = Buffer.isBuffer(body) ? body : Buffer.from(typeof body === "string" ? body : JSON.stringify(body));
-  res.writeHead(code, { "Content-Type": type, "Content-Length": buf.length, "Cache-Control": "no-store" }); res.end(buf);
+  const head = { "Content-Type": type, "Cache-Control": "no-store", Vary: "Accept-Encoding" };
+  if (buf.length > 4096 && /json|text|javascript/.test(type) && /\bgzip\b/.test(res.req?.headers["accept-encoding"] || ""))
+    return zlib.gzip(buf, { level: 5 }, (err, z) => {
+      if (res.headersSent) return;
+      if (err) { res.writeHead(code, { ...head, "Content-Length": buf.length }); return res.end(buf); }
+      res.writeHead(code, { ...head, "Content-Encoding": "gzip", "Content-Length": z.length }); res.end(z);
+    });
+  res.writeHead(code, { ...head, "Content-Length": buf.length }); res.end(buf);
 };
 // A request's body, up to 50 MB (a layout or a collection is far smaller; anything bigger is a mistake or worse)
 const BODY_MAX = 50 * 1024 * 1024;
@@ -464,7 +490,7 @@ async function route(req, res) {
     await locked(async () => {
       resetGen++;
       for (const f of [LAYOUT_FILE, STATE_FILE]) await fsp.rm(f, { force: true });
-      await fsp.rm(LOGO_DIR, { recursive: true, force: true }); logoFailed.clear();
+      await fsp.rm(LOGO_DIR, { recursive: true, force: true }); logoFailed.clear(); logoHostDown.clear();
       if (!keepBackups) await fsp.rm(BACKUP_DIR, { recursive: true, force: true });
     });
     S.dvr = S.dvrDefault; diagSnap = { at: 0, snap: null }; E.guideCache.clear(); S.started = Date.now() / 1000; subscribeEvents();
@@ -509,7 +535,7 @@ async function route(req, res) {
   }
   if (p === "/local/logos/refresh" && method === "POST") { // fetch every logo again: drop the disk cache and failures
     let n = 0; try { n = (await fsp.readdir(LOGO_DIR)).filter(f => !f.endsWith(".json")).length; } catch { /* none yet */ }
-    await fsp.rm(LOGO_DIR, { recursive: true, force: true }); logoFailed.clear(); S.imgError = "";
+    await fsp.rm(LOGO_DIR, { recursive: true, force: true }); logoFailed.clear(); logoHostDown.clear(); S.imgError = "";
     logoGen = Date.now(); writeJson(LOGO_GEN_FILE, { gen: logoGen });
     log(`Logos: cleared ${n} cached logo${n === 1 ? "" : "s"}; each is fetched again when next shown`);
     return send(res, 200, { cleared: n, logoGen });
@@ -533,13 +559,20 @@ async function route(req, res) {
   const NEEDS_DVR = ["/local/m3u", "/local/stations", "/local/guide"];
   if (!S.dvr && (p.startsWith("/local/engine/") || NEEDS_DVR.includes(p) || PROXY_PREFIXES.some(x => under(p, x)) || READ_ONLY.some(x => under(p, x))))
     return send(res, 409, { error: "No Channels DVR set yet. Enter its address to get started.", needsDvr: true });
-  if (p === "/local/m3u" && method === "GET") return send(res, 200, await E.m3uForDevice(io, u.searchParams.get("dev") || "")); // an M3U source's playlist
+  if (p === "/local/m3u" && method === "GET") { // M3U sources' playlists (many=1: several at once, by source)
+    if (!u.searchParams.has("many")) return send(res, 200, await E.m3uForDevice(io, u.searchParams.get("dev") || ""));
+    const devs = u.searchParams.getAll("dev");
+    const all = await Promise.all(devs.map(d => E.m3uForDevice(io, d).catch(e => ({ entries: [], origin: null, notes: [why(e)] }))));
+    return send(res, 200, Object.fromEntries(devs.map((d, i) => [d, all[i]])));
+  }
   if (p === "/local/stations" && method === "GET") { // stations' network affiliations, compact (the DVR's list is large)
+    const g = u.searchParams.get("guide"); // the page will want guide data next: start reading it now
+    if (g) guideFor(g === "refresh").catch(() => {});
     if (!S.stations || Date.now() - S.stations.at > 6 * 3600 * 1000 || S.stations.dvr !== S.dvr)
       S.stations = { at: Date.now(), dvr: S.dvr, t: E.stationTable(await io.json("/dvr/guide/stations", { timeout: 60 }).catch(() => ({}))) };
     return send(res, 200, S.stations.t);
   }
-  if (p === "/local/guide" && method === "GET") return send(res, 200, await E.guideProfiles(io, 24, u.searchParams.has("refresh"))); // guide profiles (an hour)
+  if (p === "/local/guide" && method === "GET") return send(res, 200, await guideFor(u.searchParams.has("refresh"))); // guide profiles (an hour)
   if (p === "/local/engine/versions" && method === "POST") { // {slug}: earlier versions of a collection the app overwrote
     const slug = String((await jsonBody(req)).slug || "");
     return send(res, 200, { versions: readBackups(slug).map(v => ({ at: v.at, items: v.items })) });

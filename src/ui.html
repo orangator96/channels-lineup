@@ -351,6 +351,7 @@ body.nochrome #moreBtn{display:none}
 <div class="datapanel" id="dataPanel">
   <h4>Loaded from your DVR</h4>
   <div id="dataConn" class="dp-row"></div>
+  <div class="dp-row k" id="loadTimes"></div>
   <div class="dp-row"><b>Guide data</b><br><span id="guideStatus">Reading…</span><br><span class="k">The next 24 hours of listings, used to tell what kind of programs each channel airs.</span></div>
   <div class="dp-row"><b>Playlists</b><br><span id="m3uStatus">—</span><br><span class="k">Categories (group-title) read from your M3U sources' playlists.</span></div>
   <div class="dp-row"><b>Logos</b><br><span id="logoStatus">—</span></div>
@@ -466,8 +467,18 @@ const pageIo = {
   },
   async json(p, opts) { const t = await this.text(p, opts); return t ? JSON.parse(t) : null; },
   async send(method, p, body) { return api(p, { method, body: JSON.stringify(body) }); },
-  m3u: dev => api("/local/m3u?dev=" + encodeURIComponent(dev)),
-  stations: () => api("/local/stations"),
+  // All playlists in one request, and the guide started by the station request: the browser allows only a few
+  // connections to this app at once, and slow reads mustn't hold them all while the board and its logos load
+  m3u: dev => {
+    let b = S.m3uBatch;
+    if (!b) {
+      b = S.m3uBatch = { devs: [] };
+      b.p = Promise.resolve().then(() => { S.m3uBatch = null; return api("/local/m3u?" + b.devs.map(d => "dev=" + encodeURIComponent(d)).join("&") + "&many=1"); });
+    }
+    b.devs.push(dev);
+    return b.p.then(r => r[dev] || { entries: [], origin: null, notes: ["not returned"] });
+  },
+  stations: () => api("/local/stations?guide=" + (S.freshGuide ? "refresh" : "1")),
   guide: refresh => api("/local/guide" + (refresh ? "?refresh=1" : "")),
   log: m => console.info(m),
   progress: m => { const el = $("#board .loading .prog"); if (el) el.textContent = m; },
@@ -619,7 +630,9 @@ async function loadAll() {
   const [layout, collections, cfg] = await Promise.all([api("/local/layout"), api("/dvr/collections/channels"), api("/local/config")]);
   S.layout = layout;
   S.firstRun = !Array.isArray(layout?.known) && cfg.setup !== false; // never opened before: offer the setup (tests turn it off)
-  S.snap = await new Engine.Snapshot(pageIo).load(layout);
+  // The board shows once the channel lists are in; playlists, station details and guide data follow (loadGuide)
+  S.loadStart = S.loadStart || performance.now();
+  S.snap = await new Engine.Snapshot(pageIo).load(layout, { deferExtras: true });
   const snap = S.snap.toJSON();
   S.devices = snap.devices || [];
   // The DVR lists sources in priority order (highest first): that order is the ranking. The numbers it stores
@@ -640,8 +653,6 @@ async function loadAll() {
   for (const c of snap.channels || []) S.channels.set(c.uid, { ...c, hidden: false });
   S.channelsRev = (S.channelsRev || 0) + 1;
   $("#dataConn").innerHTML = `<b>Connected</b> to ${esc(cfg.dvr)}: ${S.devices.length} sources, ${S.channels.size} channels`;
-  S.m3uSummary = snap.m3uSummary || ""; S.refSummary = snap.refSummary || "";
-  if (snap.refError) toast("Category playlist failed: " + snap.refError, "err");
 }
 // Where your rules put each channel (worked out by the engine whenever the layout or channel data changes)
 function takeGuesses(r) {
@@ -654,19 +665,40 @@ function mergeDerived(byUid) {
   for (const [u, d] of Object.entries(byUid || {})) { const c = S.channels.get(u); if (c) Object.assign(c, d); }
   S.channelsRev = (S.channelsRev || 0) + 1; // e.g. a playlist's tvg-ids can change duplicate matches
 }
+// Playlist categories and station details are in (after the board first showed)
+function showExtras() {
+  const snap = S.snap.toJSON();
+  S.m3uSummary = snap.m3uSummary || ""; S.refSummary = snap.refSummary || "";
+  if (snap.refError) toast("Category playlist failed: " + snap.refError, "err");
+  if (S.m3uSummary) {
+    $("#m3uStatus").textContent = S.m3uSummary.replace(/ · couldn't read:.*$/, "").replace("Read M3U groups for", "Categories found for");
+    if (/couldn't/.test(S.m3uSummary)) note(`Couldn't read the playlist for ${S.m3uSummary.split("couldn't read: ")[1].replace(" (use ••• → Import M3U file)", "")}. Those channels are categorized by guide data and name instead. To use the playlist file directly: Sources → Advanced.`, "warn");
+  }
+  if (S.refSummary) note(S.refSummary);
+}
+// How long each part of loading took (DVR panel and diagnostics), so a slow start can be pinned down
+function loadTimesText() {
+  const t = S.snap?.timing || {}, sec = ms => ms == null ? "?" : (ms / 1000).toFixed(1) + " s";
+  return `channels ${sec(t.channels)} · playlists ${sec(t.playlists)} · station details ${sec(t.stations)} · guide ${sec(t.guide)}`
+    + (S.boardShownIn != null ? ` · board shown after ${sec(S.boardShownIn)}` : "");
+}
+function showLoadTimes() { const el = $("#loadTimes"); if (el) el.textContent = "Load times: " + loadTimesText(); }
 // Profile every channel from the DVR's Gracenote guide data (what it airs over the next 24h)
 let guidePromise = null;
 function loadGuide(refresh = false) {
   guidePromise = (async () => {
     $("#guideStatus").textContent = "Reading guide data…";
     try {
+      const snap = S.snap;
+      await snap.extras; // playlists and station details first: they arrive sooner and the guide is matched after them
+      if (snap === S.snap && !snap.extrasShown) { snap.extrasShown = true; mergeDerived(snap.derivedJson()); takeGuesses(guessesNow()); showExtras(); refreshAnalysis(); render(); }
       const info = await S.snap.loadGuide(refresh);
       const r = { ...guessesNow(), guide: info, channels: S.snap.derivedJson() };
       mergeDerived(r.channels); takeGuesses(r);
       const g = r.guide || {}; g.typed = Object.keys(r.guideTypes || {}).length;
       $("#guideStatus").textContent = g.available ? `Listings found for ${g.withListings} channels; ${g.typed} of them air mostly one kind of program, which was used to categorize them.` : "Guide data unavailable. Channels are categorized by playlists and names only.";
       if (!g.available) console.warn("guide profile notes", g.notes);
-      render();
+      render(); showLoadTimes();
     } catch (e) { $("#guideStatus").textContent = "Guide data unavailable"; console.warn(e); }
   })();
   return guidePromise;
@@ -1907,7 +1939,7 @@ $("#settingsBtn").addEventListener("click", () => {
 $("#closeSettings").addEventListener("click", () => $("#settings").classList.remove("show"));
 $("#exportBtn").addEventListener("click", () => tool("Export layout").run());
 $("#diagBtn").addEventListener("click", async () => {
-  const text = await (await fetch("/local/diagnostics")).text();
+  const text = (await (await fetch("/local/diagnostics")).text()).trimEnd() + "\n\nThis page's load: " + loadTimesText() + "\n";
   modal(`<h3>Diagnostics</h3><p>Paste this into a bug report. It has no addresses, source names or channel names; check it if you like.</p>
     <textarea readonly style="width:100%;height:320px;font:12px ui-monospace,Menlo,monospace;background:var(--panel2);color:var(--text);border:1px solid var(--line);border-radius:8px;padding:8px">${esc(text)}</textarea>
     <div class="row"><button data-cancel>Close</button><button class="primary" data-ok>Copy</button></div>`, async () => {
@@ -2327,6 +2359,7 @@ async function boot() {
     const matchedFor = S.layout.collection;
     fillCollSel(); if (S.layout.collection !== matchedFor) await engineOp("match");
     renderChips(); render();
+    if (S.loadStart != null) { S.boardShownIn = performance.now() - S.loadStart; S.loadStart = null; }
     if (S.firstRun && S.channels.size) { S.firstRun = false; firstRunSetup(); }
     const removed = opened.removed || [], removedNames = opened.removedNames || [];
     const bootId = S.bootSeq = (S.bootSeq || 0) + 1; // a later boot (Reload) supersedes this one's follow-up
@@ -2346,11 +2379,6 @@ async function boot() {
     if (S.offline?.size) note(`Couldn't load channels from ${fmtList([...S.offline.values()])}. ${opened.offlineKept ? `${opened.offlineKept} of their channels are marked missing but keep their places and are still saved.` : ""} Try Reload channels.`, "bad");
     if (S.deletedWarn) { note(S.deletedWarn, "warn"); S.deletedWarn = null; }
     if (S.missingWarn) { note(S.missingWarn, "bad"); S.missingWarn = null; }
-    if (S.m3uSummary) {
-      $("#m3uStatus").textContent = S.m3uSummary.replace(/ · couldn't read:.*$/, "").replace("Read M3U groups for", "Categories found for");
-      if (/couldn't/.test(S.m3uSummary)) note(`Couldn't read the playlist for ${S.m3uSummary.split("couldn't read: ")[1].replace(" (use ••• → Import M3U file)", "")}. Those channels are categorized by guide data and name instead. To use the playlist file directly: Sources → Advanced.`, "warn");
-    }
-    if (S.refSummary) note(S.refSummary);
   } catch (e) {
     try { const cfg = await api("/local/config"); S.dvrAddr = cfg.dvr; S.dvrFrom = cfg.dvrFrom; S.dvrDefault = cfg.dvrDefault; S.version = cfg.version; S.build = cfg.build; showDvrSetting(); } catch {}
     $("#dvrDot").className = "dot bad"; $("#dvrStatus").textContent = "Can't reach DVR";

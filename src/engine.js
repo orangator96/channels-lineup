@@ -594,10 +594,13 @@ class Snapshot {
   }
   log(msg) { if (this.io.log) this.io.log(msg); }
   progress(msg) { if (this.io.progress) this.io.progress(msg); }
-  // Channels plus playlist categories (no guide data yet: see loadGuide)
-  async load(L) {
+  // Channels plus playlist categories and station details (no guide data yet: see loadGuide). With deferExtras the
+  // playlists and station details are read after load returns (this.extras resolves when they're in), so the
+  // board can show as soon as the channel lists arrive.
+  async load(L, { deferExtras = false } = {}) {
     L = L || {};
     const t0 = Date.now(), io = this.io;
+    this.timing = {};
     this.progress("Asking the DVR for its sources…");
     this.devices = (await io.json("/devices")) || [];
     this.progress(`Reading channels from ${this.devices.length} source${this.devices.length === 1 ? "" : "s"}…`);
@@ -649,18 +652,26 @@ class Snapshot {
         this.ch.set(uid, c);
       }
     });
-    await this.loadM3u();
-    if (L.refM3U) await this.loadRef(L.refM3U);
-    await this.loadStations();
+    this.timing.channels = Date.now() - t0;
+    this.extras = this.loadExtras(L, t0);
+    if (!deferExtras) await this.extras;
+    return this;
+  }
+  // Playlist categories and station details, read side by side
+  async loadExtras(L, t0 = Date.now()) {
+    const t1 = Date.now();
+    await Promise.all([
+      (async () => { await this.loadM3u(); if (L.refM3U) await this.loadRef(L.refM3U); this.timing.playlists = Date.now() - t1; })(),
+      (async () => { await this.loadStations(); this.timing.stations = Date.now() - t1; })(),
+    ]);
     this.log(`Read ${this.ch.size} channels from ${this.devices.length} sources in ${Date.now() - t0} ms`
+      + ` (channels ${this.timing.channels} ms, playlists ${this.timing.playlists} ms, station details ${this.timing.stations} ms)`
       + (Object.keys(this.offline).length ? `; offline: ${Object.values(this.offline).join(", ")}` : "")
       + (this.m3uSummary ? `; ${this.m3uSummary}` : "")
       + (this.stackFound ? `; stacking: ${this.stackFound.value} (${this.stackFound.key})` : "; stacking setting not found on the DVR"));
-    return this;
   }
   // Each channel's network affiliation, from the DVR's station list (see stationTable)
   async loadStations() {
-    this.progress(`${this.ch.size} channels · reading station details…`);
     try { this.stations = this.io.stations ? await this.io.stations() : stationTable(await this.io.json("/dvr/guide/stations", { timeout: 60 })); }
     catch { this.stations = {}; }
     for (const c of this.ch.values()) {
@@ -735,6 +746,7 @@ class Snapshot {
         const t0 = Date.now();
         r = await (this.io.guide ? this.io.guide(refresh) : guideProfiles(this.io, 24, refresh));
         profiles = r.profiles || [];
+        if (this.timing) this.timing.guide = Date.now() - t0;
         this.log(`Guide data: ${profiles.length} stations read in ${Date.now() - t0} ms` + (!profiles.length ? ` (${(r.notes || []).join("; ").slice(0, 300)})` : ""));
       } catch (e) { profiles = []; r = { notes: [errText(e)] }; this.log(`Guide data couldn't be read: ${errText(e)}`); }
       const idx = new Map();
@@ -765,7 +777,8 @@ class Snapshot {
   // What changes when playlists or guide data are (re)read: per channel
   derivedJson() {
     const out = {};
-    for (const [u, c] of this.ch) out[u] = { m3uGroup: c.m3uGroup, m3uGenres: c.m3uGenres, m3uDesc: c.m3uDesc, tvgId: c.tvgId, guide: c.guide, guideSummary: guideSummary(c.guide) };
+    for (const [u, c] of this.ch) out[u] = { m3uGroup: c.m3uGroup, m3uGenres: c.m3uGenres, m3uDesc: c.m3uDesc, tvgId: c.tvgId, guide: c.guide, guideSummary: guideSummary(c.guide),
+      affiliate: c.affiliate, ota: c.ota, logo: c.logo, logoFrom: c.logoFrom };
     return out;
   }
   toJSON() {

@@ -22,7 +22,10 @@ browser ─ src/ui.html ── runs ── src/engine.js ──┐              
   data, duplicates and stacks, filing, sorting, the save plan, the scheduled update. It loads as a browser global
   (`Engine`) and as a Node module. It never touches the network itself: it's given an `io` object
   (`json`, `text`, `send`, and optionally `log`, `progress`, `m3u`, `guide`, `stations`).
-- **The page** reads the DVR's channels into an engine `Snapshot`, keeps the layout, and runs layout operations
+- **The page** reads the DVR's channels into an engine `Snapshot` and shows the board as soon as the channel lists are
+  in (`load(L, {deferExtras: true})`); playlists and station details follow (`snap.extras`), then guide data. It
+  makes few requests at once, because a browser allows only about six connections to one server and the live-event
+  stream holds one: slow reads must not starve the board and its logos. It keeps the layout, and runs layout operations
   locally (`Engine.layoutOp(snap, layout, op, body)`), so actions are immediate. It saves the layout to the server
   (`PUT /local/layout`, with a revision).
 - **The server** (`server.js`, Node 20+, built-ins only) serves the page and engine, forwards the page's DVR calls,
@@ -47,7 +50,9 @@ synthetic one and a real layout: identical) before any behaviour changed; see co
 | `POST/PUT /local/dvr` | test / switch the DVR address (`{dvr}`; null = back to the default) |
 | `GET /local/discover` | DVRs found: Bonjour (`_channels_dvr._tcp.local`), the container's host, localhost |
 | `GET/PUT /local/layout` | the layout file; a PUT with a stale `rev` gets 409 |
-| `GET /local/m3u?dev=`, `/local/guide`, `/local/stations` | a source's playlist; guide profiles (cached 1 h); station affiliations (6 h) |
+| `GET /local/m3u?dev=` | a source's playlist; with `many=1` and several `dev`, all of them in one reply (read fresh every time) |
+| `GET /local/stations?guide=1` | station affiliations and guide logos (cached 6 h); `guide=` also starts reading guide data |
+| `GET /local/guide` | guide profiles (cached 1 h; a request while a read is under way shares it) |
 | `GET /local/fetch?url=` | a playlist at another address (the page can't fetch other sites); http(s) only |
 | `GET /local/img?u=` | a logo, same-origin (so the page can tell dark from light), cached on disk; image types only, size-capped, sent with `nosniff` and a sandbox CSP |
 | `POST /local/logos/refresh` | clear the logo cache; bumps `logoGen` (in `/local/config`), which the page adds to logo URLs so browsers fetch again |
@@ -59,6 +64,7 @@ synthetic one and a real layout: identical) before any behaviour changed; see co
 
 Changes (non-GET) are refused when the browser's `Origin` isn't the app's own page; requests without an Origin
 (scripts) are allowed. No Host check, so reverse proxies and custom names work. Request bodies over 50 MB get 413.
+Text replies over 4 KB are gzipped when the browser accepts it.
 The Docker image's `HEALTHCHECK` polls `/local/config`.
 
 ## Channels DVR API used

@@ -347,6 +347,9 @@ logo from the guide when there is one. The app keeps a copy of each logo and che
   shows the difference.
 - **An update says you have unsaved changes:** save or undo them in the app.
 - **A playlist source's groups weren't read:** **Sources → Advanced → Read a playlist file…**.
+- **Slow to open:** the board appears once the DVR's channel lists arrive; playlist categories and guide data fill in
+  after. The DVR status panel's **Load times** line shows how long each part took, and **Copy diagnostics…**
+  includes it.
 - **Few channels categorized by guide data:** the DVR's guide export can be cut short on very large lineups;
   playlist groups and names still work.
 - **Undo a save:** **Collection → Managed collections… → Versions… → Restore** (see [Earlier versions](#earlier-versions)).
