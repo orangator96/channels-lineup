@@ -32,24 +32,33 @@ test("normaliseDvr", () => {
     "192.168.1.50:8089": "http://192.168.1.50:8089",
     "http://192.168.1.50/admin": "http://192.168.1.50:8089",
     "http://dvr.lan:9000/": "http://dvr.lan:9000",
+    "http://dvr.lan:80": "http://dvr.lan",
+    "https://dvr.example.com": "https://dvr.example.com",
+    "https://dvr.example.com:443": "https://dvr.example.com",
     "::1": "http://[::1]:8089",
     "[::1]:8089": "http://[::1]:8089",
+    "fe80::1/admin": "http://[fe80::1]:8089",
     "host.containers.internal": "http://host.containers.internal:8089",
   };
   for (const [input, want] of Object.entries(cases)) assert.equal(normaliseDvr(input), want, input);
 });
 
-test("one bad /pattern/ doesn't disable the rest of a rule", () => {
-  const rx = E.compileTerms("word", ["espn", "/espn(/", "fox sports"]);
+test("one bad /pattern/ doesn't disable or corrupt the rest of a rule", () => {
+  const rx = E.compileTerms("word", ["espn", "/espn(/", "/[broken/", "fox sports"]);
   assert.ok(rx.test("ESPN2") && rx.test("FOX SPORTS 1"));
+  assert.ok(!rx.test("HBO")); // unclosed "[" must not swallow (?![a-z]) into a catch-all character class
   assert.equal(E.badTerm("word", "/espn(/"), true);
+  assert.equal(E.badTerm("word", "/[broken/"), true);
   assert.equal(E.badTerm("word", "espn"), false);
 });
 
 test("a blank condition matches nothing", () => {
-  const c = { name: "CNN", callsign: "", m3uGroup: "News", m3uGenres: "", categories: ["News"], raw: {}, guide: null };
-  for (const f of ["name", "playlist", "category", "affiliate", "guide"]) assert.equal(!!E.COND_FIELDS[f][1](c, "", ""), false, f);
+  const c = { name: "CNN", number: "100", callsign: "", m3uGroup: "News", m3uGenres: "", categories: ["News"], raw: {}, guide: null };
+  for (const f of ["name", "playlist", "category", "affiliate", "guide", "number"]) assert.equal(!!E.COND_FIELDS[f][1](c, "", ""), false, f);
   assert.equal(E.COND_FIELDS.name[1](c, "cnn"), true);
+  assert.equal(E.COND_FIELDS.number[1](c, "50", "150"), true);
+  assert.equal(E.COND_FIELDS.number[1](c, "50", ""), true);
+  assert.equal(E.COND_FIELDS.number[1](c, "", "50"), false);
 });
 
 test("XMLTV times use their offset (a programme across the clock change is an hour)", () => {
