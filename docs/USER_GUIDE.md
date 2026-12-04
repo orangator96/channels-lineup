@@ -41,7 +41,7 @@ your groups, rules and choices across.
 |---|---|
 | Header | The **Collection** you save into (its menu also has **New collection…** and **Managed collections…**) · **Sources** · DVR status (click it for what was loaded and any problems) · **Update** (check the DVR now) · **Save to DVR** (a dot means unsaved changes) · **•••** whole-board tools · ⚙ Settings · **?** Help |
 | Filter bar | Search (`/`), the sources filter, the **Status** filter (Needs review, New, Duplicates, Missing, Stacked; turn on several to combine them), **Add group**, **Arrange groups**, **Jump to group** |
-| Board | One column per group, in saved order. **Unsorted** is first; **Excluded** is last and is never saved. Each group's header has **✎** (edit), **⇅** (sort) and **⋯** (more) |
+| Board | One column per group, in saved order. **Unsorted** (channels no rule matched yet) is a column like the others: drag it where you want it, and it's saved there (first makes new channels easy to spot). **Excluded** is last and is never saved. Each group's header has **✎** (edit), **⇅** (sort) and **⋯** (more) |
 | ••• menu | Preview the saved order · Sort every group by · Re-file every channel · Auto-group unsorted using M3U group names · Remove empty groups |
 
 Hover over a channel for its details: source, number, Gracenote ID, guide content, and the rule that filed it.
@@ -106,7 +106,7 @@ The rules of all groups are checked together and the first match decides:
    hours); anything left goes to that same group.
    A local station that comes from another source, such as YouTube TV's local CBS, goes there too.
 3. For channels from **playlists**: the playlist group or genre. A playlist group no rule recognizes becomes a group
-   with that name (switch this off in ⚙ Settings → **Playlist groups become groups**). Labels that aren't
+   with that name (switch this off in ⚙ Settings → **New groups from playlist categories**). Labels that aren't
    categories are skipped: quality tags such as HD or 4K, catch-alls such as "General", and a label every
    channel of a source has.
 4. **Guide data:** the kind of program that fills most of the next 24 hours.
@@ -309,9 +309,7 @@ checks once a day whether it changed. If a logo changed or didn't load, click th
 - **Channels DVR:** the DVR's address (IP or hostname, port 8089). Takes effect immediately. Switching to a
   different DVR asks first.
 - **Automatic updates:** schedule and recent updates.
-- **Auto-file new channels**, **Playlist groups become groups**, and how stacked duplicates are recognized.
-- **Unsorted channels in the saved collection:** at the end (the default), at the start (so new channels are easy to
-  spot in your Channels apps), or not saved.
+- **Auto-file new channels**, **New groups from playlist categories**, and how stacked duplicates are recognized.
 - **Compact columns**, and **Export / Import layout** (your groups, rules and choices as a file).
 - **Danger zone:** **Reset layout…** puts the default groups back and every channel in Unsorted. **Start over…**
   forgets everything the app has stored (layout, rules, the DVR address, the schedule and its history, logos), so

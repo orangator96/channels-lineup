@@ -1282,10 +1282,12 @@ class Lineup {
   plan() {
     const L = this.L, colls = this.collections || [], main = this.mainCollection();
     this.matchCollection();
-    const gids = L.groups.filter(g => (g.saveTo || "main") !== "own").map(g => g.id);
-    // Unsorted (channels not filed yet) is saved after your groups, before them (so new arrivals are easy to spot
-    // in the Channels apps), or not at all
-    if (L.includeUnsorted !== false) { if (L.unsortedFirst) gids.unshift(UNSORTED); else gids.push(UNSORTED); }
+    // Unsorted (channels not filed yet) is saved like any group, wherever you put it (unsortedPlace); the end if
+    // you haven't moved it. To leave channels out, they go to Excluded.
+    const order = L.groups.map(g => g.id);
+    order.splice(unsortedIndex(L), 0, UNSORTED);
+    const own = new Set(L.groups.filter(g => (g.saveTo || "main") === "own").map(g => g.id));
+    const gids = order.filter(id => !own.has(id));
     const [items, sections] = this.itemsOf(gids);
     const plan = [{ main: true, gid: null, slug: (main || {}).slug ?? null, name: main ? collName(main) : "the main collection", items }];
     for (const g of L.groups) {
@@ -1452,6 +1454,14 @@ class Lineup {
   }
 }
 const planKey = p => p.main ? "main" : p.gid;
+// Where Unsorted sits among the groups: unsortedPlace is "start", or the id of the group it follows; anything else
+// (not set, or that group is gone) means the end. (An older setting, unsortedFirst, meant the start.)
+function unsortedIndex(L) {
+  const at = L.unsortedPlace ?? (L.unsortedFirst ? "start" : null);
+  if (at === "start") return 0;
+  const i = L.groups.findIndex(g => g.id === at);
+  return i >= 0 ? i + 1 : L.groups.length;
+}
 function summarize(lg) {
   const parts = [], lin = lg.new.filter(x => x.why !== "event source"), ev = lg.new.filter(x => x.why === "event source");
   if (lin.length) parts.push(`${lin.length} new channel${lin.length !== 1 ? "s" : ""}`);
@@ -1532,6 +1542,6 @@ return {
   jstr, numVal, nat, pyRound, pyDumps, sha1, seedHash, sortBy, newId, isHdhr, isM3u, normName, firstGroup, collName, quote,
   termFrag, compileTerms, badTerm, patternTerms, condText, COND_FIELDS, Rules, seedLayoutRules, defaultRulesFor,
   parseM3u, m3uForDevice, profilesFromXmltv, profilesFromJson, guideProfiles, guideSummary, guideCache,
-  Snapshot, analyzeDups, guideAgree, gnId, betterKey, stationTable, CALL_SIGN, newLayout, Lineup, summarize, runUpdate, parseEvery, layoutOp, setIdGen,
+  Snapshot, analyzeDups, guideAgree, gnId, unsortedIndex, betterKey, stationTable, CALL_SIGN, newLayout, Lineup, summarize, runUpdate, parseEvery, layoutOp, setIdGen,
 };
 });

@@ -98,3 +98,12 @@ test("a source's own channel ID in the station field isn't a Gracenote ID", () =
   assert.equal(sets([ch("a", "A", "121307"), ch("b", "B", "pluto.5f21ea08")]), 1, "Pluto's ID doesn't block a name match");
   assert.equal(sets([ch("a", "A", "121307"), ch("b", "B", "999")]), 0, "two real, different station IDs still never merge");
 });
+
+test("unsortedIndex: start, after a group, or the end", () => {
+  const L = { groups: [{ id: "a" }, { id: "b" }, { id: "c" }] };
+  assert.equal(E.unsortedIndex(L), 3);
+  assert.equal(E.unsortedIndex({ ...L, unsortedPlace: "start" }), 0);
+  assert.equal(E.unsortedIndex({ ...L, unsortedPlace: "a" }), 1);
+  assert.equal(E.unsortedIndex({ ...L, unsortedPlace: "gone" }), 3, "its group was deleted: the end");
+  assert.equal(E.unsortedIndex({ ...L, unsortedFirst: true }), 0, "the older setting still works");
+});

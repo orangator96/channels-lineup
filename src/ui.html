@@ -373,10 +373,9 @@ body.nochrome #moreBtn{display:none}
   <h2><span style="flex:1">Settings<button type="button" class="helpq" data-help="settings" title="Help">?</button></span><button class="ghost icon" id="closeSettings" title="Close"><i data-ic="x"></i></button></h2>
   <div class="body">
     <h4>Filing and saving</h4>
-    <div class="setcol"><b>Unsorted channels in the saved collection</b><br><span class="k">Channels you haven't filed yet, including new ones. At the start, new channels are easy to spot in your Channels apps.</span>
-      <select id="unsortedAt"><option value="end">At the end, after your groups</option><option value="start">At the start, before your groups</option><option value="none">Not saved</option></select></div>
+
     <label class="setrow"><input type="checkbox" id="autoNew" checked><span><b>Auto-file new channels</b><br><span class="k">When a source adds channels, file them by the rules. They stay flagged for review.</span></span></label>
-    <label class="setrow"><input type="checkbox" id="playlistGroups" checked><span><b>Playlist groups become groups</b><br><span class="k">A playlist group no rule recognizes (e.g. “Anime”) gets a group of its own. Off: those channels are filed by guide data and name instead. Each group's rules are under its ✎ Edit group.</span></span></label>
+    <label class="setrow"><input type="checkbox" id="playlistGroups" checked><span><b>New groups from playlist categories</b><br><span class="k">Channels from playlist sources (FastChannels, Pluto…) come with a category, such as “Anime”. When none of your groups takes that category, Auto-file makes a group for it. Off: those channels are filed by guide data and name instead, or stay in Unsorted. Vague categories like “HD” never become groups.</span></span></label>
     <div class="setcol"><b>Channels stacks duplicates by</b><br><span class="k" id="stackInfo">Match the "Stack Duplicates" setting in your Channels apps. Copies that Channels stacks into one guide entry aren't treated as duplicates to review.</span>
       <select id="stackMode"><option value="number">Channel number</option><option value="guide">Guide data</option></select></div>
     <h4>Channels DVR</h4>
@@ -1093,7 +1092,7 @@ function colHTML(gid, name, color, special, sub) {
     ${sub ? `<div class="col-sub">${sub}</div>` : ""}
     <div class="list" data-gid="${gid}"><div class="collapsed-note">${vis.length} channels hidden<br><br><button class="expand" data-gid="${gid}">Show</button></div></div></section>`;
   return `<section class="col${special ? " special" : ""}" data-gid="${gid}">
-    <div class="col-head" ${special ? "" : `draggable="true"`} data-gid="${gid}">
+    <div class="col-head" ${gid === EXCLUDED ? "" : `draggable="true"`} data-gid="${gid}">
       <span class="swatch" style="background:${color}"></span><span class="name" data-gid="${gid}">${esc(name)}</span>
       <span class="count">${vis.length === all.length ? all.length : `${vis.length}/${all.length}`}</span>
       ${special ? "" : `<button class="ghost gedit" data-gid="${gid}" title="Edit group: name, where it's saved, rules">${ic("edit")}</button>`}<button class="ghost colsort" data-gid="${gid}" title="Sort this group">${ic("sort")}</button><button class="ghost colmenu" data-gid="${gid}" title="Group options">${ic("more")}</button>
@@ -1109,9 +1108,12 @@ function render() {
   const b = $("#board"); const scroll = [...b.querySelectorAll(".list")].map(l => [l.dataset.gid, l.scrollTop]); const bx = b.scrollLeft;
   const fileable = (S.layout.members[UNSORTED] || []).filter(u => { const c = S.channels.get(u); return c && !c.missing && !srcOff(c) && !isDyn(c); }).length;
   const inbox = (fileable ? `<button class="primary" data-act="autofile">${ic("wand")}Auto-file ${fileable} channel${fileable === 1 ? "" : "s"}</button>` : "")
-    + (S.layout.includeUnsorted === false ? "Not saved (Settings)" : S.layout.unsortedFirst ? "Saved at the start of the collection" : "Saved at the end of the collection");
-  let h = colHTML(UNSORTED, "Unsorted", "#8b93a5", true, inbox);
-  for (const g of S.layout.groups) h += colHTML(g.id, g.name, g.color, false, dynamicGroupInfo(g.id));
+    + "Channels no rule matched yet. Saved here like any group: drag it where you want it";
+  let h = "";
+  for (const id of boardOrder()) {
+    const g = S.layout.groups.find(x => x.id === id);
+    h += id === UNSORTED ? colHTML(UNSORTED, "Unsorted", "#8b93a5", true, inbox) : colHTML(g.id, g.name, g.color, false, dynamicGroupInfo(g.id));
+  }
   h += colHTML(EXCLUDED, "Excluded", "#ef5b5b", true, "Never saved to the collection");
   b.classList.toggle("compact", !!S.layout.compact); $("#compactCols").checked = !!S.layout.compact;
   const js = $("#jumpSel"); js.innerHTML = `<option value="">Jump to group…</option>` + S.layout.groups.map(g => `<option value="${g.id}">${esc(g.name)} (${(S.layout.members[g.id] || []).length})</option>`).join("");
@@ -1263,7 +1265,7 @@ $("#board").addEventListener("dragstart", e => {
 });
 $("#board").addEventListener("dragover", e => {
   if (S.dragGroup) {
-    const col = e.target.closest(".col"); if (!col || col.classList.contains("special")) return;
+    const col = e.target.closest(".col"); if (!col || col.dataset.gid === EXCLUDED) return;
     e.preventDefault(); removeDropLine(); col.classList.add("dragover-col"); return;
   }
   if (!S.dragUids) return;
@@ -1284,9 +1286,9 @@ $("#board").addEventListener("drop", e => {
   e.preventDefault();
   if (S.dragGroup) {
     const col = e.target.closest(".col");
-    if (col && !col.classList.contains("special") && col.dataset.gid !== S.dragGroup) {
-      const gs = S.layout.groups, from = gs.findIndex(g => g.id === S.dragGroup), to = gs.findIndex(g => g.id === col.dataset.gid);
-      const [g] = gs.splice(from, 1); gs.splice(to, 0, g); touch();
+    if (col && col.dataset.gid !== EXCLUDED && col.dataset.gid !== S.dragGroup) {
+      const order = boardOrder(), from = order.indexOf(S.dragGroup), to = order.indexOf(col.dataset.gid);
+      order.splice(from, 1); order.splice(to, 0, S.dragGroup); setBoardOrder(order); touch();
     }
   } else if (S.dragUids && dropLine) {
     moveUids(S.dragUids, dropLine.dataset.gid, dropLine.dataset.before || null); S.selected.clear(); touch();
@@ -1331,7 +1333,6 @@ function openColMenu(gid, anchor) {
       { label: "Add group after this…", run: () => addGroupDialog(g.id) },
       "-",
       { label: "Delete group (channels → Unsorted)", danger: true, run: () => deleteGroup(g) });
-  } else if (gid === UNSORTED) {
   } else if (gid === EXCLUDED) {
     items.push("-", { label: "Move all back to Unsorted", run: () => { moveUids([...(S.layout.members[EXCLUDED] || [])], UNSORTED); touch(); sortGroups([UNSORTED], "number").then(render); } });
   }
@@ -1510,7 +1511,21 @@ $("#autoNew").addEventListener("change", e => { S.layout.autoNew = e.target.chec
 $("#autoSave").addEventListener("change", e => { S.layout.autoSave = e.target.checked; persistLayout(); });
 $("#playlistGroups").addEventListener("change", async e => { S.layout.playlistGroups = e.target.checked; await engineOp("match"); render(); }); // re-read guesses
 
-$("#unsortedAt").addEventListener("change", e => { const v = e.target.value; S.layout.includeUnsorted = v !== "none"; S.layout.unsortedFirst = v === "start"; touch(); });
+// The board's columns, in saved order: your groups with Unsorted wherever you put it (Excluded is always last).
+// Unsorted is a column like the others: drag it anywhere; only it can't be deleted and has no rules.
+const boardOrder = () => { const o = S.layout.groups.map(g => g.id); o.splice(Engine.unsortedIndex(S.layout), 0, UNSORTED); return o; };
+function setBoardOrder(order) {
+  const byId = Object.fromEntries(S.layout.groups.map(g => [g.id, g]));
+  S.layout.groups = order.filter(id => byId[id]).map(id => byId[id]);
+  const i = order.indexOf(UNSORTED);
+  S.layout.unsortedPlace = i <= 0 ? "start" : i === order.length - 1 ? null : order[i - 1];
+  delete S.layout.unsortedFirst;
+}
+// Where Unsorted is saved, in words: "at the start", "after “News”", "at the end"
+function unsortedWhere() {
+  const i = Engine.unsortedIndex(S.layout), n = S.layout.groups.length;
+  return i === 0 ? "at the start" : i >= n ? "at the end" : `after “${S.layout.groups[i - 1].name}”`;
+}
 $("#sourceChips").addEventListener("click", e => { const c = e.target.closest(".chip"); if (!c) return; const d = c.dataset.dev; S.sources.has(d) ? S.sources.delete(d) : S.sources.add(d); renderChips(); render(); });
 // Groups saved to collections of their own: say so next to the main collection, so it's clear more than one is in play
 function renderExtraColls() {
@@ -1545,7 +1560,7 @@ $("#saveBtn").addEventListener("click", async () => {
   // one row per collection; with several, each has a switch (on by default) so you can save just some of them
   const li = plan.map(p => `<label class="setrow saverow"${many ? "" : ' style="cursor:default"'}>${many ? `<input type="checkbox" data-save="${esc(key(p))}" checked>` : ""}<span><b>${esc(p.name)}</b>: ${p.items.length} channels${p.main ? (() => { // say how many of them are Unsorted, since those are saved too
       const un = (S.planSections || []).find(x => x.gid === UNSORTED)?.uids.length || 0;
-      return un ? ` (${p.items.length - un} in your groups + ${un} unsorted, ${S.layout.unsortedFirst ? "first" : "at the end"})` : " (your groups)"; })() : ` (group “${esc(p.group.name)}”)`}${p.create ? " · <i>will be created (then add it in Channels: Settings → Channel Collections)</i>" : ""}${p.adopt ? ` · <span style="color:var(--warn)">already exists in Channels; its channels will be replaced</span>` : ""}${p.edited ? ` · <span style="color:var(--warn)">edited in Channels since your last save; will be overwritten</span>` : ""}</span></label>`).join("");
+      return un ? ` (${p.items.length - un} in your groups + ${un} unsorted, ${unsortedWhere()})` : " (your groups)"; })() : ` (group “${esc(p.group.name)}”)`}${p.create ? " · <i>will be created (then add it in Channels: Settings → Channel Collections)</i>" : ""}${p.adopt ? ` · <span style="color:var(--warn)">already exists in Channels; its channels will be replaced</span>` : ""}${p.edited ? ` · <span style="color:var(--warn)">edited in Channels since your last save; will be overwritten</span>` : ""}</span></label>`).join("");
   const anyEdited = plan.some(p => p.edited || p.adopt);
   confirm2("Save to Channels DVR", `This replaces the channel list of ${many ? `these ${plan.length} collections. Switch off any you don't want to save now` : "this collection"}:<div style="margin:8px 0 0">${li}</div>` +
     (anyEdited ? `<p style="color:var(--warn)">The current contents of the marked collection${plan.filter(p => p.edited || p.adopt).length > 1 ? "s" : ""} will be replaced. A copy of what's there now is kept (Managed collections… → Versions).</p>` : ""), anyEdited ? "Overwrite and save" : "Save",
@@ -1569,18 +1584,20 @@ function addGroupDialog(afterGid = null) {
   rulesDialog(g, { isNew: true, afterGid: afterGid || S.layout.groups[at - 1]?.id || "__start" });
 }
 function arrangeGroupsDialog() {
-  let order = S.layout.groups.map(g => g.id);
+  // Unsorted is in the list too (when it's saved), so you can put it anywhere in the collection
+  let order = boardOrder();
   const byId = Object.fromEntries(S.layout.groups.map(g => [g.id, g]));
+  byId[UNSORTED] = { id: UNSORTED, name: "Unsorted", color: "#6b7385", unsorted: true };
   const draw = () => {
     $("#modal .glist").innerHTML = order.map((id, i) => { const g = byId[id];
       return `<div class="srcrow garr" draggable="true" data-id="${id}" style="grid-template-columns:auto 1fr auto;cursor:grab">
         <span class="swatch" style="width:10px;height:10px;border-radius:3px;background:${g.color}"></span>
-        <div class="who"><b>${i + 1}. ${esc(g.name)}</b><span class="sub">${(S.layout.members[id] || []).length} channels${saveToOf(g) !== "main" ? ` · ${saveToOf(g) === "own" ? "separate only" : "also separate"}` : ""}</span></div>
+        <div class="who"><b>${i + 1}. ${esc(g.name)}</b><span class="sub">${(S.layout.members[id] || []).length} channels${g.unsorted ? " · channels not filed yet, new ones included" : saveToOf(g) !== "main" ? ` · ${saveToOf(g) === "own" ? "separate only" : "also separate"}` : ""}</span></div>
         <div style="display:flex;gap:4px"><button class="ghost" data-mv="top" title="Move to top">⇈</button><button class="ghost" data-mv="up" title="Up">↑</button><button class="ghost" data-mv="down" title="Down">↓</button><button class="ghost" data-mv="bottom" title="Move to bottom">⇊</button></div></div>`; }).join("");
   };
-  modal(`<h3>Arrange groups</h3><p>The order here is the order in the collection. Drag rows or use the arrows.</p>
+  modal(`<h3>Arrange groups</h3><p>The order here is the order on the board and in the collection. Put Unsorted first to spot new channels easily. Drag rows or use the arrows.</p>
     <div class="scroll glist"></div><div class="row"><button data-cancel>Cancel</button><button class="primary" data-ok>Apply</button></div>`, () => {
-    S.layout.groups = order.map(id => byId[id]); touch();
+    setBoardOrder(order); touch();
   }, true);
   draw();
   const list = $("#modal .glist");
@@ -2303,7 +2320,6 @@ async function boot() {
     S.dirty = !!S.layout.unsaved; // unsaved changes survive a reload
     await writeLayout();
     refreshAnalysis();
-    $("#unsortedAt").value = S.layout.includeUnsorted === false ? "none" : S.layout.unsortedFirst ? "start" : "end";
     $("#autoNew").checked = S.layout.autoNew !== false;
     $("#autoSave").checked = S.layout.autoSave !== false;
     $("#playlistGroups").checked = S.layout.playlistGroups !== false;
