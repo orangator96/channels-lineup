@@ -95,4 +95,10 @@ with sync_playwright() as p:
     puts = [json.loads(l) for l in open("/tmp/puts.jsonl")][n0:]
     ok(len(puts) == 1, f"only the switched-on collection was written ({len(puts)})")
     ok(pg.evaluate("S.dirty") is True, "and you still have unsaved changes")
+    # Unsorted at the start of the saved collection
+    pg.click("#settingsBtn"); pg.select_option("#unsortedAt", "start"); pg.click("#closeSettings"); pg.wait_for_timeout(300)
+    plan = pg.evaluate("savePlan().then(p => S.planSections.map(s => s.name || s.gid || s))")
+    ok(pg.evaluate("S.layout.unsortedFirst === true && S.layout.includeUnsorted !== false"), "Settings can put Unsorted first")
+    ok(bool(plan) and "unsorted" in str(plan[0]).lower(), f"…and it's first in what gets saved ({plan[:2]})")
+    pg.click("#moreBtn"); ok("About Channels Lineup" in pg.inner_text("#menu"), "About is in the ••• menu"); pg.keyboard.press("Escape")
     print("errors:", errs); b.close()

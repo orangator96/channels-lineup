@@ -1266,7 +1266,9 @@ class Lineup {
     const L = this.L, colls = this.collections || [], main = this.mainCollection();
     this.matchCollection();
     const gids = L.groups.filter(g => (g.saveTo || "main") !== "own").map(g => g.id);
-    if (L.includeUnsorted !== false) gids.push(UNSORTED);
+    // Unsorted (channels not filed yet) is saved after your groups, before them (so new arrivals are easy to spot
+    // in the Channels apps), or not at all
+    if (L.includeUnsorted !== false) { if (L.unsortedFirst) gids.unshift(UNSORTED); else gids.push(UNSORTED); }
     const [items, sections] = this.itemsOf(gids);
     const plan = [{ main: true, gid: null, slug: (main || {}).slug ?? null, name: main ? collName(main) : "the main collection", items }];
     for (const g of L.groups) {

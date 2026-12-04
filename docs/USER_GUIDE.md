@@ -306,8 +306,9 @@ checks once a day whether it changed. If a logo changed or didn't load, click th
 - **Channels DVR:** the DVR's address (IP or hostname, port 8089). Takes effect immediately. Switching to a
   different DVR asks first.
 - **Automatic updates:** schedule and recent updates.
-- **Auto-file new channels**, **Playlist groups become groups**, how stacked duplicates are recognized, and whether
-  Unsorted is saved.
+- **Auto-file new channels**, **Playlist groups become groups**, and how stacked duplicates are recognized.
+- **Unsorted channels in the saved collection:** at the end (the default), at the start (so new channels are easy to
+  spot in your Channels apps), or not saved.
 - **Compact columns**, and **Export / Import layout** (your groups, rules and choices as a file).
 - **Danger zone:** **Reset layout…** puts the default groups back and every channel in Unsorted. **Start over…**
   forgets everything the app has stored (layout, rules, the DVR address, the schedule and its history, logos), so

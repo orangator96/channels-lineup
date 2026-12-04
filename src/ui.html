@@ -371,7 +371,8 @@ body.nochrome #moreBtn{display:none}
   <h2><span style="flex:1">Settings<button type="button" class="helpq" data-help="settings" title="Help">?</button></span><button class="ghost icon" id="closeSettings" title="Close"><i data-ic="x"></i></button></h2>
   <div class="body">
     <h4>Filing and saving</h4>
-    <label class="setrow"><input type="checkbox" id="includeUnsorted" checked><span><b>Save Unsorted at the end</b><br><span class="k">Channels you haven't filed still appear, after your groups.</span></span></label>
+    <div class="setcol"><b>Unsorted channels in the saved collection</b><br><span class="k">Channels you haven't filed yet, including new ones. At the start, new channels are easy to spot in your Channels apps.</span>
+      <select id="unsortedAt"><option value="end">At the end, after your groups</option><option value="start">At the start, before your groups</option><option value="none">Not saved</option></select></div>
     <label class="setrow"><input type="checkbox" id="autoNew" checked><span><b>Auto-file new channels</b><br><span class="k">When a source adds channels, file them by the rules. They stay flagged for review.</span></span></label>
     <label class="setrow"><input type="checkbox" id="playlistGroups" checked><span><b>Playlist groups become groups</b><br><span class="k">A playlist group no rule recognizes (e.g. “Anime”) gets a group of its own. Off: those channels are filed by guide data and name instead. Each group's rules are under its ✎ Edit group.</span></span></label>
     <div class="setcol"><b>Channels stacks duplicates by</b><br><span class="k" id="stackInfo">Match the "Stack Duplicates" setting in your Channels apps. Copies that Channels stacks into one guide entry aren't treated as duplicates to review.</span>
@@ -1098,7 +1099,7 @@ function render() {
   const b = $("#board"); const scroll = [...b.querySelectorAll(".list")].map(l => [l.dataset.gid, l.scrollTop]); const bx = b.scrollLeft;
   const fileable = (S.layout.members[UNSORTED] || []).filter(u => { const c = S.channels.get(u); return c && !c.missing && !srcOff(c) && !isDyn(c); }).length;
   const inbox = (fileable ? `<button class="primary" data-act="autofile">${ic("wand")}Auto-file ${fileable} channel${fileable === 1 ? "" : "s"}</button>` : "")
-    + ($("#includeUnsorted").checked ? "Saved at the end of the collection" : "Not saved (Settings)");
+    + (S.layout.includeUnsorted === false ? "Not saved (Settings)" : S.layout.unsortedFirst ? "Saved at the start of the collection" : "Saved at the end of the collection");
   let h = colHTML(UNSORTED, "Unsorted", "#8b93a5", true, inbox);
   for (const g of S.layout.groups) h += colHTML(g.id, g.name, g.color, false, dynamicGroupInfo(g.id));
   h += colHTML(EXCLUDED, "Excluded", "#ef5b5b", true, "Never saved to the collection");
@@ -1393,7 +1394,7 @@ function sourcesDialog(opts = {}) {
       <div class="dp-row"><button type="button" id="srcImport">Read a playlist file…</button> <span class="k">If a source's playlist couldn't be read automatically, choose the .m3u file and its categories are used for that source's channels.</span></div>
       <div class="dp-row"><button type="button" id="srcRef">${S.layout.refM3U ? "Change borrowed playlist…" : "Borrow categories from a playlist URL…"}</button> <span class="k">Use another playlist's categories for channels on <i>any</i> source, matched by Gracenote ID (e.g. a FastChannels feed to categorize your YouTube TV channels).${S.layout.refM3U ? ` Now using: <code>${esc(S.layout.refM3U)}</code>` : ""}</span></div>
     </details>
-    <div class="row"><button data-cancel>Cancel</button><button class="primary" data-ok>Apply</button></div>`, () => {
+    <div class="row"><button data-cancel>${opts.onDone ? "Skip setup" : "Cancel"}</button><button class="primary" data-ok>${opts.onDone ? "Next" : "Apply"}</button></div>`, () => {
     const off = [], nd = {};
     for (const row of $("#modal").querySelectorAll(".srcrow")) {
       const id = row.dataset.dev, mode = row.querySelector(".mode").value;
@@ -1471,7 +1472,7 @@ $("#filterActions").addEventListener("click", e => { const a = e.target.closest(
 $("#autoNew").addEventListener("change", e => { S.layout.autoNew = e.target.checked; persistLayout(); });
 $("#playlistGroups").addEventListener("change", async e => { S.layout.playlistGroups = e.target.checked; await engineOp("match"); render(); }); // re-read guesses
 
-$("#includeUnsorted").addEventListener("change", e => { S.layout.includeUnsorted = e.target.checked; touch(); });
+$("#unsortedAt").addEventListener("change", e => { const v = e.target.value; S.layout.includeUnsorted = v !== "none"; S.layout.unsortedFirst = v === "start"; touch(); });
 $("#sourceChips").addEventListener("click", e => { const c = e.target.closest(".chip"); if (!c) return; const d = c.dataset.dev; S.sources.has(d) ? S.sources.delete(d) : S.sources.add(d); renderChips(); render(); });
 // Groups saved to collections of their own: say so next to the main collection, so it's clear more than one is in play
 function renderExtraColls() {
@@ -1825,6 +1826,8 @@ $("#moreBtn").addEventListener("click", e => openMenu([
   described(tool("Re-file every channel"), "Check every channel against the rules; you approve each move"),
   described(tool("Auto-group unsorted using M3U"), "Make a group for each playlist category in Unsorted"),
   described(tool("Remove empty groups"), "Delete groups that have no channels"),
+  "-",
+  described(tool("About Channels Lineup"), "Version, build, and where to report a problem"),
 ].filter(Boolean), e.currentTarget));
 
 $("#reloadBtn").addEventListener("click", () => { $("#dataPanel").classList.remove("show"); boot(); });
@@ -2259,7 +2262,7 @@ async function boot() {
     S.dirty = !!S.layout.unsaved; // unsaved changes survive a reload
     await writeLayout();
     refreshAnalysis();
-    $("#includeUnsorted").checked = S.layout.includeUnsorted !== false;
+    $("#unsortedAt").value = S.layout.includeUnsorted === false ? "none" : S.layout.unsortedFirst ? "start" : "end";
     $("#autoNew").checked = S.layout.autoNew !== false;
     $("#playlistGroups").checked = S.layout.playlistGroups !== false;
     S.status = "";
