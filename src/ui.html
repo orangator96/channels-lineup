@@ -1463,9 +1463,12 @@ $("#statusPick").addEventListener("click", e => { e.stopPropagation(); const n =
       const filtering = S.statuses.size || S.sources.size || S.filter, shown = filtering ? all.filter(u => visible(S.channels.get(u))) : [];
       const markShown = shown.length && shown.length < all.length ? [{ label: `Mark the ${shown.length} shown reviewed`, html: `${ic("check")}Mark the ${shown.length} shown reviewed`,
         run: () => { markAllReviewed(shown); persistLayout(); render(); toast(`Marked ${shown.length} reviewed`, "ok"); } }] : [];
-      return all.length ? ["-", ...markShown, { label: `Mark all ${all.length} reviewed…`, html: `${ic("check")}Mark all ${all.length} reviewed…`, run: () => confirm2("Mark all reviewed",
+      const nMissing = [...S.channels.values()].filter(c => c.missing).length;
+      const forget = nMissing ? [{ label: `Remove all ${nMissing} missing channels…`, html: `${ic("trash")}Remove all ${nMissing} missing channels…`, run: () => tool("Remove missing channels").run() }] : [];
+      if (!all.length) return forget.length ? ["-", ...forget] : [];
+      return ["-", ...markShown, ...forget, { label: `Mark all ${all.length} reviewed…`, html: `${ic("check")}Mark all ${all.length} reviewed…`, run: () => confirm2("Mark all reviewed",
         `Clear the review flag on all ${all.length} channels (new, duplicates, missing)? They stay where they are, and duplicates are accepted as they are.`, "Mark reviewed",
-        () => { markAllReviewed(all); persistLayout(); render(); toast(`Marked ${all.length} reviewed`, "ok"); }) }] : []; })()], anchor);
+        () => { markAllReviewed(all); persistLayout(); render(); toast(`Marked ${all.length} reviewed`, "ok"); }) }]; })()], anchor);
   open(); });
 $("#clearFilters").addEventListener("click", () => { S.statuses.clear(); S.sources = new Set(); S.filter = ""; $("#search").value = ""; renderChips(); render(); });
 $("#filterActions").addEventListener("click", e => { const a = e.target.closest("[data-fa]")?.dataset.fa; if (!a) return;
