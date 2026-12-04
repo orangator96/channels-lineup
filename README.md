@@ -107,14 +107,16 @@ Everything is stored in the `channels-lineup-data` volume:
   loads one (also the way to move to another install).
 - `lineup_state.json`: the update schedule and history.
 - `backups/`: earlier versions of each collection the app saved over.
+- `logos/`: copies of channel logos (fetched again if deleted).
 
 ## Updating
 
+Updating keeps your groups, rules and settings: they live in the volume, not in the image. What changed in each
+version is in [CHANGELOG.md](CHANGELOG.md).
+
 - **Portainer:** open the stack and click **Update the stack** with **Re-pull image and redeploy** on.
 - **Docker:** `docker pull ghcr.io/orangator96/channels-lineup:latest`, then recreate the container.
-- **Script:** `git pull`.
-
-Your groups and settings stay in the volume. Changes are listed in [CHANGELOG.md](CHANGELOG.md).
+- **Without Docker:** `git pull`, then restart `node server.js`.
 
 ## Security
 
