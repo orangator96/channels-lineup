@@ -19,7 +19,7 @@ the app: click **?** in the toolbar, or a **?** next to a feature.
    [Earlier versions](#earlier-versions)). Nothing is written until you click **Save to DVR**.
 4. **Step 3: Auto-file.** A list of moves appears ("CNN → News · name matches CNN"), each with a switch. Switch off
    any you disagree with, then click **Move**.
-5. **Arrange.** Drag channels between groups and drag columns to reorder groups. the **+ Add group** column at the end adds a group; a group's
+5. **Arrange.** Drag channels between groups and drag columns to reorder groups. **Add group** in the filter bar adds one; a group's
    **✎** edits its name, where it's saved and its rules (see [Groups](#groups) and [Rules](#rules)).
 6. **Save.** Click **Save to DVR**. It lists what will be written to each collection before anything is saved
    (**••• → Preview the saved order** shows the full list).
@@ -27,7 +27,7 @@ the app: click **?** in the toolbar, or a **?** next to a feature.
    **Add Collection** and add it. A collection only appears in the Channels apps once it's added there; see
    [Showing collections in Channels](#showing-collections-in-channels).
 8. **Leave it running.** New channels are filed and saved automatically and flagged for review
-   (the **Status** filter → **Needs review**).
+   (the **Status** filter → **Needs review**). To clear them all at once: **Status → Mark all reviewed…**.
 
 You can change all of this later: **Sources**, the **Collection** menu in the header, and **Auto-file** at the top
 of Unsorted.
@@ -39,10 +39,10 @@ your groups, rules and choices across.
 
 | Area | What's there |
 |---|---|
-| Header | The **Collection** you save into (its menu also has **New collection…** and **Manage collections…**) · **Sources** · DVR status (click it for what was loaded and any problems) · **Update** (check the DVR now) · **Save to DVR** (a dot means unsaved changes) · **•••** whole-board tools · ⚙ Settings · **?** Help |
-| Filter bar | Search (`/`), the sources filter, the **Status** filter (Needs review, New, Duplicates, Missing, Stacked; turn on several to combine them), **Jump to group** |
+| Header | The **Collection** you save into (its menu also has **New collection…** and **Managed collections…**) · **Sources** · DVR status (click it for what was loaded and any problems) · **Update** (check the DVR now) · **Save to DVR** (a dot means unsaved changes) · **•••** whole-board tools · ⚙ Settings · **?** Help |
+| Filter bar | Search (`/`), the sources filter, the **Status** filter (Needs review, New, Duplicates, Missing, Stacked; turn on several to combine them), **Add group**, **Arrange groups**, **Jump to group** |
 | Board | One column per group, in saved order. **Unsorted** is first; **Excluded** is last and is never saved. Each group's header has **✎** (edit), **⇅** (sort) and **⋯** (more) |
-| ••• menu | Preview the saved order · Arrange groups · Number rows · Sort every group by · Re-file every channel · Auto-group unsorted using M3U group names · Remove empty groups |
+| ••• menu | Preview the saved order · Number rows · Sort every group by · Re-file every channel · Auto-group unsorted using M3U group names · Remove empty groups |
 
 Hover over a channel for its details: source, number, Gracenote ID, guide content, and the rule that filed it.
 Channels hidden on the DVR don't appear and aren't saved.
@@ -59,11 +59,11 @@ Channels hidden on the DVR don't appear and aren't saved.
 
 A group is a column on the board and a section of the saved collection, in board order.
 
-- **Add a group:** the **+ Add group** column at the end of the board, or a column's **⋯ → Add group after
+- **Add a group:** **Add group** (it opens the same editor as ✎: name, colour, where it's saved, rules), or a column's **⋯ → Add group after
   this…**.
 - **Edit a group:** its **✎** opens **Edit group**: name, colour, where it's saved (below), its
   [rules](#rules), and **Delete group** (its channels go back to Unsorted).
-- **Reorder:** drag a column header, or use **••• → Arrange groups** for a compact list.
+- **Reorder:** drag a column header, or use **Arrange groups** for a compact list.
 - **Sort a group:** its **⇅** (by number, name, source and more).
 - **Column ⋯ menu:** Edit group…, Re-file this group…, Collapse, Select all, Remove missing channels, Add group
   after this…, Delete group.
@@ -85,7 +85,7 @@ with that name. Like any new collection, it then has to be added in Channels to 
 
 Separate collections suit groups you want as their own tab or filter in the Channels apps: Sports, Kids, or an
 event source. Switching a group back to the main collection only stops updating its separate collection; the
-collection stays on the DVR until you remove it in Channels. **Collection → Manage collections…** lists every collection the app
+collection stays on the DVR until you remove it in Channels. **Collection → Managed collections…** lists every collection the app
 writes.
 
 ## Rules
@@ -235,7 +235,7 @@ Choose the collection in the header (or create one with its **New collection…*
 **Save to DVR**. The confirmation lists every collection that will be written.
 
 - The app replaces only a collection's channel list. It never renames or deletes a collection.
-- Groups saved separately are written to their own collections. **Collection → Manage collections…** lists every collection the app
+- Groups saved separately are written to their own collections. **Collection → Managed collections…** lists every collection the app
   writes and its state.
 - If a collection was changed in Channels since the app last saved it, the confirmation says so before
   overwriting it.
@@ -254,7 +254,7 @@ reminds you.
 ### Earlier versions
 
 Before each save over a collection, the app keeps what it held: the last 10 versions per collection. To go back,
-open **Collection → Manage collections…**, click **Versions…** next to the collection and choose **Restore**. The current contents
+open **Collection → Managed collections…**, click **Versions…** next to the collection and choose **Restore**. The current contents
 are kept as a version too, so a restore can be undone.
 
 A restored collection counts as changed in Channels: automatic updates leave it alone, and the next **Save to DVR**
@@ -330,6 +330,6 @@ checks once a day whether it changed. If a logo changed or didn't load, click th
 - **A playlist source's groups weren't read:** **Sources → Advanced → Read a playlist file…**.
 - **Few channels categorized by guide data:** the DVR's guide export can be cut short on very large lineups;
   playlist groups and names still work.
-- **Undo a save:** **Collection → Manage collections… → Versions… → Restore** (see [Earlier versions](#earlier-versions)).
+- **Undo a save:** **Collection → Managed collections… → Versions… → Restore** (see [Earlier versions](#earlier-versions)).
 - **Report a problem:** ⚙ Settings → About → **Copy diagnostics…**, then
   [open an issue](https://github.com/orangator96/channels-lineup/issues/new/choose) and paste it.

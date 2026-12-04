@@ -13,7 +13,7 @@ with sync_playwright() as p:
     pg.click('#menu button:has-text("Move to")'); pg.click('#menu button:text-is("News")'); pg.wait_for_timeout(150)
     print("News now:", grp(pg,"News"))
     # add group column
-    pg.click('[data-act="addgroup"]'); pg.fill("#modal input[type=text]","Outdoors"); pg.click("[data-ok]"); pg.wait_for_timeout(200)
+    pg.click("#addGroupBtn"); pg.fill("#gName","Outdoors"); pg.click("[data-ok]"); pg.wait_for_timeout(200)
     print("last group:", pg.locator(".col-head .name").all_inner_texts()[-2])
     # jump + settings compact
     pg.select_option("#jumpSel", label="Religious (0)"); pg.wait_for_timeout(600)

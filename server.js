@@ -186,7 +186,7 @@ async function runUpdate(trigger) {
   writeState(st);
   S.running = null;
   log(`Update (${trigger}): ${rec.status}: ${rec.summary}`);
-  pageEvent({ type: "update", status: rec.status, summary: rec.summary, rev: (readLayout() || {}).rev || 0 });
+  pageEvent({ type: "update", status: rec.status, summary: rec.summary, trigger, rev: (readLayout() || {}).rev || 0 });
   return rec;
 }
 setInterval(() => { const n = nextAt(); if (n && S.dvr && Date.now() / 1000 >= n) runUpdate("schedule"); }, 15000).unref();
@@ -196,16 +196,20 @@ setInterval(() => { const n = nextAt(); if (n && S.dvr && Date.now() / 1000 >= n
 // (lineup, guide, source changes) brings an update forward, at most once every few minutes. Each kind of event is
 // logged the first time it's seen, so you can tell which ones your DVR sends.
 const events = { seen: new Set(), abort: null, timer: null, lastRun: 0, dvr: "" };
-const EVENT_DELAY = 90 * 1000, EVENT_MIN_GAP = 10 * 60 * 1000;
+const EVENT_DELAY = 90 * 1000, EVENT_MIN_GAP = 3 * 60 * 1000;
 function onDvrEvent(ev) {
   const type = String(ev.Type || ""), name = String(ev.Name || "");
   if (!type || type === "hello") return;
   const kind = type + (name && !/^\d|[-_]\d/.test(name) ? ":" + name : "");
   if (!events.seen.has(kind)) { events.seen.add(kind); log(`DVR event (first of its kind): ${kind}${ev.Value ? " · " + String(ev.Value).slice(0, 120) : ""}`); }
   if (/^activities\./.test(type)) return; // someone watching or recording
-  pageEvent({ type: "dvr", event: type, name });
-  if (events.timer || Date.now() - events.lastRun < EVENT_MIN_GAP) return;
-  events.timer = setTimeout(() => { events.timer = null; events.lastRun = Date.now(); runUpdate("dvr change"); }, EVENT_DELAY);
+  // One update per burst of events, and not more often than EVENT_MIN_GAP: a change that comes sooner is queued
+  // for when the gap is up, never dropped
+  if (events.timer) return;
+  const delay = Math.max(EVENT_DELAY, events.lastRun + EVENT_MIN_GAP - Date.now());
+  events.at = Date.now() + delay;
+  events.timer = setTimeout(() => { events.timer = null; events.at = 0; events.lastRun = Date.now(); runUpdate("dvr change"); }, delay);
+  pageEvent({ type: "dvr", event: type, name, at: events.at });
 }
 async function subscribeEvents() {
   if (events.abort) events.abort.abort();

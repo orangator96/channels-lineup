@@ -538,13 +538,20 @@ function guideSummary(g) {
 // The DVR's /dvr/guide/stations lists every station in its guide lineups by Gracenote ID, with the network each
 // one is affiliated with ("affiliateCallSign": "CBS"). Only over-the-air lineups count: a station there is a
 // local broadcast station, whichever source carries it (antenna, or a TV Everywhere local like YouTube TV's).
-// → {stationId: {aff, call, channel}}
+// Every station also brings its guide logo, for channels whose source gives none (TV Everywhere channels often don't).
+// → {stationId: {ota?, aff, call, channel, logo}}; only antenna (OTA) lineups set ota and the affiliation.
 function stationTable(guideStations) {
   const t = {};
   for (const [lineup, sts] of Object.entries(guideStations || {})) {
-    if (!/OTA/i.test(lineup) || !sts || typeof sts !== "object") continue;
-    for (const [id, s] of Object.entries(sts)) if (s && typeof s === "object")
-      t[id] = { aff: s.affiliateCallSign || (s.affiliateId === "Independent" ? "Independent" : ""), call: s.callSign || "", channel: s.channel || "" };
+    if (!sts || typeof sts !== "object") continue;
+    const ota = /OTA/i.test(lineup);
+    for (const [id, s] of Object.entries(sts)) {
+      if (!s || typeof s !== "object") continue;
+      const logo = (s.preferredImage && s.preferredImage.uri) || "";
+      if (ota) t[id] = { ota: true, aff: s.affiliateCallSign || (s.affiliateId === "Independent" ? "Independent" : ""), call: s.callSign || "", channel: s.channel || "", logo: logo || (t[id] && t[id].logo) || "" };
+      else if (!t[id]) t[id] = { logo };
+      else if (!t[id].logo) t[id].logo = logo;
+    }
   }
   return t;
 }
@@ -633,7 +640,8 @@ class Snapshot {
     catch { this.stations = {}; }
     for (const c of this.ch.values()) {
       const s = truthy(c.raw.Station) && this.stations[jstr(c.raw.Station)];
-      if (s) { c.affiliate = s.aff; c.ota = true; }
+      if (s && (s.ota || s.ota === undefined && "aff" in s)) { c.affiliate = s.aff; c.ota = true; }
+      if (s && !c.logo && s.logo) { c.logo = s.logo; c.logoFrom = "guide"; } // the source gave none: use the guide's
     }
   }
   applyM3u(entries, scope, stationOnly = false) {
@@ -1265,18 +1273,20 @@ class Lineup {
     return slug;
   }
   // Save: every collection in the plan → {done, error}
-  async save() {
+  // skip: plan keys ("main", or a group id) not to write this time; the layout stays unsaved if any are skipped
+  async save(skip = []) {
     await this.loadCollections(true);
-    const [plan] = this.plan(), done = [];
+    const [all] = this.plan(), done = [], skipped = all.filter(p => skip.includes(planKey(p))).map(p => p.name);
+    const plan = all.filter(p => !skip.includes(planKey(p)));
     let error = null;
-    if (!plan[0].slug) error = "Pick or create a collection first";
+    if (!all[0].slug && plan.includes(all[0])) error = "Pick or create a collection first";
     else for (const p of plan) {
       try { await this.write(p); done.push({ name: p.name, items: p.items.length, created: !!p.create }); }
       catch (e) { error = `${p.name}: ${errText(e)}`; break; }
     }
-    if (!error) this.L.unsaved = false;
+    if (!error && !skipped.length) this.L.unsaved = false;
     await this.loadCollections(true).catch(() => {});
-    return { done, error, collections: this.collections };
+    return { done, error, skipped, collections: this.collections };
   }
   pageJson() {
     return { layout: this.L, missing: [...this.missing.values()], keyOverride: this.keyOverride,
@@ -1387,6 +1397,7 @@ class Lineup {
     }
   }
 }
+const planKey = p => p.main ? "main" : p.gid;
 function summarize(lg) {
   const parts = [], lin = lg.new.filter(x => x.why !== "event source"), ev = lg.new.filter(x => x.why === "event source");
   if (lin.length) parts.push(`${lin.length} new channel${lin.length !== 1 ? "s" : ""}`);
@@ -1458,7 +1469,7 @@ async function layoutOp(snap, L, op, body = {}, collections = null) {
   }
   else if (op === "rule-defaults") extra = { rules: defaultRulesFor(body.gid, lu.L) };
   else if (op === "plan") { await lu.loadCollections(true); const [plan, sections] = lu.plan(); extra = { plan, sections }; }
-  else if (op === "save") extra = await lu.save();
+  else if (op === "save") extra = await lu.save(body.skip || []);
   return { ...lu.pageJson(), ...extra, lineup: lu };
 }
 
