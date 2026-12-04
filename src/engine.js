@@ -487,7 +487,7 @@ function profilesFromXmltv(text) {
     const cid = xmlAttrs(m[1]).id || "";
     const keys = new Set([cid]);
     for (const d of (m[3] || "").matchAll(/<display-name\b[^>]*>([\s\S]*?)<\/display-name>/g)) keys.add(unxml(d[1]).trim());
-    chans.set(cid, { keys: [...keys].filter(Boolean).sort(), total: 0, cats: {}, langs: {} });
+    chans.set(cid, { keys: [...keys].filter(Boolean).sort(), total: 0, cats: {}, langs: {}, airs: [] });
   }
   for (const m of text.matchAll(/<programme\b([^>]*?)(\/>|>([\s\S]*?)<\/programme>)/g)) {
     const a = xmlAttrs(m[1]), c = chans.get(a.channel || "");
@@ -497,7 +497,8 @@ function profilesFromXmltv(text) {
     c.total += dur;
     const cats = new Set([...body.matchAll(/<category\b[^>]*>([\s\S]*?)<\/category>/g)].map(x => unxml(x[1]).trim()));
     for (const cat of cats) if (cat) c.cats[cat] = (c.cats[cat] || 0) + dur;
-    const t = /<title\b([^>]*)>/.exec(body), lang = t ? (xmlAttrs(t[1]).lang || "") : "";
+    const t = /<title\b([^>]*)>([\s\S]*?)<\/title>/.exec(body), lang = t ? (xmlAttrs(t[1]).lang || "") : "";
+    if (t && s && c.airs.length < 48) c.airs.push([s, unxml(t[2]).trim().toLowerCase()]); // what airs when: compared to confirm name-only duplicates
     const lg = lang.slice(0, 2).toLowerCase();
     if (lg) c.langs[lg] = (c.langs[lg] || 0) + dur;
   }
@@ -513,12 +514,13 @@ function profilesFromJson(data) {
       const ch = node.Channel || node.channel || {};
       const keys = new Set();
       if (ch && typeof ch === "object") for (const k of ["Number", "Station", "ChannelID", "ID", "Name", "CallSign", "Callsign"]) if (ch[k] !== null && ch[k] !== undefined && ch[k] !== "") keys.add(String(ch[k]));
-      const prof = { keys: [...keys].sort(), total: 0, cats: {}, langs: {} };
+      const prof = { keys: [...keys].sort(), total: 0, cats: {}, langs: {}, airs: [] };
       for (const a of airings) {
         if (!a || typeof a !== "object") continue;
         let dur = Number(a.Duration || 1800); if (Number.isNaN(dur)) dur = 1800;
         prof.total += dur;
         if (!keys.size && a.Channel) prof.keys = [String(a.Channel)];
+        if (a.Time && a.Title && prof.airs.length < 48) prof.airs.push([Number(a.Time), String(a.Title).trim().toLowerCase()]);
         for (const cat of new Set([...(a.Categories || []), ...(a.Genres || [])])) prof.cats[cat] = (prof.cats[cat] || 0) + dur;
       }
       if (prof.total && prof.keys.length) out.push(prof);
@@ -777,6 +779,14 @@ const betterKey = (c, prio) => [c.deviceId in prio ? prio[c.deviceId] : 9999, -(
 // Duplicates: union-find over shared keys (Gracenote station, tvg-id, normalized name), strongest first; two sets
 // with different station IDs are never merged (two CBS affiliates are different channels).
 // → {stackOf: {uid: rep}, stackN: {uid: n}, sets: [{uids: [best first...], keeper}]}
+// Two channels' guides compared, for a match on name alone: true = they air the same programme at the same time
+// (at least once), false = both have guide data and nothing lines up (different channels), null = can't tell
+function guideAgree(a, b) {
+  const x = a && a.guide && a.guide.airs, y = b && b.guide && b.guide.airs;
+  if (!x || !y || x.length < 2 || y.length < 2) return null;
+  const at = new Map(y.map(([t, title]) => [Math.round(t / 300), title]));
+  return x.some(([t, title]) => [-1, 0, 1].some(d => at.get(Math.round(t / 300) + d) === title));
+}
 function analyzeDups(ch, prio, L, stackFound = null) {
   L = L || {};
   const chs = ch instanceof Map ? [...ch.values()] : Object.values(ch);
@@ -817,7 +827,7 @@ function analyzeDups(ch, prio, L, stackFound = null) {
     if (normName(c.name)) out.push("nm:" + normName(c.name));
     return out;
   };
-  const byKey = new Map();
+  const byKey = new Map(), byUid = new Map(live.map(c => [c.uid, c]));
   for (const prefix of ["st:", "tv:", "nm:"]) { // strongest evidence first, so station matches form before names bridge them
     for (const c of live) for (const k of keys(c)) {
       if (!k.startsWith(prefix)) continue;
@@ -826,7 +836,11 @@ function analyzeDups(ch, prio, L, stackFound = null) {
       // no station ID, and the name matches several different stations: ambiguous, don't guess
       const distinct = new Set(prev.map(o => [...stations.get(find(o))].sort().join(","))); distinct.delete("");
       if (prefix !== "st:" && !truthy(c.raw.Station) && distinct.size > 1) { prev.push(c.uid); continue; }
-      for (const o of prev) if (union(c.uid, o)) break; // join the first compatible match only
+      for (const o of prev) {
+        // a name alone isn't enough when the guide says otherwise: same name, different programmes = different channels
+        if (prefix === "nm:" && guideAgree(c, byUid.get(o)) === false) continue;
+        if (union(c.uid, o)) break; // join the first compatible match only
+      }
       prev.push(c.uid);
     }
   }
@@ -1515,6 +1529,6 @@ return {
   jstr, numVal, nat, pyRound, pyDumps, sha1, seedHash, sortBy, newId, isHdhr, isM3u, normName, firstGroup, collName, quote,
   termFrag, compileTerms, badTerm, patternTerms, condText, COND_FIELDS, Rules, seedLayoutRules, defaultRulesFor,
   parseM3u, m3uForDevice, profilesFromXmltv, profilesFromJson, guideProfiles, guideSummary, guideCache,
-  Snapshot, analyzeDups, betterKey, stationTable, CALL_SIGN, newLayout, Lineup, summarize, runUpdate, parseEvery, layoutOp, setIdGen,
+  Snapshot, analyzeDups, guideAgree, betterKey, stationTable, CALL_SIGN, newLayout, Lineup, summarize, runUpdate, parseEvery, layoutOp, setIdGen,
 };
 });

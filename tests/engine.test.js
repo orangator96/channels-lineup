@@ -80,3 +80,12 @@ test("summarize counts new live events separately", () => {
   const lg = { new: [{ name: "A", why: "rules" }, { name: "Game", why: "event source" }], gone: [{ name: "Old" }], removed: [], saved: [], skipped: [] };
   assert.equal(E.summarize(lg), "1 new channel; events: 1 added, 1 ended");
 });
+
+test("a name-only duplicate needs the guides to agree", () => {
+  const ch = (uid, dev, name, airs) => ({ uid, deviceId: dev, name, number: uid, raw: {}, hdhr: false, hd: true, missing: false, guide: airs && { total: 3600, cats: {}, langs: {}, airs } });
+  const same = [[1000, "bob ross"], [2800, "bob ross"]], other = [[1000, "news"], [2800, "weather"]];
+  const sets = chs => E.analyzeDups(new Map(chs.map(c => [c.uid, c])), [], {}).sets.length;
+  assert.equal(sets([ch("a", "A", "Bob Ross", same), ch("b", "B", "Bob Ross", same)]), 1, "same programmes: duplicates");
+  assert.equal(sets([ch("a", "A", "Bob Ross", same), ch("b", "B", "Bob Ross", other)]), 0, "different programmes: not duplicates");
+  assert.equal(sets([ch("a", "A", "Bob Ross", same), ch("b", "B", "Bob Ross", null)]), 1, "no guide for one: still a (weak) match");
+});

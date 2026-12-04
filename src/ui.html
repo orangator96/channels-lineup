@@ -555,6 +555,9 @@ function dupEvidence(list) {
     for (const [k, cs] of nm) if (cs.length > 1 && cs.some(c => !c.raw?.Station))
       ev.push({ strength: "weak", text: `Same name (“${cs.map(c => c.name).join("” / “")}”, compared ignoring HD, East/West and punctuation). ${noId.map(c => c.source).join(", ")} ${noId.length === 1 ? "has" : "have"} no Gracenote ID to confirm it.` });
   }
+  // name-only matches confirmed by the guide: the same programmes at the same times
+  if (noId.length) for (let i = 0; i < list.length; i++) for (let j = i + 1; j < list.length; j++)
+    if (Engine.guideAgree(list[i], list[j])) { ev.push({ strength: "good", text: `The guide shows the same programmes at the same times on ${list[i].source} and ${list[j].source}.` }); i = list.length; break; }
   const strength = ev.some(e => e.strength === "strong") ? "strong" : ev.some(e => e.strength === "good") ? "good" : "weak";
   return { ev, strength };
 }
