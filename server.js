@@ -47,8 +47,8 @@ const readState = () => readJson(STATE_FILE) || {};
 const writeState = st => writeJson(STATE_FILE, st, 1);
 // Write the layout, bumping its revision (caller holds the layout lock)
 function writeLayout(lay) { lay.rev = Number((readLayout() || {}).rev || 0) + 1; writeJson(LAYOUT_FILE, lay); return lay.rev; }
-// One writer at a time: page saves, scheduled updates and Start over take turns
-let lockChain = Promise.resolve();
+// One writer at a time: page saves, state writes, scheduled updates and Start over take turns
+let lockChain = Promise.resolve(), resetGen = 0;
 function locked(fn) { const run = lockChain.then(fn, fn); lockChain = run.catch(() => {}); return run; }
 
 const backupFile = slug => path.join(BACKUP_DIR, slug.replace(/[^A-Za-z0-9_.-]/g, "_") + ".json");
@@ -180,19 +180,22 @@ function scheduleStatus() {
 async function runUpdate(trigger) {
   if (!S.dvr) return { status: "skipped", summary: "No Channels DVR set yet.", trigger };
   if (S.running) return null;
+  if (trigger === "manual" && events.timer) { clearTimeout(events.timer); events.timer = null; events.at = 0; }
   S.running = { trigger, started: Date.now() / 1000 };
-  const t0 = Date.now() / 1000;
+  const t0 = Date.now() / 1000, gen = resetGen;
   let rec;
   try {
-    rec = await E.runUpdate(io, readLayout(), { locked, revNow: async () => (readLayout() || {}).rev || 0, commit: async L => writeLayout(L) });
-  } catch (e) { rec = { status: "error", summary: why(e).slice(0, 300) }; }
-  rec = { ...rec, trigger, started: t0, finished: Date.now() / 1000 };
-  await locked(async () => { // with the lock, so Start over can't be undone by an update finishing just after it
-    const st = readState();
-    st.history = [rec, ...(st.history || [])].slice(0, 50);
-    writeState(st);
-  });
-  S.running = null;
+    try {
+      rec = await E.runUpdate(io, readLayout(), { locked, revNow: async () => (readLayout() || {}).rev || 0, commit: async L => writeLayout(L) });
+    } catch (e) { rec = { status: "error", summary: why(e).slice(0, 300) }; }
+    rec = { ...rec, trigger, started: t0, finished: Date.now() / 1000 };
+    await locked(async () => { // with the lock, and skip if Start over ran while this update was in flight
+      if (gen !== resetGen) return;
+      const st = readState();
+      st.history = [rec, ...(st.history || [])].slice(0, 50);
+      writeState(st);
+    });
+  } finally { S.running = null; }
   log(`Update (${trigger}): ${rec.status}: ${rec.summary}`);
   pageEvent({ type: "update", status: rec.status, summary: rec.summary, trigger, rev: (readLayout() || {}).rev || 0 });
   return rec;
@@ -446,9 +449,11 @@ async function route(req, res) {
       warn(msg); return send(res, 502, { error: msg });
     }
     if (method === "PUT") { // connect: remember it and switch everything over
-      const st = readState();
-      if (want) st.dvr = want; else delete st.dvr;
-      writeState(st);
+      await locked(() => {
+        const st = readState();
+        if (want) st.dvr = want; else delete st.dvr;
+        writeState(st);
+      });
       S.dvr = addr; diagSnap = { at: 0, snap: null }; E.guideCache.clear(); subscribeEvents();
       log(`Connected to Channels DVR at ${addr} (${n} source${n === 1 ? "" : "s"}), set in the app.`);
     }
@@ -457,6 +462,7 @@ async function route(req, res) {
   if (p === "/local/reset" && method === "POST") { // Settings → Start over: forget everything this app stored
     const keepBackups = !!(await jsonBody(req)).keepBackups;
     await locked(async () => {
+      resetGen++;
       for (const f of [LAYOUT_FILE, STATE_FILE]) await fsp.rm(f, { force: true });
       await fsp.rm(LOGO_DIR, { recursive: true, force: true }); logoFailed.clear();
       if (!keepBackups) await fsp.rm(BACKUP_DIR, { recursive: true, force: true });
@@ -492,9 +498,12 @@ async function route(req, res) {
       return rec ? send(res, 200, rec) : send(res, 409, { error: "An update is already running" });
     }
     if (method === "PUT") { // {every: minutes, 0 = off, null = back to the default}
-      const body = await jsonBody(req), st = readState();
-      if (body.every === null || body.every === undefined) delete st.every; else st.every = Math.max(0, Math.trunc(Number(body.every)) || 0);
-      writeState(st);
+      const body = await jsonBody(req);
+      await locked(() => {
+        const st = readState();
+        if (body.every === null || body.every === undefined) delete st.every; else st.every = Math.max(0, Math.trunc(Number(body.every)) || 0);
+        writeState(st);
+      });
       return send(res, 200, scheduleStatus());
     }
   }
@@ -517,7 +526,7 @@ async function route(req, res) {
   }
   if (p === "/local/fetch" && method === "GET") { // a playlist the page's engine needs (pages can't fetch other sites themselves)
     const url = u.searchParams.get("url") || "";
-    if (!/^https?:\/\//.test(url)) return send(res, 400, { error: "url must start with http:// or https://" });
+    try { if (!/^https?:$/.test(new URL(url).protocol)) throw 0; } catch { return send(res, 400, { error: "url must start with http:// or https://" }); }
     try { return send(res, 200, await (await request(url, { timeout: 60 })).text(), "text/plain; charset=utf-8"); }
     catch (e) { return send(res, 502, { error: `Couldn't fetch ${url}: ${why(e)}` }); }
   }

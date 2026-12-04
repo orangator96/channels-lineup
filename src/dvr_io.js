@@ -9,11 +9,18 @@ const bareAddr = u => String(u || "").replace(/^https?:\/\//, "");
 // /admin, say) is dropped, as the DVR's API is at the root; a bare IPv6 address gets its brackets.
 function normaliseDvr(addr) {
   addr = String(addr).trim().replace(/\/+$/, "");
-  if (!/^https?:\/\//i.test(addr) && !addr.includes("[") && (addr.match(/:/g) || []).length > 1) addr = `[${addr}]`;
-  if (!/^https?:\/\//i.test(addr)) addr = "http://" + addr;
+  if (!/^https?:\/\//i.test(addr)) {
+    const bare = addr.split("/")[0];
+    if (!bare.includes("[") && (bare.match(/:/g) || []).length > 1) addr = `[${bare}]` + addr.slice(bare.length);
+    addr = "http://" + addr;
+  }
+  const hostPart = addr.split("://")[1].split("/")[0];
+  const hasPort = /:\d+$/.test(hostPart) && !/^\[[^\]]*\]$/.test(hostPart);
   let u;
   try { u = new URL(addr); } catch { return addr; } // leave it: connecting will say what's wrong
-  return `${u.protocol}//${u.hostname.includes(":") && !u.hostname.startsWith("[") ? `[${u.hostname}]` : u.hostname}:${u.port || 8089}`;
+  const host = u.hostname.includes(":") && !u.hostname.startsWith("[") ? `[${u.hostname}]` : u.hostname;
+  const port = u.port ? `:${u.port}` : (hasPort || u.protocol === "https:" ? "" : ":8089");
+  return `${u.protocol}//${host}${port}`;
 }
 // An error's cause in plain words ("connection refused", "timed out", ...)
 function why(e) {

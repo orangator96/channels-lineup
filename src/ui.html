@@ -795,7 +795,7 @@ async function writeLayoutNow() {
     toast("Couldn't save layout: " + e.message, "err");
   }
 }
-async function flushLayout() { if (saveTimer) await writeLayout(); }
+async function flushLayout() { await (saveTimer ? writeLayout() : layoutChain); }
 // Don't lose the last change when the tab is hidden or closed within the save delay. Hidden: save now (the page
 // still runs). Closing: a keepalive request outlives the page, but browsers cap its body at 64 KB, so a bigger
 // layout goes as a normal request, which usually still gets there.
@@ -1319,7 +1319,7 @@ function modal(html, onOk, wide = false, onCancel = null) {
   $("#modal").innerHTML = html; $("#modal").classList.toggle("wide", wide); $("#modalBg").classList.add("show");
   const inp = $("#modal input[type=text]"), texts = $("#modal").querySelectorAll("input[type=text]");
   const first = $("#modal [autofocus]") || (texts.length === 1 ? inp : null); first?.focus(); if (first === inp) inp?.select();
-  const done = ok => { $("#modalBg").classList.remove("show"); if (ok) onOk(inp ? inp.value.trim() : true); else onCancel?.(); };
+  const done = ok => { S.modalAC?.abort(); $("#modalBg").classList.remove("show"); if (ok) onOk(inp ? inp.value.trim() : true); else onCancel?.(); };
   $("#modal").querySelector("[data-ok]").onclick = () => done(true);
   $("#modal").querySelector("[data-cancel]").onclick = () => done(false);
   $("#modal").onkeydown = e => { if (e.key === "Enter" && !e.target.matches("select,[type=search]")) done(true); if (e.key === "Escape") done(false); };
@@ -1700,15 +1700,15 @@ function rulesDialog(g, opts = {}) {
       if (!name) return fail("Give the group a name");
       if (S.layout.groups.some(x => x !== g && x.name.toLowerCase() === name.toLowerCase())) return fail(`There's already a group called “${name}”`);
       g.name = name; g.color = $("#modal .gcolor.on")?.dataset.color || g.color;
+      const to = $("#gSave").value;
+      if (to !== saveToOf(g)) setSaveTo(g, to);
+      if (to !== "main" && !g.collSlug) g.collName = $("#gColl").value.trim() || name;
       if (opts.isNew) {
         const pos = $("#gPos").value, rest = S.layout.groups.filter(x => x !== g);
         rest.splice(pos === "__start" ? 0 : rest.findIndex(x => x.id === pos) + 1, 0, g); S.layout.groups = rest;
         touch(); setTimeout(() => scrollToGroup(g.id), 100);
         if (!R.rules.length && !R.antenna) return toast(`Added “${name}”. Drag channels into it, or give it rules with ✎.`, "ok");
       }
-      const to = $("#gSave").value;
-      if (to !== saveToOf(g)) setSaveTo(g, to);
-      if (to !== "main" && !g.collSlug) g.collName = $("#gColl").value.trim() || name;
       saveRules(g, R);
     }, true, forget);
   $("#gSave").onchange = e => { $("#modal .gcoll").style.display = e.target.value === "main" ? "none" : ""; };

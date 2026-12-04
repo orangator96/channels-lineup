@@ -154,16 +154,22 @@ function termsSource(mode, terms) {
   if (!body) return null;
   return ({ word: "\\b(%s)(?![a-z])", prefix: "\\b(%s)", exact: "^(%s)$" }[mode] || "%s").replace("%s", () => body);
 }
-function compileTerms(mode, terms) {
-  const src = termsSource(mode, terms || []);
-  if (!src) return null;
-  try { return new RegExp(src, "i"); } catch { /* one bad pattern: keep the terms that work */ }
-  const good = (terms || []).filter(t => { try { const x = termsSource(mode, [t]); return x && new RegExp(x, "i"); } catch { return false; } });
-  const ok = good.length ? termsSource(mode, good) : "";
-  try { return ok ? new RegExp(ok, "i") : null; } catch { return null; }
+// A term the rule can't use (a /pattern/ that isn't a valid regular expression), so the editor can flag it.
+// Test the /pattern/ body on its own before wrapping in termsSource: an unclosed "[" like /[broken/ would
+// otherwise be closed by (?![a-z]) in word mode and silently turn into a catch-all character class.
+function badTerm(mode, t) {
+  t = String(t ?? "");
+  if (t.length > 2 && t.startsWith("/") && t.endsWith("/")) {
+    try { new RegExp(t.slice(1, -1), "i"); } catch { return true; }
+  }
+  try { const x = termsSource(mode, [t]); return !!x && !new RegExp(x, "i"); } catch { return true; }
 }
-// A term the rule can't use (a /pattern/ that isn't a valid regular expression), so the editor can flag it
-function badTerm(mode, t) { try { const x = termsSource(mode, [t]); return !!x && !new RegExp(x, "i"); } catch { return true; } }
+function compileTerms(mode, terms) {
+  const good = (terms || []).filter(t => String(t).trim() && !badTerm(mode, t));
+  const src = good.length ? termsSource(mode, good) : "";
+  if (!src) return null;
+  try { return new RegExp(src, "i"); } catch { return null; }
+}
 function splitAlts(body) {
   const out = []; let depth = 0, cls = false, cur = "";
   for (let i = 0; i < body.length; i++) {
@@ -224,7 +230,7 @@ const COND_FIELDS = {
   playlist: ["playlist group contains", (c, v) => filled(v) && `${c.m3uGroup ?? ""} ${c.m3uGenres ?? ""}`.toLowerCase().includes(v.toLowerCase())],
   guide: ["guide airs", (c, v, x) => filled(v) && guideShare(c, v) * 100 >= pyFloat(truthy(x) ? x : 50)],
   station: ["Gracenote ID is", (c, v) => String(v).split(",").map(s => s.trim()).filter(Boolean).includes(jstr(c.raw?.Station))],
-  number: ["channel number between", (c, v, x) => (String(v).trim() ? numVal(v) : -1e18) <= numVal(c.number) && numVal(c.number) <= (String(x || "").trim() ? numVal(x) : 1e18)],
+  number: ["channel number between", (c, v, x) => (filled(v) || filled(x)) && (filled(v) ? numVal(v) : -1e18) <= numVal(c.number) && numVal(c.number) <= (filled(x) ? numVal(x) : 1e18)],
   antenna: ["antenna channel", (c, v) => !!c.hdhr === yes(v)],
   affiliate: ["affiliate contains", (c, v) => filled(v) && affiliateOf(c).toLowerCase().includes(v.toLowerCase())],
   hd: ["HD", (c, v) => truthy(c.hd) === yes(v)],
