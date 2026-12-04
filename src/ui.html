@@ -936,7 +936,10 @@ async function saveToDVR(skip = []) {
 }
 // A collection made through the API exists on the DVR but isn't shown in the Channels apps until it's added there
 const enableTip = names => `New collection${names.length === 1 ? "" : "s"} ${fmtList(names)}: to see ${names.length === 1 ? "it" : "them"} in your Channels apps, open the DVR's web admin, Settings → Channel Collections → Add Collection, and add ${names.length === 1 ? "it" : "each one"}.`;
+// A collection name already on the DVR (case doesn't matter), so a new one can't end up with the same name
+const collNameTaken = name => S.collections.some(c => (collName(c) || "").trim().toLowerCase() === name.trim().toLowerCase());
 async function createCollection(name, quiet = false) {
+  if (collNameTaken(name)) throw new Error(`There's already a collection called “${name}”. Choose it from the Collection menu, or pick another name.`);
   const c = await api("/dvr/collections/channels/new", { method: "POST", body: JSON.stringify({ name }) });
   S.collections = await api("/dvr/collections/channels");
   S.layout.collection = c.slug; S.layout.collectionName = name; persistLayout(); fillCollSel(); S.dirty = true; render();
@@ -1364,10 +1367,13 @@ function toast(msg, kind = "", ms = 0) { const t = $("#toast"); t.textContent = 
 /* ---------- Toolbar wiring ---------- */
 $("#search").addEventListener("input", e => { S.filter = e.target.value.trim().toLowerCase(); render(); });
 // A source whose channels come and go (live events): suggested as dynamic during first-run setup
+// → why it looks like one ("" if it doesn't): its name, or channels named like games and events
 function looksLikeEvents(id) {
   const d = S.devices.find(d => d.DeviceID === id), chs = [...S.channels.values()].filter(c => c.deviceId === id && !c.missing);
-  if (/\bevents?\b|\bppv\b|\blive ?games?\b/i.test(d?.FriendlyName || id)) return true;
-  return chs.length >= 10 && chs.filter(c => /airing|\bvs\.?\b|\bat\b.*\d|event/i.test(`${c.name} ${c.key}`)).length / chs.length > 0.5;
+  const m = /\bevents?\b|\bppv\b|\blive ?games?\b/i.exec(d?.FriendlyName || id);
+  if (m) return `its name says “${m[0]}”`;
+  const n = chs.filter(c => /airing|\bvs\.?\b|\bat\b.*\d|event/i.test(`${c.name} ${c.key}`)).length;
+  return chs.length >= 10 && n / chs.length > 0.5 ? `${n} of its ${chs.length} channels are named like games or events (“A vs B”)` : "";
 }
 // Sources…: include / include as dynamic / exclude each source. opts: {intro, suggest (first run), onDone}
 $("#sourcesBtn").addEventListener("click", () => sourcesDialog());
@@ -1377,11 +1383,12 @@ function sourcesDialog(opts = {}) {
   const dyn = S.layout.dynamicSources || {};
   const groupOpts = cur => S.layout.groups.map(g => `<option value="${g.id}" ${g.id === cur ? "selected" : ""}>${esc(g.name)}</option>`).join("") + `<option value="__new" ${cur ? "" : "selected"}>New group…</option>`;
   const sortOpts = cur => SORTS.filter(([k]) => !["mine", "reverse", "favorite", "hd"].includes(k)).map(([k, l]) => `<option value="${k}" ${k === (cur || "number") ? "selected" : ""}>${esc(l)}</option>`).join("");
-  const rows = S.devices.map(d => { const id = d.DeviceID, mode = ex.has(id) ? "exclude" : dyn[id] || (opts.suggest && looksLikeEvents(id)) ? "dynamic" : "include";
+  const rows = S.devices.map(d => { const id = d.DeviceID, why = !ex.has(id) && !dyn[id] && opts.suggest ? looksLikeEvents(id) : "";
+    const mode = ex.has(id) ? "exclude" : dyn[id] || why ? "dynamic" : "include";
     return `<div class="srcrow" data-dev="${esc(id)}" data-q="${esc((d.FriendlyName || "") + " " + id).toLowerCase()}">
       <div class="who"><b><i style="display:inline-block;width:9px;height:9px;border-radius:50%;background:${srcColor(id)};margin-right:6px"></i>${esc(d.FriendlyName || id)}</b><span class="sub">${esc(id)} · ${count(id)} channels · priority #${(S.priority.get(id) ?? 0) + 1} · label <input type="text" class="slabel" value="${esc(srcLabel(id))}" title="Short name shown on each channel"></span></div>
       <select class="mode"><option value="include" ${mode === "include" ? "selected" : ""}>Include</option><option value="dynamic" ${mode === "dynamic" ? "selected" : ""}>Include as dynamic</option><option value="exclude" ${mode === "exclude" ? "selected" : ""}>Exclude</option></select>
-      <div class="dynopts" style="${mode === "dynamic" ? "" : "display:none"}">
+      <div class="dynopts" style="${mode === "dynamic" ? "" : "display:none"}">${why ? `<span class="k" style="flex-basis:100%">Suggested because ${esc(why)}. Change it if that's wrong.</span>` : ""}
         into <select class="dgroup">${groupOpts(dyn[id]?.group)}</select>
         <input type="text" class="dname" value="${esc(shortGroupName(d.FriendlyName || id))}" placeholder="Group name" title="Name of the new group" style="${dyn[id]?.group ? "display:none" : ""}">
         sorted by <select class="dsort">${sortOpts(dyn[id]?.sort)}</select>
@@ -2025,7 +2032,7 @@ function firstRunSetup() {
         if (W.dest === "old") pick(W.old);
         else if (W.created && W.created.name === W.name) pick(W.created.slug);
         else { await createCollection(W.name); W.created = { name: W.name, slug: S.coll?.slug }; }
-      } catch (e) { toast(e.why || e.message, "err"); }
+      } catch (e) { toast(e.why || e.message, "err", 8000); return setTimeout(step2, 50); } // e.g. that name is taken: ask again
       setTimeout(step3, 400);
     });
     wireBack(step1);

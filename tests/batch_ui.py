@@ -111,4 +111,8 @@ with sync_playwright() as p:
     ok(pg.evaluate("S.layout.unsortedFirst === true && S.layout.includeUnsorted !== false"), "Settings can put Unsorted first")
     ok(bool(plan) and "unsorted" in str(plan[0]).lower(), f"…and it's first in what gets saved ({plan[:2]})")
     pg.click("#moreBtn"); ok("About Channels Lineup" in pg.inner_text("#menu"), "About is in the ••• menu"); pg.keyboard.press("Escape")
+    # a new collection can't take an existing collection's name
+    name = pg.evaluate("collName(S.collections[0])")
+    pg.select_option("#collSel", "__new"); pg.fill("#modal input[type=text]", name.upper()); pg.click("#modal [data-ok]"); pg.wait_for_timeout(500)
+    ok("already a collection called" in pg.inner_text("#toast"), f"a new collection can't reuse the name “{name}”")
     print("errors:", errs); b.close()
