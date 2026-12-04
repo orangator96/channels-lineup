@@ -787,6 +787,9 @@ function guideAgree(a, b) {
   const at = new Map(y.map(([t, title]) => [Math.round(t / 300), title]));
   return x.some(([t, title]) => [-1, 0, 1].some(d => at.get(Math.round(t / 300) + d) === title));
 }
+// A channel's Gracenote station ID, if it has a real one. Some sources (Pluto, Samsung TV Plus…) put their own
+// channel ID in that field ("pluto.5f21…"): that says nothing about which station it is, so it isn't one.
+const gnId = c => { const v = truthy(c.raw && c.raw.Station) ? jstr(c.raw.Station) : ""; return /^\d+$/.test(v) ? v : ""; };
 function analyzeDups(ch, prio, L, stackFound = null) {
   L = L || {};
   const chs = ch instanceof Map ? [...ch.values()] : Object.values(ch);
@@ -802,14 +805,14 @@ function analyzeDups(ch, prio, L, stackFound = null) {
   }
   for (const lst of groups.values()) {
     if (new Set(lst.map(c => c.deviceId)).size < 2) continue;
-    if (mode === "number" && new Set(lst.filter(c => truthy(c.raw.Station)).map(c => c.raw.Station)).size > 1) continue; // same number, different stations
+    if (mode === "number" && new Set(lst.map(gnId).filter(Boolean)).size > 1) continue; // same number, different stations
     sortBy(lst, bk);
     for (const c of lst) { stackN[c.uid] = lst.length; if (c !== lst[0]) stackOf[c.uid] = lst[0].uid; }
   }
   const notDup = new Set(L.notDup || []);
   live = live.filter(c => !notDup.has(c.uid) && !(c.uid in stackOf));
   const parent = new Map(live.map(c => [c.uid, c.uid]));
-  const stations = new Map(live.map(c => [c.uid, truthy(c.raw.Station) ? new Set([jstr(c.raw.Station)]) : new Set()]));
+  const stations = new Map(live.map(c => [c.uid, gnId(c) ? new Set([gnId(c)]) : new Set()]));
   const find = u => { while (parent.get(u) !== u) { parent.set(u, parent.get(parent.get(u))); u = parent.get(u); } return u; };
   const union = (a, b) => {
     const ra = find(a), rb = find(b);
@@ -822,7 +825,7 @@ function analyzeDups(ch, prio, L, stackFound = null) {
   };
   const keys = c => {
     const out = [];
-    if (truthy(c.raw.Station)) out.push("st:" + jstr(c.raw.Station));
+    if (gnId(c)) out.push("st:" + gnId(c));
     if (c.tvgId) out.push("tv:" + c.tvgId.toLowerCase());
     if (normName(c.name)) out.push("nm:" + normName(c.name));
     return out;
@@ -835,7 +838,7 @@ function analyzeDups(ch, prio, L, stackFound = null) {
       const prev = byKey.get(k);
       // no station ID, and the name matches several different stations: ambiguous, don't guess
       const distinct = new Set(prev.map(o => [...stations.get(find(o))].sort().join(","))); distinct.delete("");
-      if (prefix !== "st:" && !truthy(c.raw.Station) && distinct.size > 1) { prev.push(c.uid); continue; }
+      if (prefix !== "st:" && !gnId(c) && distinct.size > 1) { prev.push(c.uid); continue; }
       for (const o of prev) {
         // a name alone isn't enough when the guide says otherwise: same name, different programmes = different channels
         if (prefix === "nm:" && guideAgree(c, byUid.get(o)) === false) continue;
@@ -1529,6 +1532,6 @@ return {
   jstr, numVal, nat, pyRound, pyDumps, sha1, seedHash, sortBy, newId, isHdhr, isM3u, normName, firstGroup, collName, quote,
   termFrag, compileTerms, badTerm, patternTerms, condText, COND_FIELDS, Rules, seedLayoutRules, defaultRulesFor,
   parseM3u, m3uForDevice, profilesFromXmltv, profilesFromJson, guideProfiles, guideSummary, guideCache,
-  Snapshot, analyzeDups, guideAgree, betterKey, stationTable, CALL_SIGN, newLayout, Lineup, summarize, runUpdate, parseEvery, layoutOp, setIdGen,
+  Snapshot, analyzeDups, guideAgree, gnId, betterKey, stationTable, CALL_SIGN, newLayout, Lineup, summarize, runUpdate, parseEvery, layoutOp, setIdGen,
 };
 });

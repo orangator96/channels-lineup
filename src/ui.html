@@ -335,12 +335,14 @@ body.nochrome #moreBtn{display:none}
   <span id="selCount"></span>
   <span class="k">Move to</span><select id="moveTo"></select>
   <button class="primary" id="moveBtn">Move</button>
-  <span class="vsep"></span>
   <button id="autoSel" title="File the selected channels into their best-matching groups"><i data-ic="wand"></i><span class="lbl">Auto-file</span></button>
+  <button id="excludeSel" title="Move the selected channels to Excluded: kept here, never saved to the DVR"><i data-ic="x"></i>Exclude</button>
+  <span class="vsep"></span>
   <button class="icon" id="toTop" title="Move to the top of their group"><i data-ic="top"></i></button>
   <button class="icon" id="toBottom" title="Move to the bottom of their group"><i data-ic="bottom"></i></button>
+  <span class="vsep" id="statusSep"></span>
   <button id="reviewSel" style="display:none" title="Mark the selected channels as reviewed"><i data-ic="check"></i>Reviewed</button>
-  <button id="forgetSel" style="display:none"><i data-ic="trash"></i>Remove missing</button>
+  <button id="forgetSel" style="display:none" title="Remove the selected missing channels: they stop being saved"><i data-ic="trash"></i>Remove missing</button>
   <span class="vsep"></span>
   <button class="ghost icon" id="clearSel" title="Clear the selection (Esc)"><i data-ic="x"></i></button>
 </div>
@@ -545,14 +547,14 @@ function notADuplicate(uid) {
 // Why does the sorter think these are the same channel? Evidence, strongest first.
 function dupEvidence(list) {
   const ev = [];
-  const st = new Map(); for (const c of list) if (c.raw?.Station) { const k = String(c.raw.Station); st.set(k, [...(st.get(k) || []), c]); }
+  const st = new Map(); for (const c of list) if (Engine.gnId(c)) { const k = Engine.gnId(c); st.set(k, [...(st.get(k) || []), c]); }
   for (const [k, cs] of st) if (cs.length > 1) ev.push({ strength: "strong", text: `Same Gracenote station ID ${k}: ${cs.map(c => c.source).join(", ")}. Gracenote assigns one ID per station, so this is very reliable.` });
   const tv = new Map(); for (const c of list) if (c.tvgId) { const k = c.tvgId.toLowerCase(); tv.set(k, [...(tv.get(k) || []), c]); }
   for (const [k, cs] of tv) if (cs.length > 1) ev.push({ strength: "good", text: `Same guide ID (tvg-id “${k}”): ${cs.map(c => c.source).join(", ")}.` });
-  const noId = list.filter(c => !c.raw?.Station);
+  const noId = list.filter(c => !Engine.gnId(c));
   if (noId.length) {
     const nm = new Map(); for (const c of list) { const k = c.normName; nm.set(k, [...(nm.get(k) || []), c]); }
-    for (const [k, cs] of nm) if (cs.length > 1 && cs.some(c => !c.raw?.Station))
+    for (const [k, cs] of nm) if (cs.length > 1 && cs.some(c => !Engine.gnId(c)))
       ev.push({ strength: "weak", text: `Same name (“${cs.map(c => c.name).join("” / “")}”, compared ignoring HD, East/West and punctuation). ${noId.map(c => c.source).join(", ")} ${noId.length === 1 ? "has" : "have"} no Gracenote ID to confirm it.` });
   }
   // name-only matches confirmed by the guide: the same programmes at the same times
@@ -1049,7 +1051,7 @@ function cardHTML(c) {
     ${row("DVR categories", esc((c.categories || []).filter(Boolean).join(", ")))}
     ${row("M3U group", esc(c.m3uGroup))}${row("Genres", esc(c.m3uGenres))}
     ${c.guide ? row("Guide (24h)", esc(c.guideSummary || "") + (c.guideType ? ` → ${esc(c.guideType.type)}` : "")) : ""}
-    ${row("Gracenote ID", esc(c.raw?.Station))}${row("Affiliate", esc(affiliateOf(c)))}
+    ${Engine.gnId(c) ? row("Gracenote ID", esc(Engine.gnId(c))) : row("Source's channel ID", esc(c.raw?.Station))}${row("Affiliate", esc(affiliateOf(c)))}
 
     ${c.stackN ? (() => { const rep0 = c.stackOf ? S.channels.get(c.stackOf) : c, all = [rep0, ...[...S.channels.values()].filter(x => x.stackOf === rep0.uid)];
       return `<div style="margin-top:4px"><span class="k">Stacked: Channels shows these ${all.length} copies as one guide entry (by ${stackMode() === "guide" ? "guide data" : "channel number"}):</span>`
@@ -1078,7 +1080,8 @@ $("#board").addEventListener("mousemove", e => {
   } else if ($("#hovercard").style.display === "block") placeCard(e.clientX, e.clientY);
 });
 for (const ev of ["mouseleave", "mousedown", "dragstart", "wheel"]) $("#board").addEventListener(ev, hideCard);
-$("#board").addEventListener("scroll", hideCard, true); // list scrolls don't bubble
+$("#board").addEventListener("scroll", () => { hideCard(); placeSelbar(); }, true); // list scrolls don't bubble
+addEventListener("resize", placeSelbar);
 function colHTML(gid, name, color, special, sub) {
   const all = S.layout.members[gid] || [];
   const vis = all.map(u => S.channels.get(u)).filter(visible);
@@ -1115,13 +1118,27 @@ function render() {
   b.innerHTML = h; b.scrollLeft = bx;
   for (const [gid, st] of scroll) { const l = b.querySelector(`.list[data-gid="${gid}"]`); if (l) l.scrollTop = st; }
   renderFilters();
-  renderSelbar();
+  renderSelbar(); requestAnimationFrame(placeSelbar);
   $("#moveTo").innerHTML = [...S.layout.groups.map(g => [g.id, g.name]), [UNSORTED, "Unsorted"], [EXCLUDED, "Excluded"]].map(([id, nm]) => `<option value="${id}">${esc(nm)}</option>`).join("");
   updateSaveBtn();
   if ($("#drawer").classList.contains("show")) renderPreview();
 }
 // The selection bar, on its own: a click that only changes the selection updates this and the rows' highlight
 // (renderSelection), not the whole board, which on a big lineup is thousands of rows
+// The selection bar sits next to what you selected: just below the lowest selected row in the column you clicked
+// in (above it if there's no room), lined up with that column; at the bottom centre if that row isn't on screen
+function placeSelbar() {
+  const bar = $("#selbar"); if (!S.selected.size) return;
+  const row = S.lastClicked && document.querySelector(`#board .ch[data-uid="${CSS.escape(S.lastClicked)}"]`);
+  const list = row?.closest(".list");
+  const rows = list ? [...list.querySelectorAll(".ch.sel")] : [];
+  const r0 = rows.length ? rows[0].getBoundingClientRect() : null, r1 = rows.length ? rows.at(-1).getBoundingClientRect() : null;
+  const lr = list?.getBoundingClientRect();
+  if (!r1 || !lr || r1.bottom < lr.top || r0.top > lr.bottom) { Object.assign(bar.style, { left: "50%", top: "", bottom: "20px", transform: "translateX(-50%)" }); return; }
+  const h = bar.offsetHeight, w = bar.offsetWidth;
+  let top = r1.bottom + 6; if (top + h > innerHeight - 8) top = r0.top - h - 6;
+  Object.assign(bar.style, { transform: "none", bottom: "auto", top: Math.max(8, top) + "px", left: Math.max(8, Math.min(lr.left, innerWidth - w - 8)) + "px" });
+}
 function renderSelbar() {
   const n = S.selected.size;
   $("#selbar").classList.toggle("show", n > 0);
@@ -1130,10 +1147,13 @@ function renderSelbar() {
   if (n) { const pv = autoFilePreview([...S.selected]); $("#autoSel .lbl").textContent = n === 1 && pv ? `Auto-file ${pv}` : "Auto-file"; $("#autoSel").title = pv ? `Auto-file: ${pv}` : "File the selected channels into their best-matching groups"; }
 
   $("#reviewSel").style.display = [...S.selected].some(u => needsReview(S.channels.get(u))) ? "" : "none";
+  $("#excludeSel").style.display = [...S.selected].every(u => groupOf(u) === EXCLUDED) ? "none" : "";
+  $("#statusSep").style.display = $("#reviewSel").style.display === "none" && $("#forgetSel").style.display === "none" ? "none" : "";
 }
 function renderSelection() {
   for (const el of document.querySelectorAll("#board .ch")) el.classList.toggle("sel", S.selected.has(el.dataset.uid));
   renderSelbar();
+  placeSelbar();
 }
 const SRC_COLORS = ["#4f8cff","#3ecf8e","#f5a524","#b67cff","#2fc6d6","#ff7ab6","#a3d35a","#ff9156","#8f9bb3","#e3c65b","#5ad1a3","#ef5b5b"];
 const srcLabel = id => S.layout?.srcLabels?.[id] || autoSrcLabel(id);
@@ -1901,6 +1921,7 @@ $("#m3uIn").addEventListener("change", async e => {
   } catch (err) { toast("M3U import failed: " + err.message, "err"); }
   e.target.value = "";
 });
+$("#excludeSel").addEventListener("click", () => { const n = S.selected.size; moveUids([...S.selected], EXCLUDED); S.selected.clear(); touch(); toast(`Excluded ${n} channel${n === 1 ? "" : "s"}. They're in the Excluded column and won't be saved.`, "ok"); });
 $("#moveBtn").addEventListener("click", () => { moveUids([...S.selected], $("#moveTo").value); S.selected.clear(); touch(); });
 $("#clearSel").addEventListener("click", clearSel);
 function afterSort() { touch(); }

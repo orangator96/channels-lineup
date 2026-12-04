@@ -89,3 +89,12 @@ test("a name-only duplicate needs the guides to agree", () => {
   assert.equal(sets([ch("a", "A", "Bob Ross", same), ch("b", "B", "Bob Ross", other)]), 0, "different programmes: not duplicates");
   assert.equal(sets([ch("a", "A", "Bob Ross", same), ch("b", "B", "Bob Ross", null)]), 1, "no guide for one: still a (weak) match");
 });
+
+test("a source's own channel ID in the station field isn't a Gracenote ID", () => {
+  const ch = (uid, dev, station) => ({ uid, deviceId: dev, name: "FOX Weather", number: uid, raw: { Station: station }, hdhr: false, hd: true, missing: false, guide: null });
+  const sets = chs => E.analyzeDups(new Map(chs.map(c => [c.uid, c])), [], {}).sets.length;
+  assert.equal(E.gnId({ raw: { Station: "pluto.5f21ea08" } }), "");
+  assert.equal(E.gnId({ raw: { Station: "121307" } }), "121307");
+  assert.equal(sets([ch("a", "A", "121307"), ch("b", "B", "pluto.5f21ea08")]), 1, "Pluto's ID doesn't block a name match");
+  assert.equal(sets([ch("a", "A", "121307"), ch("b", "B", "999")]), 0, "two real, different station IDs still never merge");
+});
