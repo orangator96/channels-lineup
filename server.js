@@ -144,7 +144,8 @@ async function diagnostics() {
     out.push(`Guide data: ${snap.guideLoaded ? "loaded, " + g.withListings + " channels with listings" : "not loaded yet"}${(g.notes || []).length ? " · notes: " + g.notes.join("; ").slice(0, 300) : ""}`);
     if (snap.m3uMisses.length) out.push(`Playlists that couldn't be read: ${snap.m3uMisses.length}`);
     if (S.imgError) out.push(`Logo problem: ${S.imgError.slice(0, 200)}`);
-    if (events.seen.size) out.push(`DVR events seen: ${[...events.seen].slice(0, 30).join(", ")}`);
+    if (eventStats().size) out.push("DVR events (kind: arrived · updates started · updates that found a change):\n"
+      + [...eventStats()].sort((a, b) => b[1].n - a[1].n).slice(0, 40).map(([k, e]) => `  ${k}: ${e.n} · ${e.updates} · ${e.changed}`).join("\n"));
   } catch (e) { out.push(S.dvr ? `(couldn't read the DVR: ${why(e)})` : `(${e.message})`); }
   const sch = scheduleStatus();
   out.push(`Automatic updates: ${sch.every ? `every ${sch.every} min` : "off"} (${sch.everyFrom})`);
@@ -180,7 +181,7 @@ function scheduleStatus() {
 async function runUpdate(trigger) {
   if (!S.dvr) return { status: "skipped", summary: "No Channels DVR set yet.", trigger };
   if (S.running) return null;
-  if (trigger === "manual" && events.timer) { clearTimeout(events.timer); events.timer = null; events.at = 0; }
+  if (trigger === "manual" && events.timer) { clearTimeout(events.timer); events.timer = null; events.at = 0; events.pending.clear(); }
   S.running = { trigger, started: Date.now() / 1000 };
   const t0 = Date.now() / 1000, gen = resetGen;
   let rec;
@@ -206,14 +207,31 @@ setInterval(() => { const n = nextAt(); if (n && S.dvr && Date.now() / 1000 >= n
 // Channels DVR sends events on /dvr/events/subscribe as they happen. Playback activity is ignored; anything else
 // (lineup, guide, source changes) brings an update forward, at most once every few minutes. Each kind of event is
 // logged the first time it's seen, so you can tell which ones your DVR sends.
-const events = { seen: new Set(), abort: null, timer: null, lastRun: 0, dvr: "" };
-const EVENT_DELAY = 90 * 1000, EVENT_MIN_GAP = 3 * 60 * 1000;
+const events = { seen: new Set(), abort: null, timer: null, lastRun: 0, dvr: "", pending: new Set(), stats: null };
+// Per kind of event: how many arrived, how many updates they brought on, and how many of those found a change.
+// Kept in the state file (eventStats), so a few days of it show which kinds matter on this DVR.
+function eventStats() {
+  if (!events.stats) events.stats = new Map(Object.entries(readState().eventStats || {}));
+  return events.stats;
+}
+function countEvent(kind, f) {
+  const st = eventStats(), e = st.get(kind) || { n: 0, updates: 0, changed: 0 };
+  f(e); st.set(kind, e);
+}
+async function saveEventStats() {
+  await locked(async () => { const st = readState(); st.eventStats = Object.fromEntries(eventStats()); writeState(st); });
+}
+const changedSomething = rec => !!rec && rec.status === "ok" &&
+  ["new", "removed", "gone", "saved"].some(k => (rec[k] || []).length);
+const EVENT_DELAY = (Number(process.env.EVENT_DELAY_S) || 90) * 1000, EVENT_MIN_GAP = 3 * 60 * 1000;
 function onDvrEvent(ev) {
   const type = String(ev.Type || ""), name = String(ev.Name || "");
   if (!type || type === "hello") return;
   const kind = type + (name && !/^\d|[-_]\d/.test(name) ? ":" + name : "");
   if (!events.seen.has(kind)) { events.seen.add(kind); log(`DVR event (first of its kind): ${kind}${ev.Value ? " · " + String(ev.Value).slice(0, 120) : ""}`); }
+  countEvent(kind, e => e.n++);
   if (/^activities\./.test(type)) return; // someone watching or recording
+  events.pending.add(kind);
   // the lineup changed (a source added, rescanned…): the cached guide may predate the new channels, so read it afresh
   E.guideCache.clear(); S.stations = null;
   // One update per burst of events, and not more often than EVENT_MIN_GAP: a change that comes sooner is queued
@@ -221,11 +239,17 @@ function onDvrEvent(ev) {
   if (events.timer) return;
   const delay = Math.max(EVENT_DELAY, events.lastRun + EVENT_MIN_GAP - Date.now());
   events.at = Date.now() + delay;
-  events.timer = setTimeout(() => { events.timer = null; events.at = 0; events.lastRun = Date.now(); runUpdate("dvr change"); }, delay);
+  events.timer = setTimeout(async () => {
+    events.timer = null; events.at = 0; events.lastRun = Date.now();
+    const kinds = [...events.pending]; events.pending.clear();
+    const rec = await runUpdate("dvr change"), changed = changedSomething(rec);
+    if (rec) for (const k of kinds) countEvent(k, e => { e.updates++; if (changed) e.changed++; });
+    await saveEventStats().catch(() => {});
+  }, delay);
   pageEvent({ type: "dvr", event: type, name, at: events.at });
 }
 async function subscribeEvents() {
-  clearTimeout(events.timer); events.timer = null; events.at = 0; // a change queued for the previous DVR (or before Start over) is moot
+  clearTimeout(events.timer); events.timer = null; events.at = 0; events.pending.clear(); // a change queued for the previous DVR (or before Start over) is moot
   if (events.abort) events.abort.abort();
   events.dvr = S.dvr;
   if (!S.dvr) return;

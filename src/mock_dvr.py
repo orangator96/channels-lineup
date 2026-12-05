@@ -93,6 +93,14 @@ class H(BaseHTTPRequestHandler):
     def do_GET(self):
         p=self.path
         if p=="/devices":return self.j(devices)
+        if p=="/dvr/events/subscribe" and _os.environ.get("MOCK_EVENTS"):  # a few events, then an open stream
+            import time as _t
+            self.send_response(200); self.send_header("Content-Type","text/event-stream"); self.end_headers()
+            for ev in [{"Type":"hello"},{"Type":"activities.set","Name":"6-stream-1"},{"Type":"channels.updated","Name":"M3U-Test"}]:
+                self.wfile.write(("data: "+json.dumps(ev)+"\n\n").encode()); self.wfile.flush()
+            try:
+                while True: _t.sleep(5); self.wfile.write(b": ping\n\n"); self.wfile.flush()
+            except Exception: return
         if p.startswith("/devices/") and p.endswith("/channels"):
             import os
             if os.path.exists("/tmp/fail_"+p.split("/")[2]): return self.j({"error":"boom"},500)

@@ -158,7 +158,9 @@ adopted). A collection changed in Channels since the last save is flagged ("Over
 about 90 s later (`EVENT_DELAY`, so a burst becomes one update), and never sooner than 3 min after the last one
 (`EVENT_MIN_GAP`); events are queued, never dropped, and a manual Update cancels the queued one. Open pages get a
 `dvr` event with the time it will run. As a safety net there's also a schedule (daily by default: `UPDATE_EVERY`,
-then the app's setting) and a check 2 minutes after start. Each event kind is logged the first time.
+then the app's setting) and a check 2 minutes after start. Each event kind is logged the first time, and counted
+(`eventStats` in the state file; shown in diagnostics): how many arrived, how many updates they started, and how
+many of those found a change. That's the evidence for narrowing which kinds trigger an update.
 
 An update reads a fresh snapshot (guide cache cleared), runs `open` and `fileNew`, then saves only collections that
 were saved from the app before, unchanged in Channels since, with different items, and only if `autoSave` isn't
