@@ -112,10 +112,16 @@ function buildInfo() {
   return (buildCache = { version: APP_VERSION, ref: null, commit: null, built: null, from: "files" });
 }
 
-// A snapshot for diagnostics (read at most once a minute)
+// A snapshot for diagnostics (read at most once a minute). Playlists and station details get 3 s: a slow playlist
+// server mustn't hold up a bug report (the read times say so instead).
 let diagSnap = { at: 0, snap: null };
 async function snapshot(maxAge = 60) {
-  if (!diagSnap.snap || Date.now() / 1000 - diagSnap.at > maxAge) diagSnap = { at: Date.now() / 1000, snap: await new E.Snapshot(io).load(readLayout()) };
+  if (!diagSnap.snap || Date.now() / 1000 - diagSnap.at > maxAge) {
+    const snap = await new E.Snapshot(io).load(readLayout(), { deferExtras: true });
+    snap.extras.catch(() => {});
+    diagSnap = { at: Date.now() / 1000, snap };
+  }
+  await Promise.race([diagSnap.snap.extras, new Promise(r => setTimeout(r, 3000))]);
   return diagSnap.snap;
 }
 // A summary for bug reports: versions, source types and counts, layout shape, recent updates, problems.
@@ -143,7 +149,9 @@ async function diagnostics() {
     const g = snap.guideInfo || {};
     out.push(`Guide data: ${snap.guideLoaded ? "loaded, " + g.withListings + " channels with listings" : "not loaded yet"}${(g.notes || []).length ? " · notes: " + g.notes.join("; ").slice(0, 300) : ""}`);
     if (snap.m3uMisses.length) out.push(`Playlists that couldn't be read: ${snap.m3uMisses.length}`);
-    if (S.imgError) out.push(`Logo problem: ${S.imgError.slice(0, 200)}`);
+    const t = snap.timing || {}, sec = ms => ms == null ? "still reading" : (ms / 1000).toFixed(1) + " s";
+    out.push(`Read times (this server): channels ${sec(t.channels)} · playlists ${sec(t.playlists)} · station details ${sec(t.stations)}`);
+    if (S.imgError) out.push(`Logo problem: ${(S.imgErrorPublic || "a logo server").slice(0, 200)}`);
     if (eventStats().size) out.push("DVR events (kind: arrived · updates started · updates that found a change):\n"
       + [...eventStats()].sort((a, b) => b[1].n - a[1].n).slice(0, 40).map(([k, e]) => `  ${k}: ${e.n} · ${e.updates} · ${e.changed}`).join("\n"));
   } catch (e) { out.push(S.dvr ? `(couldn't read the DVR: ${why(e)})` : `(${e.message})`); }
@@ -380,7 +388,7 @@ async function downloadLogo(url, meta = null) {
       if (u !== url) break;
       const msg = `${new URL(url).host}: ${why(e)}`;
       if (S.imgError !== msg) log(`Logo couldn't be fetched (${msg})`);
-      S.imgError = msg;
+      S.imgError = msg; S.imgErrorPublic = `a logo server${onDvrHost(url) ? " (on the DVR's machine)" : ""}: ${why(e)}`; // diagnostics leave out addresses
       const unreachable = ["ECONNREFUSED", "ENETUNREACH", "EHOSTUNREACH", "ENOTFOUND", "EAI_AGAIN"].includes(errCode(e)) || e?.name === "TimeoutError";
       if (unreachable) logoHostDown.set(hostOf(u), Date.now()); // the host itself isn't answering: don't retry it, or its other logos
       if (unreachable && onDvrHost(url)) tries = [onDvrHost(url)];
