@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased
+
+- Default rules tidied so each well-known network has one home: Bravo, Lifetime, E!, AMC, IFC, Sundance, MTV and
+  ID are Entertainment; Hallmark is Movies; Discovery Family is Kids & Family; Spanish-language networks (ESPN
+  Deportes, CNN en Español, TUDN…) are Spanish. Names with accents match without them. Rules you've edited keep
+  your version.
+
 ## 0.1.0 (2026-12-05, first release)
 
 - **A board for your lineup.** Every channel from every source sits in a column per group (Local Stations, News,

@@ -81,16 +81,16 @@ const TYPE_DEFAULT_NAMES = { Locals: "Local Stations" };
 // Channel-name rules, in priority order: first match wins (Entertainment last: it names networks).
 const TYPE_RULES = [
   ["News", String.raw`\b(news|cnn|hln|msnbc|cnbc|fox business|bloomberg|bbc|c-?span|newsmax|newsnation|weather|accuweather|abc news|cbs news|nbc news|sky news|al jazeera|euronews|france 24|dw|i24|cheddar|reuters|scripps news|livenow|court tv|nhk)(?![a-z])`],
-  ["Sports", String.raw`\b(espn|sec network|acc ?n|big ten|btn|fs1|fs2|fox sports|nfl|nba|mlb|nhl|golf|tennis|bein|cbs sports|nbc sports|sportsnet|stadium|wwe|ufc|olympic|racing|motor ?trend|speed|outdoor channel|sportsman|fubo sports|pac-?12|longhorn|marquee|yes network|nesn|msg|bally|sny|root sports|redzone|willow|dazn|pga|fight|boxing|horse|tvg|fanduel)(?![a-z])`],
-  ["Movies", String.raw`\b(hbo|cinemax|max|showtime|starz|encore|tcm|turner classic|amc|ifc|sundance|fxm|fx movie|movie|movies|cinema|mgm|epix|flix|hallmark movies|lifetime movie|lmn|retroplex|indieplex|sony movie|great american|reelz|film|grit)(?![a-z])`],
+  ["Sports", String.raw`\b(espn|sec network|acc ?n|big ten|btn|fs1|fs2|fox sports|nfl|nba|mlb|nhl|golf|tennis|bein|cbs sports|nbc sports|sportsnet|stadium|wwe|ufc|olympic|racing|motor ?trend|speed|sportsman|fubo sports|pac-?12|longhorn|marquee|yes network|nesn|msg|bally|sny|root sports|redzone|willow|dazn|pga|fight|boxing|horse|tvg|fanduel)(?![a-z])`],
+  ["Movies", String.raw`\b(hbo|cinemax|max|showtime|starz|encore|tcm|turner classic|fxm|fx movie|movie|movies|cinema|mgm|epix|flix|hallmark movies|lifetime movie|lmn|retroplex|indieplex|sony movie|great american|film|grit)(?![a-z])`],
   ["Kids & Family", String.raw`\b(disney|nick|nickelodeon|nicktoons|teennick|cartoon|boomerang|pbs kids|universal kids|babyfirst|baby|kids|discovery family|toons|sprout|ryan|pocket\.?watch|lego|sesame|pok[eé]mon|duck ?tv)(?![a-z])`],
-  ["Music", String.raw`\b(mtv|vh1|cmt|music|stingray|bet jams|revolt|axs|vevo|qello|qwest|radio|hits|country|jazz|classical|karaoke)(?![a-z])`],
-  ["Documentary & Learning", String.raw`\b(discovery|history|nat ?geo|national geographic|science|smithsonian|animal planet|military|ahc|american heroes|investigation|id\b|curiosity|magellan|pbs|create|world channel|nasa|love nature|wild|documentar)`],
-  ["Lifestyle", String.raw`\b(hgtv|food|cooking|travel|tlc|diy|magnolia|bravo|e!|lifetime|oxygen|own|we tv|wetv|hallmark|up tv|fyi|tastemade|bon app[eé]tit|home|garden|fashion|style|real ?estate|ion|qvc|hsn|shop)(?![a-z])`],
+  ["Music", String.raw`\b(music|stingray|bet jams|revolt|axs|vevo|qello|qwest|radio|hits|country|jazz|classical|karaoke)(?![a-z])`],
+  ["Documentary & Learning", String.raw`\b(discovery|history|nat ?geo|national geographic|science|smithsonian|animal planet|military|ahc|american heroes|curiosity|magellan|pbs|create|world channel|nasa|love nature|wild|documentar)`],
+  ["Lifestyle", String.raw`\b(hgtv|food|cooking|travel|tlc|diy|magnolia|up tv|fyi|tastemade|bon app[eé]tit|home|garden|fashion|style|real ?estate|qvc|hsn|shop)(?![a-z])`],
   ["Spanish", String.raw`\b(univision|telemundo|unimas|galavision|estrella|azteca|cnn en espa[ñn]ol|espn deportes|tudn|fox deportes|discovery en espa[ñn]ol|universo|canal|cine|novelas|latino|espa[ñn]ol|en vivo|pura|vix)(?![a-z])`],
   ["Religious", String.raw`\b(ewtn|tbn|daystar|church|gospel|god|faith|catholic|christian|bible|byu|inspiration|jewish|hillsong)(?![a-z])`],
   ["Classic TV", String.raw`\b(me ?tv|metv|antenna|cozi|decades|buzzr|catchy|retro|classic|tv land|heroes & icons|h&i|story television|rewind|start tv|movies!|charge|comet|laff|bounce|court tv mystery|ion mystery|dabl|gettv|circle)(?![a-z])`],
-  ["Entertainment", String.raw`\b(usa|tnt|tbs|fx|fxx|syfy|a&e|paramount|comedy|e!|freeform|bet|vice|trutv|cw|abc|cbs|nbc|fox|mynetwork|pop|ovation|bravo|logo|reelz|game show|gsn|nat|adult swim|tv one|cleo)(?![a-z])`],
+  ["Entertainment", String.raw`\b(usa|tnt|tbs|fx|fxx|syfy|a&e|paramount|comedy|e!|freeform|bet|vice|trutv|cw|abc|cbs|nbc|fox|mynetwork|pop|ovation|bravo|logo|reelz|game show|gsn|adult swim|tv one|cleo|mtv|vh1|cmt|lifetime|oxygen|we tv|wetv|own|investigation discovery|amc|ifc|sundance)(?![a-z])`],
 ];
 // Generic words that show up in M3U group-title / tvc-guide-genres values
 const GENRE_RULES = [
@@ -147,7 +147,7 @@ const RULE_KINDS = ["custom", "networks", "channel", "names", "playlist", "guide
 const GUIDE_HOURS = 72;
 // A channel's whole name, compared with the known-network rules: lower case, no HD/East/West, punctuation as spaces
 // ("TNT HD" → "tnt", "A&E" → "a e", "E!" → "e")
-const chanName = n => String(n || "").toLowerCase().replace(/\((east|west|pacific|hd)\)/g, " ").replace(/[^a-z0-9]+/g, " ")
+const chanName = n => String(n || "").normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase().replace(/\((east|west|pacific|hd)\)/g, " ").replace(/[^a-z0-9]+/g, " ")
   .replace(/\b(hd|hdtv|east|west|pacific)\b/g, " ").replace(/\s+/g, " ").trim();
 // Well-known networks by their whole name: what they are, whatever today's listings happen to hold (TNT and TBS
 // air plenty of films and games, but they're general entertainment)
@@ -159,16 +159,18 @@ const KNOWN_CHANNELS = [
   ["Movies", ["tcm", "turner classic movies", "fxm", "fx movie channel", "hallmark channel", "hallmark movies mysteries",
     "hallmark movies and mysteries", "hallmark family", "lmn", "lifetime movie network", "lifetime movies", "hbo", "cinemax", "showtime",
     "starz", "starz encore", "mgm", "the movie channel", "flix", "sony movies", "great american family"]],
-  ["Sports", ["espn", "espn2", "espnu", "espnews", "espn deportes", "sec network", "acc network", "big ten network", "btn", "fs1", "fs2",
+  ["Sports", ["espn", "espn2", "espnu", "espnews", "sec network", "acc network", "big ten network", "btn", "fs1", "fs2",
     "fox sports 1", "fox sports 2", "nfl network", "nba tv", "mlb network", "nhl network", "golf channel", "golf", "tennis channel",
     "cbs sports network", "cbssn", "nbc sports", "fox soccer plus", "bein sports"]],
   ["News", ["cnn", "hln", "msnbc", "ms now", "fox news", "fox news channel", "fox business", "fox business network", "cnbc", "newsmax",
     "newsnation", "bloomberg", "bloomberg tv", "cbs news", "abc news live", "nbc news now", "bbc news", "the weather channel", "weather channel", "c span", "cspan"]],
   ["Kids & Family", ["disney channel", "disney junior", "disney xd", "nickelodeon", "nick", "nick jr", "nicktoons", "teennick", "cartoon network",
-    "boomerang", "universal kids", "pbs kids", "baby first", "babyfirst"]],
+    "boomerang", "universal kids", "pbs kids", "baby first", "babyfirst", "discovery family"]],
   ["Documentary & Learning", ["discovery", "discovery channel", "history", "history channel", "nat geo", "natgeo", "national geographic", "nat geo wild", "natgeowild",
-    "smithsonian channel", "science", "science channel", "animal planet", "discovery family", "american heroes channel", "ahc"]],
+    "smithsonian channel", "science", "science channel", "animal planet", "american heroes channel", "ahc"]],
   ["Lifestyle", ["tlc", "hgtv", "food network", "travel channel", "cooking channel", "magnolia network", "diy", "destination america", "outdoor channel"]],
+  ["Spanish", ["espn deportes", "fox deportes", "tudn", "univision deportes", "galavision", "cnn en espanol", "discovery en espanol",
+    "history en espanol", "nat geo mundo", "cine latino", "cinelatino", "tv azteca", "azteca america", "estrella tv"]],
   ["Classic TV", ["tv land", "metv", "me tv", "cozi", "cozi tv", "antenna tv", "catchy comedy", "heroes icons", "h i"]],
 ];
 // Playlist group titles that say nothing about content (quality tags, catch-alls): never made into groups
