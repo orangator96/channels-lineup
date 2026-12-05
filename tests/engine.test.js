@@ -4,7 +4,7 @@
 const test = require("node:test");
 const assert = require("node:assert/strict");
 const E = require("../src/engine.js");
-const { parseDns, normaliseDvr } = require("../src/dvr_io.js");
+const { parseDns, normaliseDvr, sseParser } = require("../src/dvr_io.js");
 
 test("parseDns rejects malformed packets instead of looping", () => {
   const bad = [
@@ -219,4 +219,100 @@ test("rule conditions: ways of matching text, and not", () => {
   assert.equal(E.condMatches(espn, { field: "name", value: "esp" }), true, "old rules (no how) still mean contains");
   assert.equal(E.condText({ field: "name", how: "word", value: "Deportes", not: true }), "name doesn't have the word “Deportes”");
   assert.equal(E.condText({ field: "name", value: "4K" }), "name contains “4K”");
+});
+
+test("DVR event stream: odd and broken input", () => {
+  const all = (...chunks) => { const p = sseParser(200); return chunks.flatMap(c => p(c)); };
+  const ev = t => ({ Type: t });
+  assert.deepEqual(all('data: {"Type":"a"}\n\n'), [ev("a")]);
+  assert.deepEqual(all('data: {"Type":"a"}\r\n\r\n'), [ev("a")], "CRLF");
+  assert.deepEqual(all('data: {"Type":"a"}\r\r', 'data: {"Type":"b"}\r\r'), [ev("a")], "bare CR (a trailing \\r waits for the next chunk)");
+  assert.deepEqual(all('data: {"Type":"a"}\r\rdata: {"Type":"b"}\r\r', ': ping\n'), [ev("a"), ev("b")], "bare CR throughout");
+  assert.deepEqual(all('data: {"Type":"a"}\r', '\n\r\n'), [ev("a")], "CRLF split between chunks");
+  assert.deepEqual(all('da', 'ta: {"Ty', 'pe":"a"}\n', '\n'), [ev("a")], "split anywhere");
+  assert.deepEqual(all('data: {"Type":\ndata: "a"}\n\n'), [ev("a")], "one message over two data: lines");
+  assert.deepEqual(all('data: {"Type":"a"}\ndata: {"Type":"b"}\n'), [ev("a")], "one object per line, no blank lines: each taken as the next starts");
+  assert.deepEqual(all(': ping\n\nevent: x\nid: 3\nretry: 10\ndata: {"Type":"a"}\n\n'), [ev("a")], "comments and other fields skipped");
+  assert.deepEqual(all('data: not json\n\ndata: [1,2]\n\ndata: null\n\ndata: {broken\n\ndata: {"Type":"a"}\n\n'), [ev("a")], "non-objects dropped");
+  assert.deepEqual(all('data:{"Type":"a"}\n\n'), [ev("a")], "no space after the colon");
+  assert.deepEqual(all("x".repeat(500), '\ndata: {"Type":"a"}\n\n'), [ev("a")], "a huge line without an end is dropped, and the stream carries on");
+  assert.deepEqual(all('data: ' + '{"Type":"' + "y".repeat(300) + '"}\n\n', 'data: {"Type":"a"}\n\n'), [ev("a")], "an over-long message is dropped");
+  assert.deepEqual(all('data: {"Type":"café 📡"}\n\n'), [ev("café 📡")], "unicode");
+});
+
+test("odd channel IDs and names survive a full update", async () => {
+  const devs = [{ DeviceID: "M3U-Odd", FriendlyName: "Odd <b>Source</b>", Provider: "m3u" }, { DeviceID: "TVE-X", FriendlyName: "TVE" }];
+  const odd = [
+    { ID: "a|b|c", GuideNumber: "1", GuideName: "Pipe | In | Id" },
+    { ID: "with space/and slash", GuideNumber: "2", GuideName: "Slash/Space" },
+    { ID: "ünï©ødé-📺", GuideNumber: "3", GuideName: "Café Ñoño 📺" },
+    { ID: "x".repeat(500), GuideNumber: "4", GuideName: "L".repeat(300) },
+    { ID: 12345, GuideNumber: 5, GuideName: "Numeric ID" },
+    { ID: null, GuideNumber: "6", GuideName: "No ID" },
+    { ID: "", GuideNumber: "7", GuideName: "Empty ID" },
+    { ID: "dup", GuideNumber: "8", GuideName: "Dup One" },
+    { ID: "dup", GuideNumber: "9", GuideName: "Dup Two" },
+    { ID: "xss", GuideNumber: "10", GuideName: '<img src=x onerror="alert(1)">' },
+    { ID: "q", GuideNumber: "11", GuideName: `He said "hi" & 'bye' \\ ` },
+    { ID: "blank", GuideNumber: "12", GuideName: "" },
+    { ID: "num", GuideNumber: "13", GuideName: "123" },
+    { ID: "nul", GuideNumber: "14", GuideName: null, CallSign: null },
+    { ID: "ctl", GuideNumber: "15", GuideName: "Tab\there\nnewline\u0000nul" },
+    { ID: "__proto__", GuideNumber: "16", GuideName: "Proto" },
+    { ID: "constructor", GuideNumber: "17", GuideName: "toString" },
+  ];
+  const tve = [{ ID: "cnn", GuideNumber: "200", GuideName: "CNN" }];
+  const io = {
+    json: async p => p === "/devices" ? devs : p.startsWith("/devices/M3U-Odd/channels") ? odd : p.startsWith("/devices/TVE-X/channels") ? tve
+      : p.startsWith("/dvr/collections") ? [] : p === "/settings" ? {} : {},
+    text: async () => { throw new Error("no playlist"); },
+    send: async () => ({}), m3u: async () => ({ entries: [], origin: null, notes: [] }), stations: async () => ({}),
+    guide: async () => ({ profiles: [] }), log: () => {}, progress: () => {},
+  };
+  let L = { ...E.seedLayoutRules(E.newLayout()), known: [], members: { __unsorted: [], __excluded: [] } };
+  const hooks = { locked: f => f(), revNow: async () => L.rev || 0, commit: async x => { L = x; } };
+  await E.runUpdate(io, L, hooks);
+  await E.runUpdate(io, L, hooks); // again: nothing moves, nothing doubles
+  const placed = Object.values(L.members).flat();
+  const uids = new Set(placed);
+  assert.equal(placed.length, uids.size, "no channel is listed twice");
+  for (const c of odd) {
+    const id = c.ID !== null && c.ID !== undefined ? c.ID : c.GuideNumber;
+    assert.ok(uids.has(`M3U-Odd|${id}`), `placed: ${String(id).slice(0, 30)}`);
+  }
+  assert.ok(uids.has("TVE-X|cnn"));
+  assert.ok(Object.getPrototypeOf(L.members) === Object.prototype, "a channel named __proto__ doesn't change the layout object");
+});
+
+test("odd playlists parse without losing channels", () => {
+  const m3u = [
+    "﻿#EXTM3U",
+    '#EXTINF:-1 tvg-id="a" tvg-name="Comma, In Name" group-title="News",Comma, In Name',
+    "http://x/1",
+    '#extinf:-1 tvg-id="b",lower case tag',
+    "http://x/2",
+    '#EXTINF:-1 tvg-id="c" tvg-name="Only Tvg Name"',
+    "http://x/3",
+    "#EXTINF:-1 tvg-id='single' group-title='Sports',Single Quotes",
+    "http://x/4",
+    '#EXTINF:-1 tvg-id="d" group-title="",',
+    "http://x/5",
+    '#EXTINF:-1 tvg-id="e" tvc-guide-genres="Sports;News" tvg-chno="5.1",Name "with" quotes',
+    "http://x/6",
+    "#EXTINF:-1,",
+    "http://x/7",
+  ].join("\r\n");
+  const out = E.parseM3u(m3u);
+  assert.equal(out.length, 7);
+  assert.equal(out[0].name, "Comma, In Name");
+  assert.equal(out[0].group, "News");
+  assert.equal(out[1].id, "b");
+  assert.equal(out[2].name, "Only Tvg Name");
+  assert.equal(out[3].id, "single", "single-quoted attributes");
+  assert.equal(out[3].group, "Sports");
+  assert.equal(out[4].name, "");
+  assert.equal(out[5].number, "5.1");
+  assert.equal(out[5].name, 'Name "with" quotes');
+  assert.doesNotThrow(() => E.parseM3u(null));
+  assert.doesNotThrow(() => E.parseM3u("#EXTINF:" + "-1 a=\"".repeat(5000)));
 });

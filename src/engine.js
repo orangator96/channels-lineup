@@ -512,7 +512,8 @@ function defaultRulesFor(gid, L) {
 }
 
 // ---------------------------------------------------------------- Playlists (M3U)
-const ATTR_RE = /([A-Za-z0-9_-]+)="([^"]*)"/g;
+// key="value", or key='value' as some playlist generators write it
+const ATTR_RE = /([A-Za-z0-9_-]+)=(?:"([^"]*)"|'([^']*)')/g;
 // Every #EXTINF entry: {name, id, tvgId, number, tvgName, station, description, group, genres}
 function parseM3u(text) {
   const out = [];
@@ -520,7 +521,7 @@ function parseM3u(text) {
     line = line.trim();
     if (!line.toUpperCase().startsWith("#EXTINF")) continue;
     const attrs = {};
-    for (const m of line.matchAll(ATTR_RE)) attrs[m[1].toLowerCase()] = m[2];
+    for (const m of line.matchAll(ATTR_RE)) attrs[m[1].toLowerCase()] = m[2] ?? m[3];
     const rest = line.replace(ATTR_RE, "");
     const name = rest.includes(",") ? rest.slice(rest.indexOf(",") + 1).trim() : "";
     out.push({
@@ -1081,7 +1082,7 @@ class Lineup {
     L.droppedKeys = dropped.filter(k => !liveKeys.has(k)).slice(-1000);
     this.enforceDynamic();
     for (const u of this.justArrived) if (!L.pendingNew.includes(u)) L.pendingNew.push(u);
-    this.removedNames = this.removed.map(u => (info[u] || {}).name || (L.knownNames || {})[u] || u.split("|").pop());
+    this.removedNames = this.removed.map(u => (info[u] || {}).name || (L.knownNames || {})[u] || u.slice(u.indexOf("|") + 1));
     this.removed.forEach((u, i) => this.log.removed.push({ uid: u, name: this.removedNames[i], source: (info[u] || {}).source ?? "" }));
     if (this.log.back) for (const u of known) { // missing before, on the DVR again (a source re-enabled…)
       const c = this.ch.get(u);

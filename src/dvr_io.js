@@ -130,4 +130,41 @@ function parseDns(b) {
   return out;
 }
 
-module.exports = { DvrNotSetUp, bareAddr, normaliseDvr, why, errCode, request, dvrIo, reachDetail, parseDns };
+// Reads a server-sent event stream (the DVR's /dvr/events/subscribe): feed it text as it arrives, get back the
+// JSON objects in it. Lines end with \n, \r\n or \r; a message's data: lines are joined and ends at a blank line;
+// comments (": ping") and other fields are skipped. A message that isn't a JSON object is dropped, and so is one
+// that grows past maxBytes without ending, so a broken stream can't use up memory.
+function sseParser(maxBytes = 1 << 20) {
+  let buf = "", data = [], size = 0;
+  const flush = out => {
+    if (data.length) {
+      const text = data.join("\n").trim();
+      if (text.startsWith("{")) { try { const v = JSON.parse(text); if (v && typeof v === "object" && !Array.isArray(v)) out.push(v); } catch { /* not JSON */ } }
+    }
+    data = []; size = 0;
+  };
+  return chunk => {
+    const out = [];
+    buf += chunk;
+    let m;
+    while ((m = /\r\n|\r|\n/.exec(buf))) {
+      // a lone \r at the very end may be the first half of \r\n: wait for the next chunk
+      if (m[0] === "\r" && m.index === buf.length - 1) break;
+      const line = buf.slice(0, m.index); buf = buf.slice(m.index + m[0].length);
+      if (line === "") { flush(out); continue; }
+      if (line.startsWith(":")) continue;
+      const colon = line.indexOf(":"), field = colon < 0 ? line : line.slice(0, colon);
+      let value = colon < 0 ? "" : line.slice(colon + 1);
+      if (value.startsWith(" ")) value = value.slice(1);
+      if (field !== "data") continue;
+      // A DVR that sends one JSON object per data: line without blank lines between: take each as it comes
+      if (data.length && value.trim().startsWith("{") && data.join("\n").trim().endsWith("}")) flush(out);
+      data.push(value); size += value.length;
+      if (size > maxBytes) { data = []; size = 0; }
+    }
+    if (buf.length > maxBytes) buf = "";
+    return out;
+  };
+}
+
+module.exports = { DvrNotSetUp, bareAddr, normaliseDvr, why, errCode, request, dvrIo, reachDetail, parseDns, sseParser };

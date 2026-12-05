@@ -9,7 +9,7 @@
 const http = require("node:http"), fs = require("node:fs"), fsp = require("node:fs/promises"), path = require("node:path");
 const os = require("node:os"), dgram = require("node:dgram"), dns = require("node:dns").promises, { execFileSync, spawn } = require("node:child_process");
 const E = require("./src/engine.js");
-const { DvrNotSetUp, bareAddr, normaliseDvr, why, errCode, request, dvrIo, reachDetail, parseDns } = require("./src/dvr_io.js");
+const { DvrNotSetUp, bareAddr, normaliseDvr, why, errCode, request, dvrIo, reachDetail, parseDns, sseParser } = require("./src/dvr_io.js");
 
 const HERE = __dirname;
 const APP_VERSION = require("./package.json").version;
@@ -222,8 +222,11 @@ function eventStats() {
   if (!events.stats) events.stats = new Map(Object.entries(readState().eventStats || {}));
   return events.stats;
 }
+const EVENT_KINDS_MAX = 200; // kinds kept in the stats; a DVR naming events after ever-new things can't grow it forever
 function countEvent(kind, f) {
-  const st = eventStats(), e = st.get(kind) || { n: 0, updates: 0, changed: 0 };
+  const st = eventStats();
+  if (!st.has(kind) && st.size >= EVENT_KINDS_MAX) kind = "(other)";
+  const e = st.get(kind) || { n: 0, updates: 0, changed: 0 };
   f(e); st.set(kind, e);
 }
 async function saveEventStats() {
@@ -233,10 +236,12 @@ const changedSomething = rec => !!rec && rec.status === "ok" &&
   ["new", "removed", "back", "gone", "saved"].some(k => (rec[k] || []).length);
 const EVENT_DELAY = (Number(process.env.EVENT_DELAY_S) || 90) * 1000, EVENT_MIN_GAP = 3 * 60 * 1000;
 function onDvrEvent(ev) {
-  const type = String(ev.Type || ""), name = String(ev.Name || "");
+  // Whatever the DVR sends, keep it to one short line (it goes into the log and the stats)
+  const clean = v => String(v ?? "").replace(/[\x00-\x1f\x7f]+/g, " ").trim().slice(0, 100);
+  const type = clean(ev.Type), name = clean(ev.Name);
   if (!type || type === "hello") return;
   const kind = type + (name && !/^\d|[-_]\d/.test(name) ? ":" + name : "");
-  if (!events.seen.has(kind)) { events.seen.add(kind); log(`DVR event (first of its kind): ${kind}${ev.Value ? " · " + String(ev.Value).slice(0, 120) : ""}`); }
+  if (!events.seen.has(kind) && events.seen.size < EVENT_KINDS_MAX) { events.seen.add(kind); log(`DVR event (first of its kind): ${kind}${ev.Value ? " · " + clean(ev.Value) : ""}`); }
   countEvent(kind, e => e.n++);
   // Kinds that never change the lineup, from watching a DVR's events (counted above, so this list can be checked):
   // activities (watching, recording), jobs (recording and guide jobs: dozens a minute while busy), programs and
@@ -270,15 +275,10 @@ async function subscribeEvents() {
       const r = await fetch(S.dvr + "/dvr/events/subscribe", { headers: { Accept: "text/event-stream" }, signal: ctl.signal });
       if (!r.ok || !r.body) throw new Error(`HTTP ${r.status}`);
       wait = 5;
-      let buf = "";
-      const dec = new TextDecoder();
+      const dec = new TextDecoder(), parse = sseParser();
       for await (const chunk of r.body) {
-        buf += dec.decode(chunk, { stream: true });
-        let i;
-        while ((i = buf.indexOf("\n")) >= 0) {
-          const line = buf.slice(0, i).trim(); buf = buf.slice(i + 1);
-          const json = line.startsWith("data:") ? line.slice(5).trim() : line;
-          if (json.startsWith("{")) { try { onDvrEvent(JSON.parse(json)); } catch { /* not an event */ } }
+        for (const ev of parse(dec.decode(chunk, { stream: true }))) {
+          try { onDvrEvent(ev); } catch (e) { log(`DVR event not handled: ${why(e)}`); }
         }
       }
     } catch (e) { if (ctl.signal.aborted) return; }

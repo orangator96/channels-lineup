@@ -17,7 +17,11 @@ run() {  # run <test file> [env for the mock DVR]
   else results+=("ok   $1"); fi
 }
 for t in tests/ui/*.py; do case "$t" in *t10.py) run "$t" "MANY=1";; *) run "$t";; esac; done
-for t in tests/e2e.py tests/rules_ui.py tests/help_ui.py tests/versions_ui.py tests/batch_ui.py tests/rename_ui.py tests/missing_coll_ui.py; do run "$t"; done
+for t in tests/e2e.py tests/rules_ui.py tests/help_ui.py tests/versions_ui.py tests/batch_ui.py tests/rename_ui.py tests/missing_coll_ui.py tests/edge_ui.py; do run "$t"; done
+# a messy DVR event stream (garbage, split and multi-line messages, bare CRs, control characters): every real event is read
+start "MOCK_EVENTS=odd"; sleep 10
+n=$(grep -ac "DVR event (first of its kind): \(devices.updated:M3U-Split\|bare.cr:M3U-CR\|multi.line\|unicod\|channels.updated:M3U-Test\)" /tmp/s.log)
+if [ "$n" = 5 ] && curl -sf -o /dev/null http://localhost:18090/; then results+=("ok   odd DVR event stream"); else fail=$((fail+1)); results+=("FAIL odd DVR event stream ($n of 5 events read)"); grep -a "DVR event" /tmp/s.log | tail -8; fi
 # dvr_ui starts the app pointed at nothing, then connects it from the page
 start; stop_app; app "" 127.0.0.1:9
 out=$(timeout 300 python3 tests/dvr_ui.py 2>&1)

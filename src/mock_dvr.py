@@ -96,6 +96,11 @@ class H(BaseHTTPRequestHandler):
         if p=="/dvr/events/subscribe" and _os.environ.get("MOCK_EVENTS"):  # a few events, then an open stream
             import time as _t
             self.send_response(200); self.send_header("Content-Type","text/event-stream"); self.end_headers()
+            if _os.environ.get("MOCK_EVENTS")=="odd":  # a messy stream: the server must find the real events in it
+                for chunk in [b"data: not json\n\n", b"x"*(3<<20), b"\n", b'data: {"Type":"devices.u', b'pdated","Name":"M3U-Split"}\r', b"\n\r\n",
+                              b'data: {"Type":"bare.cr","Name":"M3U-CR"}\r\r', b'data: {"Type":\ndata: "multi.line"}\n\n',
+                              b'data: {"Type":"ctrl\\u0000\\n.chars","Name":"' + b"N"*500 + b'"}\n\n', b"data: [1,2]\n\n", b"data: null\n\n", "data: {\"Type\":\"unicod\u00e9.\U0001F4E1\"}\n\n".encode()]:
+                    self.wfile.write(chunk); self.wfile.flush(); _t.sleep(0.05)
             for ev in [{"Type":"hello"},{"Type":"activities.set","Name":"6-stream-1"},{"Type":"channels.updated","Name":"M3U-Test"}]:
                 self.wfile.write(("data: "+json.dumps(ev)+"\n\n").encode()); self.wfile.flush()
             try:
