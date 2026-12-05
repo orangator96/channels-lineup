@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.1.0 (first release)
+## 0.1.0 (2026-12-05, first release)
 
 - **A board for your lineup.** Every channel from every source sits in a column per group (Local Stations, News,
   Sports, …) and is saved in that order to a Channels DVR collection such as All Channels. Any group can also be
@@ -8,9 +8,10 @@
 - **Guided setup.** Finds the DVR on your network (or takes its address), then walks through sources (event feeds
   are suggested as dynamic, with the reason), where to save, which groups you want, and filing every channel. Each
   step has Back. Nothing is written to the DVR until you save.
-- **Filing by rules.** The built-in categories are ordinary rules you can edit: channel names, playlist groups,
-  Gracenote guide categories, DVR categories, broadcast networks and guide language. Add your own rules with
-  conditions. Every suggested move is shown first, with a switch.
+- **Filing by rules.** The built-in categories are ordinary rules you can edit: well-known networks by name (TNT,
+  ESPN, TCM…), channel names, playlist groups, Gracenote guide categories over the next 3 days, DVR categories,
+  broadcast networks and guide language. Add your own rules with conditions. Every suggested move is shown first,
+  with a switch. A channel's card shows what it's airing now and next.
 - **Local stations** are recognized by their network from the DVR's station list, whether they come from an
   antenna or a TV Everywhere source.
 - **Duplicates across sources** are matched by Gracenote ID, guide ID or name (name matches are checked against the
@@ -25,6 +26,9 @@
   top/bottom, Reviewed), per-group sorting, and ordering a group by typing position numbers.
 - **Saving safely:** the Save dialog lists every collection it will write, each with a switch. Collections changed
   in Channels since the last save are flagged. The last 10 versions of each collection are kept, with Restore.
+  Collections can be renamed from the app; it never deletes one.
+- **Fast to open:** the board shows as soon as the channel lists arrive; playlists and guide data fill in behind it,
+  with a note while they load.
 - **Logos** from your sources, or from the guide when a source has none, cached by the app, with Refresh logos.
 - Clear messages when the DVR can't be reached (what the address resolves to and what happened), an in-app User
   Guide, an About box with the running version, and diagnostics for bug reports.
