@@ -2,6 +2,9 @@
 # and publish it to ghcr.io/<owner>/<repo>. Portainer pulls it from there.
 # Branches: main is `latest`; dev (the test branch) is published as `dev`; any other branch (feature branches) and
 # pull requests are tested but publish nothing.
+# Every merge into main is a release: a pull request into main must raise package.json's version and have a
+# CHANGELOG section for it (release-check), and once main's image is published, the tag and the GitHub release are
+# made from that section (release). main's image also carries the version tags (`0.2.0`, `0.2`).
 # A tag like v0.2.0 publishes that version too (and must match the version in package.json).
 name: Build image
 on:
@@ -14,6 +17,21 @@ permissions:
   contents: read
   packages: write
 jobs:
+  release-check: # a pull request into main must be a release
+    if: github.event_name == 'pull_request' && github.base_ref == 'main'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          fetch-depth: 0
+      - name: Version raised and in the CHANGELOG
+        run: |
+          new=$(node -p "require('./package.json').version")
+          old=$(git show origin/main:package.json | node -p "JSON.parse(require('fs').readFileSync(0,'utf8')).version")
+          higher=$(node -e "const p=v=>v.split('.').map(Number),[a,b]=[p('$new'),p('$old')];for(let i=0;i<3;i++){if(a[i]!==b[i]){console.log(a[i]>b[i]);process.exit()}}console.log(false)")
+          [ "$higher" = "true" ] || { echo "::error::package.json is $new, the same as or lower than main's $old: raise the version for a release"; exit 1; }
+          grep -q "^## $new\b" CHANGELOG.md || { echo "::error::CHANGELOG.md has no '## $new' section"; exit 1; }
+          echo "Release $new (main is $old)"
   test:
     runs-on: ubuntu-latest
     steps:
@@ -62,12 +80,18 @@ jobs:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
+      - id: ver
+        run: |
+          v=$(node -p "require('./package.json').version")
+          echo "v=$v" >> "$GITHUB_OUTPUT"; echo "mm=${v%.*}" >> "$GITHUB_OUTPUT"
       - id: meta
         uses: docker/metadata-action@v6
         with:
           images: ghcr.io/${{ github.repository }}
           tags: |
             type=raw,value=latest,enable={{is_default_branch}}
+            type=raw,value=${{ steps.ver.outputs.v }},enable=${{ github.ref == 'refs/heads/main' }}
+            type=raw,value=${{ steps.ver.outputs.mm }},enable=${{ github.ref == 'refs/heads/main' }}
             type=ref,event=branch,enable=${{ github.ref != 'refs/heads/main' }}
             type=semver,pattern={{version}}
             type=semver,pattern={{major}}.{{minor}}
@@ -85,3 +109,21 @@ jobs:
             LINEUP_BUILD_REF=${{ github.ref_name }}
             LINEUP_BUILD_COMMIT=${{ github.sha }}
             LINEUP_BUILD_BUILT=${{ steps.built.outputs.at }}
+  release: # main's image is out: tag it and publish the GitHub release from its CHANGELOG section
+    needs: image
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v6
+      - name: Tag and release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          v=$(node -p "require('./package.json').version")
+          if gh release view "v$v" >/dev/null 2>&1; then echo "v$v is already released"; exit 0; fi
+          awk -v h="## $v" 'index($0, h)==1 {on=1; next} /^## / {if (on) exit} on' CHANGELOG.md > notes.md
+          [ -s notes.md ] || { echo "::error::CHANGELOG.md has no '## $v' section"; exit 1; }
+          printf '\n**Full Changelog**: https://github.com/%s/commits/v%s\n' "$GITHUB_REPOSITORY" "$v" >> notes.md
+          gh release create "v$v" --target "$GITHUB_SHA" --title "Channels Lineup $v" --notes-file notes.md

@@ -161,8 +161,10 @@ problem, use ⚙ Settings → About → **Copy diagnostics…** and
   names (eslint). `tests/run_all.sh` runs the unit tests and every browser test (needs Python 3 and Playwright for
   the fake DVR and the browser). CI runs them on every push and pull request.
 - Branches: `main` is the release (image `:latest`); `dev` is for testing changes before they're released (image
-  `:dev`); other branches (features) and pull requests are tested but publish no image. A tag such as `v0.2.0` also
-  publishes that version.
+  `:dev`); other branches (features) and pull requests are tested but publish no image.
+- Releasing: on `dev`, raise the version in `package.json` and add its section to CHANGELOG.md, then open a pull
+  request from `dev` into `main` (CI refuses one that isn't a release). Merging it publishes `:latest` and the
+  version images (`:0.2.0`, `:0.2`), then tags the release and publishes it on GitHub with that CHANGELOG section.
 
 ## License
 
