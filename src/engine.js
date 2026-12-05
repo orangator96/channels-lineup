@@ -883,7 +883,7 @@ function newLayout() {
   const groups = DEFAULT_GROUPS.map((n, i) => ({ id: newId(), name: TYPE_DEFAULT_NAMES[n] || n, color: PALETTE[i % PALETTE.length] }));
   return { groups, members: {}, collection: null, includeUnsorted: true, typeGroups: Object.fromEntries(DEFAULT_GROUPS.map((n, i) => [n, groups[i].id])) };
 }
-const emptyLog = () => ({ new: [], gone: [], removed: [], saved: [], skipped: [], notes: [] });
+const emptyLog = () => ({ new: [], gone: [], removed: [], back: [], saved: [], skipped: [], notes: [] });
 const devOf = u => u.includes("|") ? u.slice(0, u.indexOf("|")) : u;
 const removeFirst = (l, x) => { const i = l.indexOf(x); if (i >= 0) l.splice(i, 1); };
 
@@ -967,6 +967,10 @@ class Lineup {
     for (const u of this.justArrived) if (!L.pendingNew.includes(u)) L.pendingNew.push(u);
     this.removedNames = this.removed.map(u => (info[u] || {}).name || (L.knownNames || {})[u] || u.split("|").pop());
     this.removed.forEach((u, i) => this.log.removed.push({ uid: u, name: this.removedNames[i], source: (info[u] || {}).source ?? "" }));
+    if (this.log.back) for (const u of known) { // missing before, on the DVR again (a source re-enabled…)
+      const c = this.ch.get(u);
+      if (c && !c.missing && (info[u] || {}).missing) this.log.back.push({ uid: u, name: c.name, source: c.source });
+    }
     this.snapshotKnown();
     delete L.knownNames;
     this.sortList(UNSORTED, "number");
@@ -1485,6 +1489,7 @@ function summarize(lg) {
   const parts = [], lin = lg.new.filter(x => x.why !== "event source"), ev = lg.new.filter(x => x.why === "event source");
   if (lin.length) parts.push(`${lin.length} new channel${lin.length !== 1 ? "s" : ""}`);
   if ((lg.removed || []).length) parts.push(`${lg.removed.length} no longer on the DVR (marked missing)`);
+  if ((lg.back || []).length) parts.push(`${lg.back.length} back on the DVR`);
   if (ev.length || lg.gone.length) parts.push(`events: ${ev.length} added, ${lg.gone.length} ended`);
   if (lg.saved.length) parts.push("saved " + lg.saved.map(s => `“${s.name}”`).join(", "));
   if (lg.skipped.length) parts.push(`${lg.skipped.length} not saved`);

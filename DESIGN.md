@@ -154,7 +154,8 @@ board position (`unsortedIndex`; always saved; Excluded never is);
 each group saved separately gets its own collection (created on first save, or an existing one with that name
 adopted). A collection changed in Channels since the last save is flagged ("Overwrite and save").
 
-**Updates** (`runUpdate`, server): mainly event-driven. A DVR event that isn't playback activity queues an update
+**Updates** (`runUpdate`, server): mainly event-driven. A DVR event other than `activities.*`, `jobs.*`, `programs.*`
+and `guide.*` (none of which change the lineup; `jobs.updated` comes dozens of times a minute) queues an update
 about 90 s later (`EVENT_DELAY`, so a burst becomes one update), and never sooner than 3 min after the last one
 (`EVENT_MIN_GAP`); events are queued, never dropped, and a manual Update cancels the queued one. Open pages get a
 `dvr` event with the time it will run. As a safety net there's also a schedule (daily by default: `UPDATE_EVERY`,

@@ -116,3 +116,24 @@ test("unsortedIndex: start, after a group, or the end", () => {
   assert.equal(E.unsortedIndex({ ...L, unsortedPlace: "gone" }), 3, "its group was deleted: the end");
   assert.equal(E.unsortedIndex({ ...L, unsortedFirst: true }), 0, "the older setting still works");
 });
+
+test("an update reports channels that are back on the DVR", async () => {
+  const chans = [{ ID: "1", GuideNumber: "101", GuideName: "One" }, { ID: "2", GuideNumber: "102", GuideName: "Two" }];
+  let live = chans;
+  const io = {
+    json: async p => p === "/devices" ? [{ DeviceID: "A", FriendlyName: "Source A" }]
+      : p.startsWith("/devices/A/channels") ? live : p.startsWith("/dvr/collections") ? [] : {},
+    send: async () => ({}), m3u: async () => ({ entries: [], origin: null, notes: [] }), stations: async () => ({}),
+    guide: async () => ({ profiles: [] }), log: () => {}, progress: () => {},
+  };
+  let L = { groups: [], members: { __unsorted: [], __excluded: [] }, known: [] };
+  const hooks = { locked: f => f(), revNow: async () => L.rev || 0, commit: async x => { L = x; } };
+  await E.runUpdate(io, L, hooks); // takes the snapshot
+  live = [chans[0]];
+  const gone = await E.runUpdate(io, L, hooks);
+  assert.equal(gone.removed.length, 1);
+  live = chans;
+  const back = await E.runUpdate(io, L, hooks);
+  assert.deepEqual(back.back.map(x => x.name), ["Two"]);
+  assert.match(back.summary, /1 back on the DVR/);
+});

@@ -204,8 +204,8 @@ async function runUpdate(trigger) {
 setInterval(() => { const n = nextAt(); if (n && S.dvr && Date.now() / 1000 >= n) runUpdate("schedule"); }, 15000).unref();
 
 // ---------------------------------------------------------------- the DVR's event feed
-// Channels DVR sends events on /dvr/events/subscribe as they happen. Playback activity is ignored; anything else
-// (lineup, guide, source changes) brings an update forward, at most once every few minutes. Each kind of event is
+// Channels DVR sends events on /dvr/events/subscribe as they happen. Activity, job and listings events are ignored;
+// anything else (sources added, removed or changed…) brings an update forward, at most once every few minutes. Each kind of event is
 // logged the first time it's seen, so you can tell which ones your DVR sends.
 const events = { seen: new Set(), abort: null, timer: null, lastRun: 0, dvr: "", pending: new Set(), stats: null };
 // Per kind of event: how many arrived, how many updates they brought on, and how many of those found a change.
@@ -222,7 +222,7 @@ async function saveEventStats() {
   await locked(async () => { const st = readState(); st.eventStats = Object.fromEntries(eventStats()); writeState(st); });
 }
 const changedSomething = rec => !!rec && rec.status === "ok" &&
-  ["new", "removed", "gone", "saved"].some(k => (rec[k] || []).length);
+  ["new", "removed", "back", "gone", "saved"].some(k => (rec[k] || []).length);
 const EVENT_DELAY = (Number(process.env.EVENT_DELAY_S) || 90) * 1000, EVENT_MIN_GAP = 3 * 60 * 1000;
 function onDvrEvent(ev) {
   const type = String(ev.Type || ""), name = String(ev.Name || "");
@@ -230,7 +230,10 @@ function onDvrEvent(ev) {
   const kind = type + (name && !/^\d|[-_]\d/.test(name) ? ":" + name : "");
   if (!events.seen.has(kind)) { events.seen.add(kind); log(`DVR event (first of its kind): ${kind}${ev.Value ? " · " + String(ev.Value).slice(0, 120) : ""}`); }
   countEvent(kind, e => e.n++);
-  if (/^activities\./.test(type)) return; // someone watching or recording
+  // Kinds that never change the lineup, from watching a DVR's events (counted above, so this list can be checked):
+  // activities (watching, recording), jobs (recording and guide jobs: dozens a minute while busy), programs and
+  // guide (listings refreshed). Source changes come as devices.*; anything not listed here still brings an update.
+  if (/^(activities|jobs|programs|guide)\./.test(type)) return;
   events.pending.add(kind);
   // the lineup changed (a source added, rescanned…): the cached guide may predate the new channels, so read it afresh
   E.guideCache.clear(); S.stations = null;
