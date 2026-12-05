@@ -6,6 +6,8 @@
   ID are Entertainment; Hallmark is Movies; Discovery Family is Kids & Family; Spanish-language networks (ESPN
   Deportes, CNN en Español, TUDN…) are Spanish. Names with accents match without them. Rules you've edited keep
   your version.
+- The app and its guide now point to the right place to show a collection in the Channels apps: the DVR's web admin,
+  Settings → Clients → Channel Collections.
 
 ## 0.1.0 (2026-12-05, first release)
 

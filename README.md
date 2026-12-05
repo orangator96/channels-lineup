@@ -67,7 +67,7 @@ Then open `http://<server-ip>:8189` and follow the setup steps
 - **The DVR:** pick it if it was found on your network, or enter its IP or hostname with port `8089`
   (e.g. `192.168.1.50:8089`). If the DVR runs on the same server, Podman also offers `host.containers.internal:8089`.
 - **Showing a collection in Channels:** collections the app creates appear in the Channels apps once you add them in
-  the DVR's Settings → **Channel Collections** → **Add Collection**.
+  the DVR's web admin: Settings → **Clients** → **Channel Collections**.
 - **Another port:** change the left number of `ports:`, e.g. `"8190:8189"`.
 
 ## Install with Docker

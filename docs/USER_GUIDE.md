@@ -22,8 +22,9 @@ the app: click **?** in the toolbar, or a **?** next to a feature.
    [Rules](#rules)).
 7. **Save.** Click **Save to DVR**. Nothing is written to the DVR before this. The confirmation lists what will be
    written to each collection (**••• → Preview the saved order** shows the full list).
-8. **Show the collection in Channels.** In the DVR's web admin, go to Settings → **Channel Collections** →
-   **Add Collection** and add it. Collections only appear in the Channels apps once they're added there; see
+8. **Show the collection in Channels.** In the DVR's web admin, go to Settings → **Clients** → **Channel
+   Collections** and add your collection. Collections only appear in the Channels apps
+   once they're added there; see
    [Showing collections in Channels](#showing-collections-in-channels).
 9. **Leave it running.** When the DVR's channels change, new channels are filed, saved and flagged for review.
    **Status → Needs review** shows them; **Status → Mark all reviewed…** clears them all at once.
@@ -256,9 +257,10 @@ unchanged this time. Its changes stay unsaved until a later save.
 ### Showing collections in Channels
 
 The app writes collections on the DVR, but Channels shows a collection in its apps only after it's added in the DVR's
-settings. In the DVR's web admin, go to Settings → **Channel Collections**, click **Add Collection** and pick the
-collection. Do this once for each collection the app creates: the main one, and each group saved separately. The
-order there is the order the collections appear in the apps. After a save that creates a collection, the app
+settings. In the DVR's web admin, go to Settings → **Clients** → **Channel Collections** and add the
+collection. Do this once for each collection the app creates: the main one, and
+each group saved separately. The order you add them in is the order they appear in the apps. Set it there for every
+device, or per device for one TV. After a save that creates a collection, the app
 reminds you.
 
 ### Earlier versions
