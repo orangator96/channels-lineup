@@ -17,7 +17,7 @@ run() {  # run <test file> [env for the mock DVR]
   else results+=("ok   $1"); fi
 }
 for t in tests/ui/*.py; do case "$t" in *t10.py) run "$t" "MANY=1";; *) run "$t";; esac; done
-for t in tests/e2e.py tests/rules_ui.py tests/help_ui.py tests/versions_ui.py tests/batch_ui.py; do run "$t"; done
+for t in tests/e2e.py tests/rules_ui.py tests/help_ui.py tests/versions_ui.py tests/batch_ui.py tests/rename_ui.py; do run "$t"; done
 # dvr_ui starts the app pointed at nothing, then connects it from the page
 start; stop_app; app "" 127.0.0.1:9
 out=$(timeout 300 python3 tests/dvr_ui.py 2>&1)

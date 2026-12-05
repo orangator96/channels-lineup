@@ -241,7 +241,7 @@ unchanged this time. Its changes stay unsaved until a later save.
 
 - The app replaces only a collection's channel list. It never renames or deletes a collection.
 - Groups saved separately are written to their own collections. **Collection → Managed collections…** lists every collection the app
-  writes and its state.
+  writes and its state; **Rename…** there renames one on the DVR.
 - If a collection was changed in Channels since the app last saved it, the confirmation says so before
   overwriting it.
 - If a collection the app writes is deleted in Channels, the app stops writing it and flags the group. The group's
