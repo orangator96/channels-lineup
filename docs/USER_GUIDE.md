@@ -7,19 +7,16 @@ the app: click **?** in the toolbar, or a **?** next to a feature.
 
 1. **Open the app.** The first time, it looks for your Channels DVR. Pick the one it found, or enter its address:
    the IP or hostname and port you use for the DVR's web admin (e.g. `192.168.1.50:8089`).
-2. **Setup, step 1: Sources.** Choose how each source is used:
-   - **Include**: a normal source.
-   - **Include as dynamic**: a source whose channels come and go, such as live sports events. Its channels get a
-     group of their own that keeps itself current. Sources that look like event feeds are already set to this,
-     with the reason shown. See [Sources](#sources).
-   - **Exclude**: left out of everything the app saves.
+2. **Setup, step 1: Sources.** Choose how each source is used: **Include** (a normal source), **Include as
+   dynamic** (channels that come and go, such as live sports events, get a group of their own that keeps itself
+   current; sources that look like event feeds are already set to this, with the reason shown), or **Exclude**
+   (left out of everything the app saves). See [Sources](#sources).
 3. **Step 2: Save to.** Name a new collection, or pick one you already have. Saving replaces that collection's
    channels with your board, but its previous contents are kept (see [Earlier versions](#earlier-versions)).
 4. **Step 3: Groups.** Untick any starting groups you don't want, rename them, or add your own.
 5. **Step 4: Auto-file.** The app lists the moves its rules suggest ("CNN → News · name matches CNN"), each with a
-   switch. Switch off any you disagree with, then click **Move**.
-
-   **Back** returns to the previous step, and **Skip setup** leaves everything in Unsorted for you to arrange.
+   switch. Switch off any you disagree with, then click **Move**. (Every step has **Back**, and **Skip setup**
+   leaves everything in Unsorted for you to arrange.)
 6. **Arrange.** Drag channels between groups and drag columns to reorder them. **Add group** in the filter bar adds
    a group; a group's **✎** edits its name, where it's saved and its rules (see [Groups](#groups) and
    [Rules](#rules)).
@@ -103,15 +100,12 @@ group**, under the name.
 The rules of all groups are checked together and the first match decides:
 
 1. Your own **rules with conditions**, in board order.
-2. For **antenna** channels, in this order:
-   - the station's network, from the DVR's station list (KCVT → CBS, its 7.2 → MeTV);
-   - name words, then a network name in the channel's name;
-   - a station's main channel (7.1), or a channel named by its call sign (KCVT-HD), goes to the local group: the
-     one marked **Antenna channels that nothing else matches go here** (Local Stations);
-   - guide data, if one category fills at least 55% of the next 24 hours;
-   - anything left goes to the local group.
-
-   A local station from another source, such as YouTube TV's local CBS, also goes to the local group.
+2. For **antenna** channels, in this order: the station's network, from the DVR's station list (KCVT → CBS, its
+   7.2 → MeTV); name words, then a network name in the channel's name; then a station's main channel (7.1) or a
+   channel named by its call sign (KCVT-HD) goes to the local group, the one marked **Antenna channels that nothing
+   else matches go here** (Local Stations); then guide data, if one category fills at least 55% of the next 24
+   hours; anything left goes to the local group. A local station from another source, such as YouTube TV's local
+   CBS, also goes to the local group.
 3. For channels from **playlists**: the playlist group or genre. A playlist group no rule recognizes becomes a group
    with that name (switch this off in ⚙ Settings → **New groups from playlist categories**). Labels that aren't
    categories are skipped: quality tags such as HD or 4K, catch-alls such as "General", and a label every
