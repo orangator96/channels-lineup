@@ -1066,6 +1066,15 @@ function checkLogo(img) {
   const dx = ((t.x0 + t.x1) / 2 - 0.5) * dw, dy = ((t.y0 + t.y1) / 2 - 0.5) * dh;
   img.style.transform = `scale(${s.toFixed(3)}) translate(${(-dx).toFixed(1)}px, ${(-dy).toFixed(1)}px)`;
 }
+// What's on now and next, from the guide data (shown on the channel's card)
+function guideNext(c, n = 4) {
+  const airs = (c.guide?.airs || []).slice().sort((a, b) => a[0] - b[0]), now = Date.now() / 1000;
+  if (!airs.length) return "";
+  let i = airs.findLastIndex(a => a[0] <= now); if (i < 0) i = 0;
+  const t = s => new Date(s * 1000).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
+  const list = airs.slice(i, i + n).map(([s, title], k) => `<div style="margin-left:8px"><span class="k">${k === 0 && s <= now ? "Now" : t(s)}</span> ${esc(title)}</div>`).join("");
+  return `<div style="margin-top:4px"><span class="k">On the guide:</span>${list}</div>`;
+}
 function cardHTML(c) {
   const row = (k, v) => v ? `<div><span class="k">${k}:</span> ${v}</div>` : "";
   const moved = S.layout.dupMoved?.[c.uid] && S.channels.get(S.layout.dupMoved[c.uid]);
@@ -1084,6 +1093,7 @@ function cardHTML(c) {
     ${row("DVR categories", esc((c.categories || []).filter(Boolean).join(", ")))}
     ${row("M3U group", esc(c.m3uGroup))}${row("Genres", esc(c.m3uGenres))}
     ${c.guide ? row("Guide (24h)", esc(c.guideSummary || "") + (c.guideType ? ` → ${esc(c.guideType.type)}` : "")) : ""}
+    ${guideNext(c)}
     ${Engine.gnId(c) ? row("Gracenote ID", esc(Engine.gnId(c))) : row("Source's channel ID", esc(c.raw?.Station))}${row("Affiliate", esc(affiliateOf(c)))}
 
     ${c.stackN ? (() => { const rep0 = c.stackOf ? S.channels.get(c.stackOf) : c, all = [rep0, ...[...S.channels.values()].filter(x => x.stackOf === rep0.uid)];

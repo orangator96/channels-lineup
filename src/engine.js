@@ -504,7 +504,7 @@ function profilesFromXmltv(text) {
     const cats = new Set([...body.matchAll(/<category\b[^>]*>([\s\S]*?)<\/category>/g)].map(x => unxml(x[1]).trim()));
     for (const cat of cats) if (cat) c.cats[cat] = (c.cats[cat] || 0) + dur;
     const t = /<title\b([^>]*)>([\s\S]*?)<\/title>/.exec(body), lang = t ? (xmlAttrs(t[1]).lang || "") : "";
-    if (t && s && c.airs.length < 48) c.airs.push([s, unxml(t[2]).trim().toLowerCase()]); // what airs when: compared to confirm name-only duplicates
+    if (t && s && c.airs.length < 48) c.airs.push([s, unxml(t[2]).trim()]); // what airs when: shown on the channel's card, and compared to confirm name-only duplicates
     const lg = lang.slice(0, 2).toLowerCase();
     if (lg) c.langs[lg] = (c.langs[lg] || 0) + dur;
   }
@@ -526,7 +526,7 @@ function profilesFromJson(data) {
         let dur = Number(a.Duration || 1800); if (Number.isNaN(dur)) dur = 1800;
         prof.total += dur;
         if (!keys.size && a.Channel) prof.keys = [String(a.Channel)];
-        if (a.Time && a.Title && prof.airs.length < 48) prof.airs.push([Number(a.Time), String(a.Title).trim().toLowerCase()]);
+        if (a.Time && a.Title && prof.airs.length < 48) prof.airs.push([Number(a.Time), String(a.Title).trim()]);
         for (const cat of new Set([...(a.Categories || []), ...(a.Genres || [])])) prof.cats[cat] = (prof.cats[cat] || 0) + dur;
       }
       if (prof.total && prof.keys.length) out.push(prof);
@@ -803,8 +803,8 @@ const betterKey = (c, prio) => [c.deviceId in prio ? prio[c.deviceId] : 9999, -(
 function guideAgree(a, b) {
   const x = a && a.guide && a.guide.airs, y = b && b.guide && b.guide.airs;
   if (!x || !y || x.length < 2 || y.length < 2) return null;
-  const at = new Map(y.map(([t, title]) => [Math.round(t / 300), title]));
-  return x.some(([t, title]) => [-1, 0, 1].some(d => at.get(Math.round(t / 300) + d) === title));
+  const at = new Map(y.map(([t, title]) => [Math.round(t / 300), String(title).toLowerCase()]));
+  return x.some(([t, title]) => [-1, 0, 1].some(d => at.get(Math.round(t / 300) + d) === String(title).toLowerCase()));
 }
 // A channel's Gracenote station ID, if it has a real one. Some sources (Pluto, Samsung TV Plus…) put their own
 // channel ID in that field ("pluto.5f21…"): that says nothing about which station it is, so it isn't one.
