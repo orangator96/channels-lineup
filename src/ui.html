@@ -1936,7 +1936,7 @@ const TOOL_ITEMS = () => [
           : p?.create ? "will be created on next save" : p?.adopt ? "existing collection with this name will be used on next save" : p?.edited ? `<span style="color:var(--warn)">edited in Channels since last save</span>` : "OK";
         rows.push(`<li><b>${esc(g.collName || g.name)}</b>: group “${esc(g.name)}”, ${saveToOf(g) === "both" ? "also in the main lineup" : saveToOf(g) === "own" ? "separate only" : "main only"}, ${(p?.items.length ?? 0)} channels · ${status}${ver(g.collSlug)}</li>`);
       }
-      modal(`<h3>Managed collections${helpLink("saving-to-the-dvr")}</h3><p>Collections this app writes when you save. Rename one here; to delete one, use Channels (this app never deletes a collection).</p><div class="scroll"><ul style="padding-left:18px">${rows.join("")}</ul></div><div class="row"><button data-cancel>Close</button><button class="primary" data-ok>OK</button></div>`, () => {}, true);
+      modal(`<h3>Managed collections${helpLink("saving-to-the-dvr")}</h3><p>Collections this app writes when you save. Rename one here; to delete one, use Channels (this app never deletes a collection).</p><div class="scroll"><ul style="padding-left:18px">${rows.join("")}</ul></div><div class="row"><button data-cancel style="display:none">Close</button><button class="primary" data-ok>Close</button></div>`, () => {}, true);
     } },
   { label: "Re-file every channel…", run: () => refileAll() },
   { label: "Import M3U file (to read its groups)…", run: () => $("#m3uIn").click() },

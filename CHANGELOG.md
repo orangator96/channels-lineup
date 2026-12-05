@@ -8,6 +8,7 @@
   your version.
 - The app and its guide now point to the right place to show a collection in the Channels apps: the DVR's web admin,
   Settings → Clients → Channel Collections.
+- Managed collections has a single Close button (it had Close and OK, which did the same thing).
 
 ## 0.1.0 (2026-12-05, first release)
 
