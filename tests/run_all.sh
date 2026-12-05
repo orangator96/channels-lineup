@@ -4,6 +4,8 @@
 cd "$(dirname "$0")/.." || exit 1
 source tests/common.sh
 fail=0; results=()
+# engine unit tests first: fast, no browser
+if node --test tests/*.test.js >/tmp/unit.log 2>&1; then results+=("ok   tests/engine.test.js"); else fail=$((fail+1)); results+=("FAIL tests/engine.test.js"); grep -E "not ok|Error" /tmp/unit.log | head -8; fi
 run() {  # run <test file> [env for the mock DVR]
   echo "$(date +%T) $1" >&2
   start "$2"
@@ -15,15 +17,19 @@ run() {  # run <test file> [env for the mock DVR]
   else results+=("ok   $1"); fi
 }
 for t in tests/ui/*.py; do case "$t" in *t10.py) run "$t" "MANY=1";; *) run "$t";; esac; done
-for t in tests/e2e.py tests/rules_ui.py tests/help_ui.py tests/versions_ui.py tests/batch_ui.py; do run "$t"; done
+for t in tests/e2e.py tests/rules_ui.py tests/help_ui.py tests/versions_ui.py tests/batch_ui.py tests/rename_ui.py tests/missing_coll_ui.py; do run "$t"; done
 # dvr_ui starts the app pointed at nothing, then connects it from the page
-start; pkill -f channels_lineup.py; sleep .3; (python3 "$APP" 127.0.0.1:9 --port 18090 --no-browser > /tmp/s.log 2>&1 &); sleep 1.5
+start; stop_app; app "" 127.0.0.1:9
 out=$(timeout 300 python3 tests/dvr_ui.py 2>&1)
 if echo "$out" | grep -qE "^FAIL|Traceback"; then fail=$((fail+1)); results+=("FAIL tests/dvr_ui.py"); echo "$out" | tail -8; else results+=("ok   tests/dvr_ui.py"); fi
 # setup_ui starts the app with no DVR address at all
-start; pkill -f channels_lineup.py; sleep .3; (env -u CHANNELS_DVR python3 "$APP" --port 18090 --no-browser > /tmp/s.log 2>&1 &); sleep 1.5
+start; stop_app; app "-u CHANNELS_DVR"
 out=$(timeout 300 python3 tests/setup_ui.py 2>&1)
 if echo "$out" | grep -qE "^FAIL|Traceback" || echo "$out" | grep -qE "^errors: \[.+\]$"; then fail=$((fail+1)); results+=("FAIL tests/setup_ui.py"); echo "$out" | tail -8; else results+=("ok   tests/setup_ui.py"); fi
-pkill -f mock_dvr.py; pkill -f channels_lineup.py
+# setup_flow: first run with the setup on
+start; stop_app; NO_SETUP= app "" 127.0.0.1:18089
+out=$(timeout 300 python3 tests/setup_flow.py 2>&1)
+if echo "$out" | grep -qE "^FAIL|Traceback" || echo "$out" | grep -qE "^errors: \[.+\]$"; then fail=$((fail+1)); results+=("FAIL tests/setup_flow.py"); echo "$out" | tail -8; else results+=("ok   tests/setup_flow.py"); fi
+pkill -f mock_dvr.py; stop_app
 printf '%s\n' "${results[@]}"; echo "$fail failing"
 exit $fail

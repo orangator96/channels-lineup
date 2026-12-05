@@ -18,7 +18,7 @@ with sync_playwright() as p:
     # needs review
     print("review chip:", pg.inner_text("#statusPick"))
     pg.evaluate("() => { S.status = S.status ? '' : 'review'; render(); }"); pg.wait_for_timeout(150); print("review-only rows:", pg.locator(".ch").count())
-    first=pg.locator(".ch").first; first.click(); pg.click("#reviewSel"); pg.wait_for_timeout(150); print("after marking one:", pg.inner_text("#statusPick"))
+    first=pg.locator(".ch").first; first.locator(".nm").click(); pg.click("#reviewSel"); pg.wait_for_timeout(150); print("after marking one:", pg.inner_text("#statusPick"))
     pg.evaluate("() => { S.status = S.status ? '' : 'review'; render(); }")
     # rename group, re-file: no new group created
     pg.dblclick('.col-head .name:text-is("Local Stations")'); pg.fill("#modal input","Broadcast"); pg.click("[data-ok]"); pg.wait_for_timeout(100)

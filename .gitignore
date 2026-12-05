@@ -5,5 +5,5 @@ __pycache__/
 .DS_Store
 *.whl
 node_modules/
-tests/lint/page.js
+tests/lint/work/
 tests/lint/package-lock.json

@@ -4,7 +4,7 @@ with sync_playwright() as p:
     b=p.chromium.launch(); pg=b.new_page(viewport={"width":1400,"height":850})
     errs=[]; pg.on("pageerror",lambda e:errs.append(str(e)))
     pg.goto("http://localhost:18090/"); pg.wait_for_selector(".ch"); pg.wait_for_timeout(900)
-    pg.click('[data-act="addgroup"]'); pg.fill("#modal input[type=text]","Weather"); pg.select_option("#modal .gpos", label="After “News”"); pg.click("[data-ok]"); pg.wait_for_timeout(200)
+    pg.click("#addGroupBtn"); pg.fill("#gName","Weather"); pg.select_option("#gPos", label="After “News”"); pg.click("[data-ok]"); pg.wait_for_timeout(200)
     print("after add:", names(pg)[:6])
     pg.click('.col:has(.name:text-is("Movies")) .colmenu'); pg.click('#menu button:has-text("Add group after this")'); pg.fill("#modal input[type=text]","Westerns"); pg.click("[data-ok]"); pg.wait_for_timeout(200)
     n=names(pg); print("after add-after-Movies:", n[n.index("Movies")-1:n.index("Movies")+2])

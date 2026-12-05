@@ -22,19 +22,24 @@ channels come and go.
 
 ## Features
 
-- **Rules for every group:** words in the channel name, playlist groups, Gracenote guide categories (what a
-  channel airs over the next 24 hours), antenna network affiliation, or your own conditions such as "name contains
-  4K" or "source is Pluto and guide is mostly News". The built-in categories are editable default rules.
+- **Guided setup:** the first visit finds your DVR on the network, then walks through sources, where to save, which
+  groups you want, and filing every channel.
+- **Rules for every group:** words in the channel name, well-known network names, playlist groups, Gracenote guide
+  categories (what a channel airs over the next 3 days), antenna network affiliation, or your own conditions such as
+  "name contains 4K" or "source is Pluto and guide is mostly News". The built-in categories are editable default rules.
 - **Moves are proposed, not made:** filing shows the moves with a switch for each, and nothing changes until
   you apply them.
-- **Duplicates across sources:** matched by Gracenote station ID, guide ID or name. The copy from your
-  highest-priority source is kept. Channels' stacked duplicates are recognized.
-- **Automatic updates:** hourly by default, or on demand. New channels are filed by your rules and flagged for
-  review, event sources are kept current, and changed collections are saved.
+- **Duplicates across sources:** matched by Gracenote station ID, guide ID or name (a name match is checked against
+  the guide). The copy from your highest-priority source is kept. Channels' stacked duplicates are recognized.
+- **Live-event sources:** a source whose channels come and go (games, events) can be "dynamic": its channels get a
+  group of their own that keeps itself current.
+- **Automatic updates:** when the DVR's channels change (it listens to the DVR's event stream), daily as a safety
+  net, or on demand. New channels are filed by your rules and flagged for review, event sources are kept current,
+  and changed collections are saved (you can turn that last part off).
 - **Several collections:** save a group into the main collection, into a collection of its own, or both.
 - **Safe with your DVR:** it changes only channel collections. It never deletes one, never overwrites one edited in
   Channels without asking, and keeps the last 10 versions of each so a save can be undone.
-- **User Guide built in**, and no dependencies: one Python file, or a Docker image for amd64 and arm64.
+- **User Guide built in**, and no dependencies: Node.js and nothing else, or a Docker image for amd64 and arm64.
 
 **Using it:** see the **[User Guide](docs/USER_GUIDE.md)**, also in the app under **?**.
 
@@ -56,14 +61,14 @@ volumes:
   channels-lineup-data:
 ```
 
-Open `http://<server-ip>:8189`, enter your Channels DVR's address (e.g. `192.168.1.50:8089`), then follow
-[Getting started](docs/USER_GUIDE.md#getting-started).
-Collections the app creates appear in the Channels apps once you add them in the DVR's Settings →
-**Channel Collections** → **Add Collection**.
+Then open `http://<server-ip>:8189` and follow the setup steps
+([Getting started](docs/USER_GUIDE.md#getting-started)):
 
-- The DVR address is its IP or hostname with port `8089`. If the DVR runs on the same server, Podman also
-  offers `host.containers.internal:8089`.
-- To use another port, change the left number of `ports:`, e.g. `"8190:8189"`.
+- **The DVR:** pick it if it was found on your network, or enter its IP or hostname with port `8089`
+  (e.g. `192.168.1.50:8089`). If the DVR runs on the same server, Podman also offers `host.containers.internal:8089`.
+- **Showing a collection in Channels:** collections the app creates appear in the Channels apps once you add them in
+  the DVR's Settings → **Channel Collections** → **Add Collection**.
+- **Another port:** change the left number of `ports:`, e.g. `"8190:8189"`.
 
 ## Install with Docker
 
@@ -78,25 +83,30 @@ Or download [`docker-compose.yml`](docker-compose.yml) and run `docker compose u
 
 ## Run without Docker
 
-Needs Python 3.8 or newer, nothing else:
+Needs [Node.js](https://nodejs.org) 20 or newer, nothing else (no `npm install`):
 
 ```bash
-python3 channels_lineup.py
+git clone https://github.com/orangator96/channels-lineup.git
+cd channels-lineup
+node server.js
 ```
 
-A browser opens at `http://localhost:8189` and asks for the DVR's address (or pass it: `python3 channels_lineup.py 192.168.1.50:8089`). Your groups are saved in `channels_layout.json` next to the script.
-Options: `--port 8190`, `--host 0.0.0.0` (allow other computers to open it), `--no-browser`. Automatic updates run
-while the script is running.
+A browser opens at `http://localhost:8189` and setup begins. To skip finding the DVR, pass its address:
+`node server.js 192.168.1.50:8089`.
+
+- Options: `--port 8190`, `--host 0.0.0.0` (let other computers open it), `--no-browser`.
+- Your groups and settings are saved next to `server.js`, or in the folder named by `DATA_DIR`.
+- Automatic updates happen only while it's running.
 
 ## Settings
 
-Nothing has to be set in the stack: the app asks for the DVR address the first time you open it. To set things
-up front instead, add an `environment:` section with either of these:
+Nothing has to be set: the app finds or asks for the DVR the first time you open it. To set things up front
+instead, add an `environment:` section to the stack with either of these:
 
 | Variable | Meaning |
 |---|---|
 | `CHANNELS_DVR` | The Channels DVR, e.g. `192.168.1.50:8089`, so the app doesn't ask. ⚙ Settings → Channels DVR overrides it |
-| `UPDATE_EVERY` | Starting schedule for automatic updates: `30m`, `1h` (default), `6h`, `1d` or `off`. ⚙ Settings → Automatic Updates overrides it |
+| `UPDATE_EVERY` | The safety-net schedule for automatic updates (DVR changes trigger updates anyway): `30m`, `6h`, `1d` (default) or `off`. ⚙ Settings → Automatic updates overrides it |
 
 Everything is stored in the `channels-lineup-data` volume:
 
@@ -104,14 +114,16 @@ Everything is stored in the `channels-lineup-data` volume:
   loads one (also the way to move to another install).
 - `lineup_state.json`: the update schedule and history.
 - `backups/`: earlier versions of each collection the app saved over.
+- `logos/`: copies of channel logos (fetched again if deleted).
 
 ## Updating
 
+Updating keeps your groups, rules and settings: they live in the volume, not in the image. What changed in each
+version is in [CHANGELOG.md](CHANGELOG.md).
+
 - **Portainer:** open the stack and click **Update the stack** with **Re-pull image and redeploy** on.
 - **Docker:** `docker pull ghcr.io/orangator96/channels-lineup:latest`, then recreate the container.
-- **Script:** `git pull`.
-
-Your groups and settings stay in the volume. Changes are listed in [CHANGELOG.md](CHANGELOG.md).
+- **Without Docker:** `git pull`, then restart `node server.js`.
 
 ## Security
 
@@ -135,19 +147,19 @@ problem, use ⚙ Settings → About → **Copy diagnostics…** and
 
 | Path | Contents |
 |---|---|
+| `src/engine.js` | Everything that decides where channels go: rules, duplicates, saving, the scheduled update. The page and the server both run it |
 | `src/ui.html` | The page |
-| `src/server_template.py` | The web server |
-| `src/updater.py` | Channels, layout, saving, automatic updates |
-| `src/rules.py` | Filing rules |
-| `docs/USER_GUIDE.md` | The User Guide (built into the app) |
-| `DESIGN.md` | How it works, DVR API calls used, roadmap |
+| `server.js` | The web server: serves the page, forwards to the DVR, keeps your files, runs the schedule |
+| `src/dvr_io.js` | Talking to the DVR from Node |
+| `docs/USER_GUIDE.md` | The User Guide (shown in the app) |
+| `DESIGN.md` | How it works, DVR API calls used |
 
-- `python3 build.py` combines `src/` and the guide into `channels_lineup.py`. Commit the result; CI checks it's
-  current.
-- `src/mock_dvr.py` is a fake DVR for testing: `python3 src/mock_dvr.py & python3 channels_lineup.py 127.0.0.1:18089`.
+- Nothing to build: `node server.js` serves the files as they are.
+- `src/mock_dvr.py` is a fake DVR for testing: `python3 src/mock_dvr.py & node server.js 127.0.0.1:18089`.
   `tests/big_dvr.py` fakes a large one.
-- `tests/lint.sh` checks for undefined names (pyflakes, eslint). `tests/run_all.sh` runs every test (needs Playwright). CI runs them on each push, then builds and publishes the
-  image.
+- `node --test tests/*.test.js` runs the engine's unit tests (fast, no browser). `tests/lint.sh` checks for undefined
+  names (eslint). `tests/run_all.sh` runs the unit tests and every browser test (needs Python 3 and Playwright for
+  the fake DVR and the browser). CI runs them on each push, then builds and publishes the image.
 
 ## License
 

@@ -5,7 +5,7 @@ ok = lambda c, m: print(("PASS " if c else "FAIL ") + m)
 with sync_playwright() as p:
     b = p.chromium.launch(); pg = b.new_page(viewport={"width": 1400, "height": 900}); errs = []; pg.on("pageerror", lambda e: errs.append(str(e)))
     pg.goto("http://localhost:18090/"); pg.wait_for_selector("#dvrFix", timeout=20000)   # started pointing at nothing
-    ok(pg.locator(".loading").inner_text().count("Enter your DVR") == 1, "error screen asks for the address")
+    ok("Can't reach your Channels DVR" in pg.inner_text("#board") and pg.locator("#dvrFix").count() == 1, "error screen asks for the address")
     pg.fill("#dvrFix", "127.0.0.1:9"); pg.click("#dvrFixBtn"); pg.wait_for_timeout(1500)
     ok(pg.locator(".toast").last.inner_text().startswith("No Channels DVR answered"), "a wrong address is refused, nothing saved")
     pg.fill("#dvrFix", "127.0.0.1:18089"); pg.click("#dvrFixBtn"); pg.wait_for_selector(".ch", timeout=20000)

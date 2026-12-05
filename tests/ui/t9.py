@@ -6,7 +6,7 @@ def puts():
 with sync_playwright() as p:
     b=p.chromium.launch(); pg=b.new_page(viewport={"width":1600,"height":900})
     errs=[]; pg.on("pageerror",lambda e:errs.append(str(e)))
-    pg.goto("http://localhost:18090/"); pg.wait_for_selector(".ch"); pg.wait_for_timeout(800)
+    pg.goto("http://localhost:18090/"); pg.wait_for_selector(".ch"); pg.select_option("#collSel", "all"); pg.wait_for_timeout(600)  # first run: choose where to save; pg.wait_for_timeout(800)
     pg.click('[data-act="autofile"]'); pg.wait_for_selector('#modalBg.show'); pg.click('#modal [data-ok]'); pg.wait_for_timeout(1200)
     pg.click('#sourcesBtn'); pg.select_option('.srcrow[data-dev="M3U-Events"] .mode', "dynamic"); pg.click("[data-ok]"); pg.wait_for_timeout(300)
     print("toast:", pg.inner_text("#toast"))

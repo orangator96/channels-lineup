@@ -14,8 +14,8 @@ with sync_playwright() as p:
     ok(pg.locator("#helpBody table").count() >= 2 and pg.locator("#helpBody li").count() > 40, "tables and lists render")
     pg.click("#closeHelp")
     # context link from a dialog: Rules… → ? → Rules section, help above the dialog
-    pg.click('.col:has(.name:text-is("News")) .colmenu'); pg.click('#menu button:has-text("Rules…")'); pg.wait_for_selector("#modalBg.show")
-    pg.click('#modal .helpq'); pg.wait_for_timeout(600)
+    pg.click('.col:has(.name:text-is("News")) .gedit'); pg.wait_for_selector("#modalBg.show")
+    pg.click('#modal h4 .helpq'); pg.wait_for_timeout(600)
     top = pg.evaluate("document.getElementById('help-rules').getBoundingClientRect().top")
     ok(pg.is_visible("#help.show") and 0 <= top < 200, f"Rules ? opens help at Rules (top {round(top)})")
     ok(pg.evaluate("document.elementFromPoint(1200, 400).closest('#help') !== null"), "help is above the dialog")

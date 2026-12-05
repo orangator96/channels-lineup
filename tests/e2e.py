@@ -1,4 +1,3 @@
-import os
 import json, os, time, urllib.request, shutil
 from playwright.sync_api import sync_playwright
 B = "http://localhost:18090"; D = "http://127.0.0.1:18089"; LF = "/tmp/ld/channels_layout.json"
@@ -18,7 +17,7 @@ def where(L, name_part):
 ok = lambda c, m: print(("PASS " if c else "FAIL ") + m)
 with sync_playwright() as p:
     b = p.chromium.launch(); pg = b.new_page(viewport={"width": 1400, "height": 850}); errs = []; pg.on("pageerror", lambda e: errs.append(str(e)))
-    pg.goto(B); pg.wait_for_selector(".ch")
+    pg.goto(B); pg.wait_for_selector(".ch"); pg.select_option("#collSel", "all"); pg.wait_for_timeout(600)  # first run: choose where to save
     # dynamic event source in its own collection, then a first save from the app
     pg.evaluate("""async () => { await guidePromise; S.layout.dynamicSources = {"M3U-Events": {sort: "name"}}; await reapplyLayout();
         const g = S.layout.groups.find(g => g.id === S.layout.dynamicSources["M3U-Events"].group); g.saveTo = "own"; S.dirty = true;
@@ -68,15 +67,24 @@ with sync_playwright() as p:
     # source fails → whole run skipped
     open("/tmp/fail_TVE-Comcast", "w").write("x"); r = req("POST", B + "/local/update"); os.remove("/tmp/fail_TVE-Comcast")
     ok(r["status"] == "skipped" and "Couldn't load" in r["summary"], f"offline source skips: {r['summary']}")
+    # saving after updates switched off → filed on the board, DVR untouched
+    pg.goto(B); pg.wait_for_selector(".ch"); pg.wait_for_timeout(1500)
+    pg.evaluate("async () => { S.layout.autoSave = false; await writeLayout(); }")
+    json.dump({"add": [{"ID": "9006", "GuideNumber": "906", "GuideName": "France 24", "CallSign": "F24"}], "remove": []}, open("/tmp/extra.json", "w"))
+    n0 = puts(); r = req("POST", B + "/local/update")
+    ok(puts() == n0 and any("saving after updates is off" in s for s in r["skipped"]) and any(x["name"] == "France 24" for x in r["new"]), f"autoSave off: filed but not saved ({r['summary']})")
+    pg.goto(B); pg.wait_for_selector(".ch"); pg.wait_for_timeout(1500)
+    pg.evaluate("async () => { S.layout.autoSave = true; await writeLayout(); }")
     # unsaved changes in the page → layout updated, DVR untouched
     pg.goto(B); pg.wait_for_selector(".ch"); pg.wait_for_timeout(1500)
     pg.evaluate("async () => { const g = S.layout.groups[1]; moveUids([S.layout.members[g.id][0]], '__unsorted'); touch(); await flushLayout(); }")
     json.dump({"add": [{"ID": "9005", "GuideNumber": "905", "GuideName": "NHK World", "CallSign": "NHK"}], "remove": []}, open("/tmp/extra.json", "w"))
+    rev0 = pg.evaluate("S.layout.rev")
     n0 = puts(); r = req("POST", B + "/local/update")
     ok(puts() == n0 and any("unsaved" in s for s in r["skipped"]) and any(x["name"] == "NHK World" for x in r["new"]), f"unsaved edits: filed but not saved ({r['summary']})")
     # the page notices the background change and reloads; stale write is refused
     pg.wait_for_timeout(500)
-    st = pg.evaluate("async () => { const before = S.layout.rev; await refreshUpdate(true); await new Promise(r => setTimeout(r, 2500)); return [before, S.layout.rev, S.dirty, !!document.querySelector('.ch .nm') && [...document.querySelectorAll('.nm')].some(e => e.textContent === 'NHK World')]; }")
+    st = pg.evaluate("async () => { const before = " + str(rev0) + "; await refreshUpdate(true); await new Promise(r => setTimeout(r, 2500)); return [before, S.layout.rev, S.dirty, !!document.querySelector('.ch .nm') && [...document.querySelectorAll('.nm')].some(e => e.textContent === 'NHK World')]; }")
     ok(st[1] > st[0] and st[2] is True and st[3], f"page reloaded after background update (rev {st[0]}→{st[1]}, still unsaved={st[2]}, NHK shown={st[3]})")
     code = None
     try: req("PUT", B + "/local/layout", dict(lay(), rev=1))
