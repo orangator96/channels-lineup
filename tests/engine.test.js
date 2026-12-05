@@ -137,3 +137,30 @@ test("an update reports channels that are back on the DVR", async () => {
   assert.deepEqual(back.back.map(x => x.name), ["Two"]);
   assert.match(back.summary, /1 back on the DVR/);
 });
+
+test("a known network is filed by its name; the guide decides alone only when one kind clearly dominates", () => {
+  assert.equal(E.chanName("TNT HD"), "tnt");
+  assert.equal(E.chanName("A&E (East)"), "a e");
+  assert.equal(E.chanName("E!"), "e");
+  const L = E.seedLayoutRules(E.newLayout()), rules = new E.Rules(L);
+  const gname = gid => L.groups.find(g => g.id === gid).name;
+  const ch = (name, cats) => ({ uid: "T|" + name, deviceId: "TVE-X", name, callsign: "", number: "1", raw: {}, hdhr: false,
+    guide: { total: 100, cats, langs: {}, airs: [] } });
+  const where = c => { const r = rules.guess(c); return r && (r[0].gid ? gname(r[0].gid) : r[0].name); };
+  assert.equal(where(ch("TBS", { Movie: 45, Sitcom: 30, Sports: 25 })), "Entertainment"); // a movie night doesn't make it a movie channel
+  assert.equal(where(ch("TCM", { Sitcom: 60 })), "Movies");
+  assert.equal(where(ch("Some Channel", { Movie: 60, Sitcom: 40 })), "Movies"); // clear majority: the guide decides
+  assert.equal(where(ch("Daily News Now", { Sports: 40, Sitcom: 30, Documentary: 30 })), "News"); // mixed: the name first
+  assert.equal(where(ch("Zzz", { Sports: 45, Cooking: 30, Documentary: 25 })), "Sports"); // nothing else: the guide's largest
+});
+
+test("default rules added later reach an existing layout once", () => {
+  const L = E.seedLayoutRules(E.newLayout());
+  const old = { ...L, rules: L.rules.filter(r => r.kind !== "channel") };
+  delete old.seedsSeen;
+  E.seedLayoutRules(old);
+  assert.ok(old.rules.some(r => r.kind === "channel"));
+  old.rules = old.rules.filter(r => r.default !== "channel:Movies"); // you delete one
+  E.seedLayoutRules(old);
+  assert.ok(!old.rules.some(r => r.default === "channel:Movies"));
+});

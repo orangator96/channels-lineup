@@ -78,7 +78,7 @@ Undocumented; learned from other tools, the Channels forum and the real DVR.
 | `GET/PUT /dvr/collections/channels[/{slug}]`, `POST …/new` | collections; a PUT sends the whole object with `items` replaced |
 | `GET /settings` | `device.priority.*` (shown for reference), `clients.settings.global.lineup.merge_mode` (stacking) |
 | `GET /providers/m3u/sources/{name}`, `/devices/{id}/channels.m3u` | an M3U source's playlist (config, then the DVR's export) |
-| `GET /devices/ANY/guide/xmltv?duration=86400` (JSON `/devices/ANY/guide` fallback) | 24 h of guide data |
+| `GET /devices/ANY/guide/xmltv?duration=259200` (JSON `/devices/ANY/guide` fallback) | 3 days of guide data (`GUIDE_HOURS`) |
 | `GET /dvr/guide/stations` | every station in the DVR's lineups by Gracenote ID, with `affiliateCallSign` (CBS…) |
 | `GET /dvr/events/subscribe` | live events (SSE / JSON lines: `Type`, `Name`, `Value`) |
 | `GET /tms/stations/{callsign}` | Gracenote search by name (not used: `/dvr/guide/stations` covers it by ID) |
@@ -131,9 +131,12 @@ matched (`matchCollection`). New arrivals are filed by the rules once guide data
 network (DVR station list, then the channel's own affiliate field) → name rules for antenna → a network name
 in the name → a main channel (x.1) or call-sign name → Local Stations (unless guide data says Sports/Movies
 outright) → guide data ≥ 55% → the antenna group. Other channels: a local station carried by another source (its
-Gracenote ID is in an over-the-air lineup) → Local Stations; playlist group/genre (labels that aren't categories,
-like HD or a label on every channel of a source, are skipped; an unknown group becomes its own group) → guide data
-→ DVR categories → name rules. The defaults are seeded from tables in the engine and stored as ordinary rules;
+Gracenote ID is in an over-the-air lineup) → Local Stations; a known network by its whole name (`channel` rules,
+`chanName`) → playlist group/genre (labels that aren't categories, like HD or a label on every channel of a source,
+are skipped; an unknown group becomes its own group) → guide data when one group has ≥ 50% of the window → DVR
+categories → name rules → the guide's largest group (≥ 35%). The guide window is `GUIDE_HOURS` (3 days), so one
+evening of films doesn't make a network a movie channel. Default rule kinds added later reach existing layouts once
+(`seedsSeen`), so a default rule you deleted stays deleted. The defaults are seeded from tables in the engine and stored as ordinary rules;
 unedited defaults follow improvements, edited ones are yours (`hash` detects a newer default).
 
 **Proposals:** Auto-file, Re-file and Resolve duplicates list suggested moves with reasons; only ticked ones apply,

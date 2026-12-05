@@ -103,16 +103,19 @@ The rules of all groups are checked together and the first match decides:
 2. For **antenna** channels, in this order: the station's network, from the DVR's station list (KCVT → CBS, its
    7.2 → MeTV); name words, then a network name in the channel's name; then a station's main channel (7.1) or a
    channel named by its call sign (KCVT-HD) goes to the local group, the one marked **Antenna channels that nothing
-   else matches go here** (Local Stations); then guide data, if one category fills at least 55% of the next 24
-   hours; anything left goes to the local group. A local station from another source, such as YouTube TV's local
+   else matches go here** (Local Stations); then guide data, if one category fills at least 55% of the next 3
+   days; anything left goes to the local group. A local station from another source, such as YouTube TV's local
    CBS, also goes to the local group.
-3. For channels from **playlists**: the playlist group or genre. A playlist group no rule recognizes becomes a group
+3. **Known networks:** a channel whose whole name is a well-known network (TNT, ESPN, TCM, HGTV…) goes to that
+   network's group, whatever its listings hold this week.
+4. For channels from **playlists**: the playlist group or genre. A playlist group no rule recognizes becomes a group
    with that name (switch this off in ⚙ Settings → **New groups from playlist categories**). Labels that aren't
    categories are skipped: quality tags such as HD or 4K, catch-alls such as "General", and a label every
    channel of a source has.
-4. **Guide data:** the kind of program that fills most of the next 24 hours.
-5. **DVR categories:** categories the DVR itself lists for the channel.
-6. **Channel name or call sign.**
+5. **Guide data,** when one kind of program fills at least half of the next 3 days.
+6. **DVR categories:** categories the DVR itself lists for the channel.
+7. **Channel name or call sign.**
+8. **Guide data** again, for a mixed schedule: the kind of program that fills the most time.
 
 Within each step, rules you added are checked before the default rules. A channel no rule matches stays in Unsorted.
 
@@ -133,9 +136,10 @@ The dialog lists the group's rules. Each rule is either a word list or a rule wi
 
 | Kind | Matches |
 |---|---|
+| Known network | The channel's whole name, ignoring HD, East/West and punctuation (e.g. `tnt`, `a&e`) |
 | Channel name or call sign | Words in the channel's name or call sign |
 | Playlist group or genre | The M3U `group-title` or `tvc-guide-genres` of playlist channels |
-| Guide category | Gracenote categories of the programs the channel airs over the next 24 hours |
+| Guide category | Gracenote categories of the programs the channel airs over the next 3 days |
 | DVR channel category | Categories the DVR lists for the channel |
 | Broadcast network (antenna) | A local station's network (from the DVR's station list), or a network name in its name |
 | Guide language | The language of most of the channel's guide, e.g. `es` |
@@ -145,8 +149,8 @@ Each list matches its words one of four ways: **whole word** (`cnn` matches "CNN
 **is exactly**. Upper and lower case don't matter. A word written `/like this/` is a regular expression (shown in
 a code font).
 
-Two switches appear on some lists: **Also use for antenna channels** (name lists) and **Wins outright when it's at
-least half the day** (guide lists: the group wins whenever this category fills half of the next 24 hours, before
+Two switches appear on some lists: **Also use for antenna channels** (name lists) and **Wins outright when it fills at
+least half the listings** (guide lists: the group wins whenever this category fills half of the next 3 days, before
 any other category is considered).
 
 ### Rules with conditions

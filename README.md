@@ -24,9 +24,9 @@ channels come and go.
 
 - **Guided setup:** the first visit finds your DVR on the network, then walks through sources, where to save, which
   groups you want, and filing every channel.
-- **Rules for every group:** words in the channel name, playlist groups, Gracenote guide categories (what a
-  channel airs over the next 24 hours), antenna network affiliation, or your own conditions such as "name contains
-  4K" or "source is Pluto and guide is mostly News". The built-in categories are editable default rules.
+- **Rules for every group:** words in the channel name, well-known network names, playlist groups, Gracenote guide
+  categories (what a channel airs over the next 3 days), antenna network affiliation, or your own conditions such as
+  "name contains 4K" or "source is Pluto and guide is mostly News". The built-in categories are editable default rules.
 - **Moves are proposed, not made:** filing shows the moves with a switch for each, and nothing changes until
   you apply them.
 - **Duplicates across sources:** matched by Gracenote station ID, guide ID or name (a name match is checked against

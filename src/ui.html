@@ -186,6 +186,7 @@ body.nochrome #moreBtn{display:none}
 .toast.show{display:block}
 .toast.err{border-color:var(--bad);color:#ffd0d0}
 .toast.ok{border-color:var(--ok)}
+#bgWork{position:fixed;left:16px;bottom:14px;z-index:55;display:flex;align-items:center;gap:8px;padding:6px 12px;border-radius:999px;background:var(--panel2);border:1px solid var(--line);color:var(--muted);font-size:12.5px;box-shadow:0 4px 16px rgba(0,0,0,.35)}
 #busy{position:fixed;top:64px;left:50%;transform:translateX(-50%);z-index:60;display:flex;align-items:center;gap:8px;padding:7px 14px;border-radius:999px;background:var(--panel2);border:1px solid var(--accent);box-shadow:0 4px 18px #0008;font-size:13px}
 .spin{width:12px;height:12px;border-radius:50%;border:2px solid var(--accent);border-top-color:transparent;animation:spin .8s linear infinite;display:inline-block}
 @keyframes spin{to{transform:rotate(360deg)}}
@@ -352,11 +353,11 @@ body.nochrome #moreBtn{display:none}
   <h4>Loaded from your DVR</h4>
   <div id="dataConn" class="dp-row"></div>
   <div class="dp-row k" id="loadTimes"></div>
-  <div class="dp-row"><b>Guide data</b><br><span id="guideStatus">Reading…</span><br><span class="k">The next 24 hours of listings, used to tell what kind of programs each channel airs.</span></div>
+  <div class="dp-row"><b>Guide data</b><br><span id="guideStatus">Reading…</span><br><span class="k">The next 3 days of listings, used to tell what kind of programs each channel airs.</span></div>
   <div class="dp-row"><b>Playlists</b><br><span id="m3uStatus">—</span><br><span class="k">Categories (group-title) read from your M3U sources' playlists.</span></div>
   <div class="dp-row"><b>Logos</b><br><span id="logoStatus">—</span></div>
   <div id="notes"></div>
-  <div class="setbtns" style="margin-top:10px"><button id="reloadBtn" title="Reload sources and channels from the DVR"><i data-ic="refresh"></i>Reload channels</button><button id="guideBtn" title="Fetch the next 24h of guide data again">Re-read guide</button><button id="logosBtn" title="Fetch every channel logo again, for logos that changed or failed to load">Refresh logos</button></div>
+  <div class="setbtns" style="margin-top:10px"><button id="reloadBtn" title="Reload sources and channels from the DVR"><i data-ic="refresh"></i>Reload channels</button><button id="guideBtn" title="Fetch the next 3 days of guide data again">Re-read guide</button><button id="logosBtn" title="Fetch every channel logo again, for logos that changed or failed to load">Refresh logos</button></div>
 </div>
 <div id="hovercard"></div>
 
@@ -406,6 +407,7 @@ body.nochrome #moreBtn{display:none}
 <div class="modal-bg" id="modalBg"><div class="modal" id="modal"></div></div>
 <div class="toast" id="toast"></div>
 <div id="busy" style="display:none"><span class="spin"></span><span id="busyText">Working…</span></div>
+<div id="bgWork" style="display:none" title="Reading in the background: the board can be used meanwhile"><span class="spin"></span><span id="bgWorkText"></span></div>
 <input type="file" id="fileIn" accept="application/json" style="display:none">
 <input type="file" id="m3uIn" accept=".m3u,.m3u8,audio/x-mpegurl,text/plain" style="display:none">
 
@@ -598,7 +600,7 @@ function openDupDialog(uid) {
     ["Name", c => esc(c.name) + (c.callsign && c.callsign !== c.name ? ` <span class="k">(${esc(c.callsign)})</span>` : "")],
     ["Gracenote ID", c => esc(c.raw?.Station || "—")],
     ["Affiliate", c => esc(affiliateOf(c) || "—")],
-    ["Guide (24h)", c => c.guide ? esc(c.guideSummary || "") : "—"],
+    ["Guide (3 days)", c => c.guide ? esc(c.guideSummary || "") : "—"],
     ["Playlist group", c => esc(c.m3uGroup || "—")],
     ["Description", c => c.m3uDesc ? `<span class="k">${esc(c.m3uDesc.slice(0, 120))}${c.m3uDesc.length > 120 ? "…" : ""}</span>` : "—"],
     ["Source priority", c => prio(c) + (c === best ? " <b>(top)</b>" : "")],
@@ -685,15 +687,19 @@ function loadTimesText() {
     + (S.boardShownIn != null ? ` · board shown after ${sec(S.boardShownIn)}` : "");
 }
 function showLoadTimes() { const el = $("#loadTimes"); if (el) el.textContent = "Load times: " + loadTimesText(); }
-// Profile every channel from the DVR's Gracenote guide data (what it airs over the next 24h)
+// Profile every channel from the DVR's Gracenote guide data (what it airs over the next 3 days)
 let guidePromise = null;
 function loadGuide(refresh = false) {
   guidePromise = (async () => {
     $("#guideStatus").textContent = "Reading guide data…";
+    // shown while this runs in the background: the board stays usable, and filing waits for it (guidePromise)
+    const bg = t => { $("#bgWorkText").textContent = t; $("#bgWork").style.display = t ? "" : "none"; };
     try {
       const snap = S.snap;
+      bg("Reading playlists…");
       await snap.extras; // playlists and station details first: they arrive sooner and the guide is matched after them
       if (snap === S.snap && !snap.extrasShown) { snap.extrasShown = true; mergeDerived(snap.derivedJson()); takeGuesses(guessesNow()); showExtras(); refreshAnalysis(); render(); }
+      bg(`Reading ${Engine.GUIDE_HOURS / 24} days of guide data…`);
       const info = await S.snap.loadGuide(refresh);
       const r = { ...guessesNow(), guide: info, channels: S.snap.derivedJson() };
       mergeDerived(r.channels); takeGuesses(r);
@@ -702,6 +708,7 @@ function loadGuide(refresh = false) {
       if (!g.available) console.warn("guide profile notes", g.notes);
       render(); showLoadTimes();
     } catch (e) { $("#guideStatus").textContent = "Guide data unavailable"; console.warn(e); }
+    finally { bg(""); }
   })();
   return guidePromise;
 }
@@ -1092,7 +1099,7 @@ function cardHTML(c) {
     ${unsorted ? "" : row("Placed by", esc(c.why))}
     ${row("DVR categories", esc((c.categories || []).filter(Boolean).join(", ")))}
     ${row("M3U group", esc(c.m3uGroup))}${row("Genres", esc(c.m3uGenres))}
-    ${c.guide ? row("Guide (24h)", esc(c.guideSummary || "") + (c.guideType ? ` → ${esc(c.guideType.type)}` : "")) : ""}
+    ${c.guide ? row("Guide (3 days)", esc(c.guideSummary || "") + (c.guideType ? ` → ${esc(c.guideType.type)}` : "")) : ""}
     ${guideNext(c)}
     ${Engine.gnId(c) ? row("Gracenote ID", esc(Engine.gnId(c))) : row("Source's channel ID", esc(c.raw?.Station))}${row("Affiliate", esc(affiliateOf(c)))}
 
@@ -1697,9 +1704,10 @@ function proposalDialog(title, intro, items, doneMsg, top = "", back = null) {
 // ---- Rules… : what sends channels to a group. The built-in categories are just default rules (src/engine.js → Rules);
 // the engine evaluates them. Your own rules are checked first, then the defaults.
 const RULE_KIND_LABEL = {
+  channel: ["Known network", "The channel's whole name is one of these (ignoring HD, East/West and punctuation): well-known networks such as TNT or ESPN, filed by what they are whatever today's listings hold."],
   names: ["Channel name or call sign", "Words in the channel's name or call sign."],
   playlist: ["Playlist group or genre", "The M3U group-title / tvc-guide-genres of channels from playlists."],
-  guide: ["Guide category", "Gracenote categories of what the channel airs over the next 24 hours."],
+  guide: ["Guide category", "Gracenote categories of what the channel airs over the next 3 days."],
   categories: ["DVR channel category", "Categories the DVR itself lists for the channel."],
   networks: ["Broadcast network (antenna)", "Antenna channels affiliated with these networks, by the DVR's affiliate data or the name."],
   language: ["Guide language", "Channels whose guide is mostly in this language (e.g. es)."],
@@ -1785,7 +1793,7 @@ function rulesDialog(g, opts = {}) {
       <div class="k" style="margin:-4px 0 6px">${esc(help)}</div>
       <div class="terms">${(r.terms || []).map(t => termHtml(t, r.mode || "word")).join("")}<input type="text" data-addterm="${ri}" placeholder="add…  (Enter)"></div>
       ${r.kind === "names" ? `<label class="opt"><input type="checkbox" data-flag="antenna" data-fr="${ri}"${r.antenna === false ? "" : " checked"}>Also use for antenna channels</label>` : ""}
-      ${r.kind === "guide" ? `<label class="opt"><input type="checkbox" data-flag="outright" data-fr="${ri}"${r.outright ? " checked" : ""}>Wins outright when it's at least half the day</label>` : ""}
+      ${r.kind === "guide" ? `<label class="opt"><input type="checkbox" data-flag="outright" data-fr="${ri}"${r.outright ? " checked" : ""}>Wins outright when it fills at least half the listings</label>` : ""}
       ${r.newerDefault ? `<div class="k" style="color:var(--warn);margin-top:6px">The default for this rule has changed since you edited it. Restore defaults to take the new one.</div>` : ""}</div>`;
   };
   const body = () => `<div class="k" style="margin-bottom:6px">A channel goes to <b>${esc(g.name || "this group")}</b> when one of these rules matches it. Your own rules are checked before the defaults; among groups, the first match wins.</div>

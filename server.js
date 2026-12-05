@@ -426,7 +426,7 @@ async function fetchImgNow(url) {
 let guideInflight = null;
 function guideFor(refresh) {
   if (guideInflight && (!refresh || guideInflight.refresh)) return guideInflight.p;
-  const p = E.guideProfiles(io, 24, refresh).finally(() => { if (guideInflight && guideInflight.p === p) guideInflight = null; });
+  const p = E.guideProfiles(io, E.GUIDE_HOURS, refresh).finally(() => { if (guideInflight && guideInflight.p === p) guideInflight = null; });
   guideInflight = { refresh, p };
   return p;
 }

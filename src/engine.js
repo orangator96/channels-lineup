@@ -141,7 +141,36 @@ const collName = c => (c && (c.name || c.title || c.slug)) || null;
 // ---------------------------------------------------------------- Rules
 // Where a channel goes is decided by layout.rules: one list of rules, each belonging to a group. The built-in
 // categories are just the default rules (seeded from the tables above), stored and edited like any other.
-const RULE_KINDS = ["custom", "networks", "names", "playlist", "guide", "language", "categories"];
+const RULE_KINDS = ["custom", "networks", "channel", "names", "playlist", "guide", "language", "categories"];
+// How long a stretch of guide data is profiled: long enough that one evening of films doesn't make a network a
+// movie channel
+const GUIDE_HOURS = 72;
+// A channel's whole name, compared with the known-network rules: lower case, no HD/East/West, punctuation as spaces
+// ("TNT HD" → "tnt", "A&E" → "a e", "E!" → "e")
+const chanName = n => String(n || "").toLowerCase().replace(/\((east|west|pacific|hd)\)/g, " ").replace(/[^a-z0-9]+/g, " ")
+  .replace(/\b(hd|hdtv|east|west|pacific)\b/g, " ").replace(/\s+/g, " ").trim();
+// Well-known networks by their whole name: what they are, whatever today's listings happen to hold (TNT and TBS
+// air plenty of films and games, but they're general entertainment)
+const KNOWN_CHANNELS = [
+  ["Entertainment", ["tbs", "tnt", "usa", "usa network", "fx", "fxx", "amc", "bravo", "freeform", "paramount network", "syfy", "ifc",
+    "sundance", "sundancetv", "sundance tv", "bbc america", "comedy central", "lifetime", "oxygen", "we tv", "wetv", "pop", "pop tv",
+    "reelz", "a e", "ae", "bet", "vh1", "e", "e entertainment", "own", "trutv", "tru tv", "game show network", "gsn", "ion", "ion television",
+    "investigation discovery", "id", "cmt", "mtv", "tlc"]],
+  ["Movies", ["tcm", "turner classic movies", "fxm", "fx movie channel", "hallmark channel", "hallmark movies mysteries",
+    "hallmark movies and mysteries", "hallmark family", "lmn", "lifetime movie network", "lifetime movies", "hbo", "cinemax", "showtime",
+    "starz", "starz encore", "mgm", "the movie channel", "flix", "sony movies", "great american family"]],
+  ["Sports", ["espn", "espn2", "espnu", "espnews", "espn deportes", "sec network", "acc network", "big ten network", "btn", "fs1", "fs2",
+    "fox sports 1", "fox sports 2", "nfl network", "nba tv", "mlb network", "nhl network", "golf channel", "golf", "tennis channel",
+    "cbs sports network", "cbssn", "nbc sports", "fox soccer plus", "bein sports"]],
+  ["News", ["cnn", "hln", "msnbc", "ms now", "fox news", "fox news channel", "fox business", "fox business network", "cnbc", "newsmax",
+    "newsnation", "bloomberg", "bloomberg tv", "cbs news", "abc news live", "nbc news now", "bbc news", "the weather channel", "weather channel", "c span", "cspan"]],
+  ["Kids & Family", ["disney channel", "disney junior", "disney xd", "nickelodeon", "nick", "nick jr", "nicktoons", "teennick", "cartoon network",
+    "boomerang", "universal kids", "pbs kids", "baby first", "babyfirst"]],
+  ["Documentary & Learning", ["discovery", "discovery channel", "history", "history channel", "nat geo", "national geographic", "nat geo wild",
+    "smithsonian channel", "science", "science channel", "animal planet", "discovery family", "american heroes channel", "ahc"]],
+  ["Lifestyle", ["hgtv", "food network", "travel channel", "cooking channel", "magnolia network", "diy", "destination america", "outdoor channel"]],
+  ["Classic TV", ["tv land", "metv", "me tv", "cozi", "cozi tv", "antenna tv", "catchy comedy", "heroes icons", "h i"]],
+];
 // Playlist group titles that say nothing about content (quality tags, catch-alls): never made into groups
 const GENERIC_PLAYLIST = /^(undefined|none|other|others|misc|miscellaneous|all|channels?|general|default|uncategori[sz]ed|unknown|live|live tv|tv|fast|free|hd|sd|fhd|uhd|4k|8k|hevc|h\.?26[45]|1080p?|720p?|backup)$/i;
 const META = /([.^$*+?{}\[\]\\|()])/g;
@@ -194,6 +223,7 @@ function patternTerms(p) {
 const seedHash = r => sha1(pyDumps([r.mode, r.terms])).slice(0, 10);
 function makeSeedRules() {
   const seeds = [{ kind: "networks", type: "Locals", ...patternTerms(NETWORK_RE) }];
+  for (const [t, names] of KNOWN_CHANNELS) seeds.push({ kind: "channel", type: t, mode: "exact", terms: names });
   for (const [t, rx] of TYPE_RULES) seeds.push({ kind: "names", type: t, ...patternTerms(rx), ...(t === "Entertainment" ? { antenna: false } : {}) });
   for (const [t, rx] of GENRE_RULES) seeds.push({ kind: "playlist", type: t, ...patternTerms(rx) });
   for (const [t, rx] of GUIDE_RULES) seeds.push({ kind: "guide", type: t, ...patternTerms(rx), ...(t === "Movies" || t === "Sports" ? { outright: true } : {}) });
@@ -258,7 +288,8 @@ class Rules {
     (L.rules || []).forEach((r, i) => {
       if (!pos.has(r.group) || !byKind[r.kind] || r.off) return;
       const order = r.default ? [1, r.seed || 0, 0] : [0, pos.get(r.group), i];
-      const item = { ...r, _order: order, _rx: r.kind === "custom" ? null : compileTerms(r.mode || "word", r.terms || []) };
+      const terms = r.kind === "channel" ? (r.terms || []).map(t => /^\/.+\/$/.test(String(t)) ? t : chanName(t)) : (r.terms || []);
+      const item = { ...r, _order: order, _rx: r.kind === "custom" ? null : compileTerms(r.mode || "word", terms) };
       if (r.kind === "custom" || item._rx) byKind[r.kind].push(item);
     });
     for (const k in byKind) sortBy(byKind[k], r => r._order);
@@ -284,7 +315,7 @@ class Rules {
     }
     return [null, null];
   }
-  // The group this channel's guide content points to, and its share of the next 24h
+  // The group this channel's guide content points to, and its share of the guide window (GUIDE_HOURS)
   guideType(c) {
     const g = c.guide;
     if (!g || !g.total) return null;
@@ -341,13 +372,14 @@ class Rules {
       const outright = gt && gt.share >= 0.55 && this.k.guide.some(r => r.group === gt.gid && r.outright);
       if (this.antennaGroup && !aff && !outright && (/\.1$/.test(c.number) || CALL_SIGN.test(String(c.name).trim())))
         return G(this.antennaGroup, /\.1$/.test(c.number) ? "antenna: a station's main channel" : "antenna: named by its call sign");
-      if (gt && gt.share >= 0.55) return G(gt.gid, `antenna, guide data: ${pyRound(100 * gt.share)}% of the next 24h`);
+      if (gt && gt.share >= 0.55) return G(gt.gid, `antenna, guide data: ${pyRound(100 * gt.share)}% of the next ${GUIDE_HOURS / 24} days`);
       if (this.antennaGroup) return G(this.antennaGroup, "antenna channel, no network or content match");
       return null;
     }
     if (known && c.ota) { // a local station carried by another source (e.g. YouTube TV's local CBS)
       [r, m] = this.first("networks", known); if (r) return G(r.group, `local ${known} station`);
     }
+    [r, m] = this.first("channel", chanName(c.name)); if (r) return G(r.group, `known network “${c.name}”`);
     const grp = c.m3uGroup || "", gen = c.m3uGenres || "";
     if (grp || gen) {
       if (asIs && grp) return [{ name: firstGroup(grp) }, `M3U group “${grp}”`];
@@ -358,12 +390,14 @@ class Rules {
       if (grp && this.L.playlistGroups !== false && !GENERIC_PLAYLIST.test(firstGroup(grp).trim()) && !this.vague.has(c.deviceId + "\u0000" + grp))
         return [{ name: firstGroup(grp) }, `M3U group “${grp}”`];
     }
-    const gt = this.guideType(c);
-    if (gt) return G(gt.gid, `guide data: ${pyRound(100 * gt.share)}% of the next 24h`);
+    // the guide decides when one kind of programme clearly dominates; a mixed schedule only as a last resort
+    const gt = this.guideType(c), gwhy = gt && `guide data: ${pyRound(100 * gt.share)}% of the next ${GUIDE_HOURS / 24} days`;
+    if (gt && gt.share >= 0.5) return G(gt.gid, gwhy);
     const cats = (c.categories || []).map(jstr).join(" ").toLowerCase();
     if (cats) { [r, m] = this.first("categories", cats); if (r) return G(r.group, "channel categories from the DVR"); }
     [r, m] = this.first("names", hay);
     if (r) return G(r.group, `name matches “${m[0]}”`);
+    if (gt) return G(gt.gid, gwhy);
     return null;
   }
   gname(gid) { return (this.L.groups.find(g => g.id === gid) || { name: "?" }).name; }
@@ -387,6 +421,14 @@ function seedLayoutRules(L) {
       if (gid) { const g = byId.get(gid); if (!("defaultType" in g)) g.defaultType = s.type; L.rules.push(seedCopy(s, gid)); }
     }
     if (!("antennaGroup" in L)) L.antennaGroup = gidFor("Locals");
+  }
+  // Default rules added in a later version reach existing layouts once (seedsSeen); one you deleted stays deleted
+  if (!Array.isArray(L.seedsSeen)) L.seedsSeen = SEED_RULES.filter(s => s.kind !== "channel").map(s => s.default);
+  for (const s of SEED_RULES) {
+    if (L.seedsSeen.includes(s.default)) continue;
+    L.seedsSeen.push(s.default);
+    const g = groups.find(g => g.defaultType === s.type);
+    if (g && !L.rules.some(r => r.default === s.default)) L.rules.push(seedCopy(s, g.id));
   }
   L.rules = L.rules.filter(r => byId.has(r.group)); // a deleted group takes its rules with it
   if (!byId.has(L.antennaGroup)) L.antennaGroup = null;
@@ -470,7 +512,7 @@ async function m3uForDevice(io, deviceId) {
 }
 
 // ---------------------------------------------------------------- Guide (Gracenote) profiling
-// What each channel airs over the next 24h, as seconds per category: [{keys, total, cats, langs}]
+// What each channel airs over the guide window, as seconds per category: [{keys, total, cats, langs, airs}]
 const XML_ENT = { amp: "&", lt: "<", gt: ">", quot: '"', apos: "'" };
 const unxml = s => String(s).replace(/&(#x[0-9a-f]+|#\d+|amp|lt|gt|quot|apos);/gi, (m, e) =>
   e[0] === "#" ? String.fromCodePoint(e[1].toLowerCase() === "x" ? parseInt(e.slice(2), 16) : parseInt(e.slice(1), 10)) : XML_ENT[e.toLowerCase()]);
@@ -538,14 +580,14 @@ function profilesFromJson(data) {
   return out;
 }
 const guideCache = new Map(); // per io: {at, data} (an hour)
-async function guideProfiles(io, hours = 24, refresh = false) {
+async function guideProfiles(io, hours = GUIDE_HOURS, refresh = false) {
   const key = io.cacheKey || io, hit = guideCache.get(key);
   if (!refresh && hit && Date.now() / 1000 - hit.at < 3600) return hit.data;
   const notes = []; let profiles = [], origin = null;
-  try { profiles = profilesFromXmltv(await io.text(`/devices/ANY/guide/xmltv?duration=${hours * 3600}`, { timeout: 120 })); origin = "xmltv"; }
+  try { profiles = profilesFromXmltv(await io.text(`/devices/ANY/guide/xmltv?duration=${hours * 3600}`, { timeout: 300 })); origin = "xmltv"; }
   catch (e) { notes.push(`xmltv: ${errText(e)}`); }
   if (!profiles.length) {
-    try { profiles = profilesFromJson(JSON.parse(await io.text(`/devices/ANY/guide?duration=${hours * 3600}`, { timeout: 120 }))); origin = "json"; }
+    try { profiles = profilesFromJson(JSON.parse(await io.text(`/devices/ANY/guide?duration=${hours * 3600}`, { timeout: 300 }))); origin = "json"; }
     catch (e) { notes.push(`json: ${errText(e)}`); }
   }
   const data = { profiles, origin, hours, notes };
@@ -736,7 +778,7 @@ class Snapshot {
   }
   // A playlist file read in the page (Sources… → Advanced): groups for non-antenna channels
   importM3u(entries) { return this.applyM3u(entries, c => !c.hdhr); }
-  // Profile every channel from the DVR's Gracenote guide data (what it airs over the next 24h)
+  // Profile every channel from the DVR's Gracenote guide data (what it airs over the next few days)
   async loadGuide(refresh = false) {
     if (this.guideLoaded && !refresh) return this.guideInfo;
     if (this._guideP && !refresh) return this._guideP;
@@ -744,7 +786,7 @@ class Snapshot {
       let profiles, r;
       try {
         const t0 = Date.now();
-        r = await (this.io.guide ? this.io.guide(refresh) : guideProfiles(this.io, 24, refresh));
+        r = await (this.io.guide ? this.io.guide(refresh) : guideProfiles(this.io, GUIDE_HOURS, refresh));
         profiles = r.profiles || [];
         if (this.timing) this.timing.guide = Date.now() - t0;
         this.log(`Guide data: ${profiles.length} stations read in ${Date.now() - t0} ms` + (!profiles.length ? ` (${(r.notes || []).join("; ").slice(0, 300)})` : ""));
@@ -1562,7 +1604,7 @@ async function layoutOp(snap, L, op, body = {}, collections = null) {
 }
 
 return {
-  UNSORTED, EXCLUDED, PALETTE, DEFAULT_GROUPS, TYPE_DEFAULT_NAMES, RULE_KINDS, SEED_RULES, SEED_BY_KEY, GENERIC_PLAYLIST, GUIDE_SKIP,
+  UNSORTED, EXCLUDED, PALETTE, DEFAULT_GROUPS, TYPE_DEFAULT_NAMES, RULE_KINDS, GUIDE_HOURS, chanName, SEED_RULES, SEED_BY_KEY, GENERIC_PLAYLIST, GUIDE_SKIP,
   jstr, numVal, nat, pyRound, pyDumps, sha1, seedHash, sortBy, newId, isHdhr, isM3u, normName, firstGroup, collName, quote,
   termFrag, compileTerms, badTerm, patternTerms, condText, COND_FIELDS, Rules, seedLayoutRules, defaultRulesFor,
   parseM3u, m3uForDevice, profilesFromXmltv, profilesFromJson, guideProfiles, guideSummary, guideCache,
