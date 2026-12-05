@@ -1611,13 +1611,16 @@ $("#saveBtn").addEventListener("click", async e => {
 }, true);
 $("#saveBtn").addEventListener("click", async () => {
   try { S.collections = await api("/dvr/collections/channels"); } catch {}
-  await engineOp("match"); if (S.deletedWarn) { render(); toast(S.deletedWarn, "err"); S.deletedWarn = null; }
+  // re-reading the collection can add entries that are in it but not on the DVR (shown as missing in Unsorted):
+  // redraw, so the board matches what the dialog counts
+  await engineOp("match"); render(); if (S.deletedWarn) { toast(S.deletedWarn, "err"); S.deletedWarn = null; }
   const plan = await savePlan();
   const key = p => p.main ? "main" : p.gid, many = plan.length > 1;
   // one row per collection; with several, each has a switch (on by default) so you can save just some of them
   const li = plan.map(p => `<label class="setrow saverow"${many ? "" : ' style="cursor:default"'}>${many ? `<input type="checkbox" data-save="${esc(key(p))}" checked>` : ""}<span><b>${esc(p.name)}</b>: ${p.items.length} channels${p.main ? (() => { // say how many of them are Unsorted, since those are saved too
-      const un = (S.planSections || []).find(x => x.gid === UNSORTED)?.uids.length || 0;
-      return un ? ` (${p.items.length - un} in your groups + ${un} unsorted, ${unsortedWhere()})` : " (your groups)"; })() : ` (group “${esc(p.group.name)}”)`}${p.create ? " · <i>will be created (then add it in Channels: Settings → Channel Collections)</i>" : ""}${p.adopt ? ` · <span style="color:var(--warn)">already exists in Channels; its channels will be replaced</span>` : ""}${p.edited ? ` · <span style="color:var(--warn)">edited in Channels since your last save; will be overwritten</span>` : ""}</span></label>`).join("");
+      const us = (S.planSections || []).find(x => x.gid === UNSORTED)?.uids || [], un = us.length;
+      const miss = us.filter(u => S.channels.get(u)?.missing).length;
+      return un ? ` (${p.items.length - un} in your groups + ${un} unsorted${miss ? `, ${miss} of them missing from the DVR` : ""}, ${unsortedWhere()})` : " (your groups)"; })() : ` (group “${esc(p.group.name)}”)`}${p.create ? " · <i>will be created (then add it in Channels: Settings → Channel Collections)</i>" : ""}${p.adopt ? ` · <span style="color:var(--warn)">already exists in Channels; its channels will be replaced</span>` : ""}${p.edited ? ` · <span style="color:var(--warn)">edited in Channels since your last save; will be overwritten</span>` : ""}</span></label>`).join("");
   const anyEdited = plan.some(p => p.edited || p.adopt);
   confirm2("Save to Channels DVR", `This replaces the channel list of ${many ? `these ${plan.length} collections. Switch off any you don't want to save now` : "this collection"}:<div style="margin:8px 0 0">${li}</div>` +
     (anyEdited ? `<p style="color:var(--warn)">The current contents of the marked collection${plan.filter(p => p.edited || p.adopt).length > 1 ? "s" : ""} will be replaced. A copy of what's there now is kept (Managed collections… → Versions).</p>` : ""), anyEdited ? "Overwrite and save" : "Save",
