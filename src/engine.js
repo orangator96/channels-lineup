@@ -154,7 +154,7 @@ const chanName = n => String(n || "").toLowerCase().replace(/\((east|west|pacifi
 const KNOWN_CHANNELS = [
   ["Entertainment", ["tbs", "tnt", "usa", "usa network", "fx", "fxx", "amc", "bravo", "freeform", "paramount network", "syfy", "ifc",
     "sundance", "sundancetv", "sundance tv", "bbc america", "comedy central", "lifetime", "oxygen", "we tv", "wetv", "pop", "pop tv",
-    "reelz", "a e", "ae", "bet", "vh1", "e", "e entertainment", "own", "trutv", "tru tv", "game show network", "gsn", "ion", "ion television",
+    "reelz", "a e", "ae", "aetv", "tru", "bbca", "bet", "vh1", "e", "e entertainment", "own", "trutv", "tru tv", "game show network", "gsn", "ion", "ion television",
     "investigation discovery", "id", "cmt", "mtv"]],
   ["Movies", ["tcm", "turner classic movies", "fxm", "fx movie channel", "hallmark channel", "hallmark movies mysteries",
     "hallmark movies and mysteries", "hallmark family", "lmn", "lifetime movie network", "lifetime movies", "hbo", "cinemax", "showtime",
@@ -166,7 +166,7 @@ const KNOWN_CHANNELS = [
     "newsnation", "bloomberg", "bloomberg tv", "cbs news", "abc news live", "nbc news now", "bbc news", "the weather channel", "weather channel", "c span", "cspan"]],
   ["Kids & Family", ["disney channel", "disney junior", "disney xd", "nickelodeon", "nick", "nick jr", "nicktoons", "teennick", "cartoon network",
     "boomerang", "universal kids", "pbs kids", "baby first", "babyfirst"]],
-  ["Documentary & Learning", ["discovery", "discovery channel", "history", "history channel", "nat geo", "national geographic", "nat geo wild",
+  ["Documentary & Learning", ["discovery", "discovery channel", "history", "history channel", "nat geo", "natgeo", "national geographic", "nat geo wild", "natgeowild",
     "smithsonian channel", "science", "science channel", "animal planet", "discovery family", "american heroes channel", "ahc"]],
   ["Lifestyle", ["tlc", "hgtv", "food network", "travel channel", "cooking channel", "magnolia network", "diy", "destination america", "outdoor channel"]],
   ["Classic TV", ["tv land", "metv", "me tv", "cozi", "cozi tv", "antenna tv", "catchy comedy", "heroes icons", "h i"]],
