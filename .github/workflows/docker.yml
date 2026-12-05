@@ -1,11 +1,12 @@
 # On every push: lint, run the tests against the mock DVR, then build the image (amd64 + arm64)
 # and publish it to ghcr.io/<owner>/<repo>. Portainer pulls it from there.
-# A push to a test branch (node-engine) publishes it under the branch name; only main is `latest`.
+# Branches: main is `latest`; dev (the test branch) is published as `dev`; any other branch (feature branches) and
+# pull requests are tested but publish nothing.
 # A tag like v0.2.0 publishes that version too (and must match the version in package.json).
 name: Build image
 on:
   push:
-    branches: [main, node-engine]
+    branches: ["**"]
     tags: ["v*"]
   pull_request:
   workflow_dispatch:
@@ -50,7 +51,7 @@ jobs:
           tests/run_all.sh
   image:
     needs: test
-    if: github.event_name != 'pull_request'
+    if: github.event_name != 'pull_request' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/dev' || startsWith(github.ref, 'refs/tags/v'))
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v6

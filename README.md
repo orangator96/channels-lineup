@@ -159,7 +159,10 @@ problem, use ⚙ Settings → About → **Copy diagnostics…** and
   `tests/big_dvr.py` fakes a large one.
 - `node --test tests/*.test.js` runs the engine's unit tests (fast, no browser). `tests/lint.sh` checks for undefined
   names (eslint). `tests/run_all.sh` runs the unit tests and every browser test (needs Python 3 and Playwright for
-  the fake DVR and the browser). CI runs them on each push, then builds and publishes the image.
+  the fake DVR and the browser). CI runs them on every push and pull request.
+- Branches: `main` is the release (image `:latest`); `dev` is for testing changes before they're released (image
+  `:dev`); other branches (features) and pull requests are tested but publish no image. A tag such as `v0.2.0` also
+  publishes that version.
 
 ## License
 
