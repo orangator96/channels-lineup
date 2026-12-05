@@ -155,7 +155,7 @@ const KNOWN_CHANNELS = [
   ["Entertainment", ["tbs", "tnt", "usa", "usa network", "fx", "fxx", "amc", "bravo", "freeform", "paramount network", "syfy", "ifc",
     "sundance", "sundancetv", "sundance tv", "bbc america", "comedy central", "lifetime", "oxygen", "we tv", "wetv", "pop", "pop tv",
     "reelz", "a e", "ae", "bet", "vh1", "e", "e entertainment", "own", "trutv", "tru tv", "game show network", "gsn", "ion", "ion television",
-    "investigation discovery", "id", "cmt", "mtv", "tlc"]],
+    "investigation discovery", "id", "cmt", "mtv"]],
   ["Movies", ["tcm", "turner classic movies", "fxm", "fx movie channel", "hallmark channel", "hallmark movies mysteries",
     "hallmark movies and mysteries", "hallmark family", "lmn", "lifetime movie network", "lifetime movies", "hbo", "cinemax", "showtime",
     "starz", "starz encore", "mgm", "the movie channel", "flix", "sony movies", "great american family"]],
@@ -168,7 +168,7 @@ const KNOWN_CHANNELS = [
     "boomerang", "universal kids", "pbs kids", "baby first", "babyfirst"]],
   ["Documentary & Learning", ["discovery", "discovery channel", "history", "history channel", "nat geo", "national geographic", "nat geo wild",
     "smithsonian channel", "science", "science channel", "animal planet", "discovery family", "american heroes channel", "ahc"]],
-  ["Lifestyle", ["hgtv", "food network", "travel channel", "cooking channel", "magnolia network", "diy", "destination america", "outdoor channel"]],
+  ["Lifestyle", ["tlc", "hgtv", "food network", "travel channel", "cooking channel", "magnolia network", "diy", "destination america", "outdoor channel"]],
   ["Classic TV", ["tv land", "metv", "me tv", "cozi", "cozi tv", "antenna tv", "catchy comedy", "heroes icons", "h i"]],
 ];
 // Playlist group titles that say nothing about content (quality tags, catch-alls): never made into groups
