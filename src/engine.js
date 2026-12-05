@@ -881,7 +881,7 @@ function analyzeDups(ch, prio, L, stackFound = null) {
 // ---------------------------------------------------------------- Lineup: your layout applied to the channels
 function newLayout() {
   const groups = DEFAULT_GROUPS.map((n, i) => ({ id: newId(), name: TYPE_DEFAULT_NAMES[n] || n, color: PALETTE[i % PALETTE.length] }));
-  return { groups, members: {}, collection: null, includeUnsorted: true, typeGroups: Object.fromEntries(DEFAULT_GROUPS.map((n, i) => [n, groups[i].id])) };
+  return { groups, members: {}, collection: null, unsortedPlace: "start", typeGroups: Object.fromEntries(DEFAULT_GROUPS.map((n, i) => [n, groups[i].id])) };
 }
 const emptyLog = () => ({ new: [], gone: [], removed: [], back: [], saved: [], skipped: [], notes: [] });
 const devOf = u => u.includes("|") ? u.slice(0, u.indexOf("|")) : u;

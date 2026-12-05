@@ -629,7 +629,9 @@ async function loadAll() {
   // the DVR's channels and playlist categories, read by the engine; collections and settings alongside
   const [layout, collections, cfg] = await Promise.all([api("/local/layout"), api("/dvr/collections/channels"), api("/local/config")]);
   S.layout = layout;
-  S.firstRun = !Array.isArray(layout?.known) && cfg.setup !== false; // never opened before: offer the setup (tests turn it off)
+  // Setup is offered until it has been shown once, unless a collection is already chosen (tests turn it off). Not
+  // "never opened": a first visit that didn't get as far as setup (a slow DVR, a closed tab) still gets it next time.
+  S.firstRun = cfg.setup !== false && !layout?.setupSeen && !layout?.collection;
   // The board shows once the channel lists are in; playlists, station details and guide data follow (loadGuide)
   S.loadStart = S.loadStart || performance.now();
   S.snap = await new Engine.Snapshot(pageIo).load(layout, { deferExtras: true });
@@ -2102,6 +2104,9 @@ $("#startOver").addEventListener("click", () => modal(`<h3>Start over</h3>
 // First-run setup: Sources → Save to → Groups → Auto-file, with Back on every step after the first. W remembers
 // the answers, so going back shows them again (and doesn't create the collection twice).
 function firstRunSetup() {
+  S.layout.setupSeen = true;
+  S.layout.unsortedPlace ??= "start"; // everything starts in Unsorted: show it first
+  persistLayout(); render();
   const steps = n => `<div class="steps">${["Sources", "Save to", "Groups", "Auto-file"].map((t, i) => `${i ? `<span class="line"></span>` : ""}<span class="st${i + 1 === n ? " on" : i + 1 < n ? " done" : ""}"><span class="n">${i + 1 < n ? "✓" : i + 1}</span>${t}</span>`).join("")}</div>`;
   const W = { dest: "new", name: "All Channels", old: S.collections[0]?.slug || "", created: null, suggested: false };
   const step1 = () => {
