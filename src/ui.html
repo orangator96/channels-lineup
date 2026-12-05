@@ -1023,7 +1023,10 @@ function visible(c) {
   return true;
 }
 function chHTML(c, numbering = false) {
-  const logo = c.logo ? `<div class="logo${S.logoTone?.[c.logo] === "dark" ? " darklogo" : ""}"><img src="${esc(logoSrc(c.logo))}" data-u="${esc(c.logo)}" loading="lazy" alt="" onload="checkLogo(this)" onerror="logoFallback(this)"></div>` : `<div class="logo"></div>`;
+  // A logo already shown once is drawn straight away (not lazily) with its zoom already applied, so redrawing the
+  // board (after a save, a move, arranging groups) doesn't make logos blink or jump
+  const seen = S.logoSeen?.has(c.logo), xf = seen && S.logoXf?.[logoXfKey(c.logo)];
+  const logo = c.logo ? `<div class="logo${S.logoTone?.[c.logo] === "dark" ? " darklogo" : ""}"><img src="${esc(logoSrc(c.logo))}" data-u="${esc(c.logo)}" loading="${seen ? "eager" : "lazy"}" decoding="${seen ? "sync" : "async"}"${xf ? ` style="transform:${xf}"` : ""} alt="" onload="checkLogo(this)" onerror="logoFallback(this)"></div>` : `<div class="logo"></div>`;
   const ov = S.layout.ord?.[c.uid] ?? "", bad = ov !== "" && !isFinite(parseFloat(ov));
   const ord = numbering ? `<input type="text" class="ord${bad ? " bad" : ""}" data-uid="${esc(c.uid)}" inputmode="decimal" value="${esc(S.layout.ord?.[c.uid] ?? "")}" title="Your number for this row. Rows are re-ordered when you click Sort by my numbers.">` : "";
   return `<div class="ch${S.selected.has(c.uid) ? " sel" : ""}${c.missing ? " hidden" : ""}${numbering ? " numbering" : ""}" draggable="${S.numberMode ? "false" : "true"}" data-uid="${esc(c.uid)}">
@@ -1069,10 +1072,13 @@ function checkLogo(img) {
   const W = img.clientWidth, H = img.clientHeight; if (!W || !H) return;
   const dw = Math.min(W, H * t.a), dh = dw / t.a, cw = (t.x1 - t.x0) * dw, ch = (t.y1 - t.y0) * dh;
   const s = Math.max(1, Math.min(W * 0.94 / cw, H * 0.9 / ch, 4));
-  if (s < 1.05) return;
+  S.logoXf ||= {};
+  if (s < 1.05) { S.logoXf[logoXfKey(u)] = "none"; return; }
   const dx = ((t.x0 + t.x1) / 2 - 0.5) * dw, dy = ((t.y0 + t.y1) / 2 - 0.5) * dh;
-  img.style.transform = `scale(${s.toFixed(3)}) translate(${(-dx).toFixed(1)}px, ${(-dy).toFixed(1)}px)`;
+  img.style.transform = S.logoXf[logoXfKey(u)] = `scale(${s.toFixed(3)}) translate(${(-dx).toFixed(1)}px, ${(-dy).toFixed(1)}px)`;
 }
+// The zoom depends on the logo box's size, which differs with Compact columns
+const logoXfKey = u => (S.layout?.compact ? "c|" : "") + u;
 // What's on now and next, from the guide data (shown on the channel's card)
 function guideNext(c, n = 4) {
   const airs = (c.guide?.airs || []).slice().sort((a, b) => a[0] - b[0]), now = Date.now() / 1000;
@@ -1969,7 +1975,7 @@ $("#guideBtn").addEventListener("click", () => loadGuide(true));
 $("#logosBtn").addEventListener("click", async () => {
   try {
     const r = await busy("Refreshing logos…", api("/local/logos/refresh", { method: "POST" }));
-    S.logoGen = r.logoGen; S.logoTone = {}; S.logoTrim = {}; S.logoSeen = new Set(); S.logoFailed = new Set(); render();
+    S.logoGen = r.logoGen; S.logoTone = {}; S.logoTrim = {}; S.logoXf = {}; S.logoSeen = new Set(); S.logoFailed = new Set(); render();
     toast(`Refreshing logos: ${r.cleared} cached logo${r.cleared === 1 ? "" : "s"} cleared; each is fetched again as it's shown.`, "ok");
   } catch (e) { toast(e.why || e.message, "err"); }
 });
