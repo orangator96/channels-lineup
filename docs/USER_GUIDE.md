@@ -283,9 +283,7 @@ asks before overwriting it.
 
 The app updates when your DVR says its channels changed (about a minute and a half later, so a burst of changes
 becomes one update), when you click **Update** in the header, shortly after the app starts, and on a schedule as a
-safety net (once a day by default; Settings → Automatic updates). Adding, removing, enabling or disabling a source
-counts as a change. Hiding or showing a single channel in Channels doesn't (the DVR doesn't announce it): the next
-update or reload picks it up. Each update:
+safety net (once a day by default; Settings → Automatic updates). Each update:
 
 - files new channels by the rules and flags them for review (a new lower-priority copy of a channel you already
   have goes to Excluded; channels no rule matches go to Unsorted);
