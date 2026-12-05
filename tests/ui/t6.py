@@ -1,3 +1,4 @@
+# A source goes offline: its channels stay put, marked offline, still saved; then it recovers (mock DVR)
 import json, os
 from playwright.sync_api import sync_playwright
 def grp(pg,name): return pg.locator(f'.col:has(.name:text-is("{name}")) .nm').all_inner_texts()

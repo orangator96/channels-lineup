@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Each CI run publishes a test report (every test, what it covers, how many checks it makes), and release notes link
+  to it. The README has a new section, *How it's tested*.
+- Sturdier with odd data: the DVR's event stream is read correctly when messages are split, span several lines, end
+  lines with a bare carriage return or arrive with garbage; playlists with single-quoted attributes are read.
 - Rules with conditions: text conditions (name, playlist group, DVR category, affiliate) can match by **contains**,
   **has the word**, **starts with**, **is exactly**, **matches** (simple `*` and `?` patterns) or **matches regex**.
   Any condition can be switched to **not**. Existing rules keep matching as before (contains).

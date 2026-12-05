@@ -34,6 +34,8 @@ jobs:
           echo "Release $new (main is $old)"
   test:
     runs-on: ubuntu-latest
+    outputs: # the release notes say how the tests went
+      line: ${{ steps.report.outputs.line }}
     steps:
       - uses: actions/checkout@v6
       - uses: actions/setup-node@v7
@@ -63,10 +65,21 @@ jobs:
           path: ~/.cache/ms-playwright
           key: playwright-${{ runner.os }}-${{ hashFiles('.github/workflows/docker.yml') }}
       - name: Tests (mock DVR + browser)
+        env:
+          TEST_REPORT: ${{ runner.temp }}/test_report.tsv
         run: |
           python3 -m pip install -q playwright
           python3 -m playwright install --with-deps --only-shell chromium
           tests/run_all.sh
+      - name: Test report (on the run's summary page)
+        id: report
+        if: always()
+        env:
+          TEST_REPORT: ${{ runner.temp }}/test_report.tsv
+        run: |
+          python3 tests/report.py >> "$GITHUB_STEP_SUMMARY"
+          python3 tests/report.py --outputs >> "$GITHUB_OUTPUT"
+          echo "line=$(python3 tests/report.py --line)" >> "$GITHUB_OUTPUT"
   image:
     needs: test
     if: github.event_name != 'pull_request' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/dev' || startsWith(github.ref, 'refs/tags/v'))
@@ -110,7 +123,7 @@ jobs:
             LINEUP_BUILD_COMMIT=${{ github.sha }}
             LINEUP_BUILD_BUILT=${{ steps.built.outputs.at }}
   release: # main's image is out: tag it and publish the GitHub release from its CHANGELOG section
-    needs: image
+    needs: [test, image]
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     permissions:
@@ -120,10 +133,12 @@ jobs:
       - name: Tag and release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TESTS: ${{ needs.test.outputs.line }}
         run: |
           v=$(node -p "require('./package.json').version")
           if gh release view "v$v" >/dev/null 2>&1; then echo "v$v is already released"; exit 0; fi
           awk -v h="## $v" 'index($0, h)==1 {on=1; next} /^## / {if (on) exit} on' CHANGELOG.md > notes.md
           [ -s notes.md ] || { echo "::error::CHANGELOG.md has no '## $v' section"; exit 1; }
+          printf '\n%s [Test report](https://github.com/%s/actions/runs/%s)\n' "$TESTS" "$GITHUB_REPOSITORY" "$GITHUB_RUN_ID" >> notes.md
           printf '\n**Full Changelog**: https://github.com/%s/commits/v%s\n' "$GITHUB_REPOSITORY" "$v" >> notes.md
           gh release create "v$v" --target "$GITHUB_SHA" --title "Channels Lineup $v" --notes-file notes.md

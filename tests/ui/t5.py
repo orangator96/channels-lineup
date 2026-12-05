@@ -1,3 +1,4 @@
+# The chosen collection is followed when the DVR renames it (same or new slug) (mock DVR)
 import urllib.request
 from playwright.sync_api import sync_playwright
 def sel(pg): return pg.eval_on_selector("#collSel","s=>s.options[s.selectedIndex].text")

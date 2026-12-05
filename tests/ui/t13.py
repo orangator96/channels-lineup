@@ -1,3 +1,4 @@
+# Groups saved to collections of their own on the DVR, and loaded back (mock DVR)
 import json, urllib.request
 from playwright.sync_api import sync_playwright
 DVR="http://127.0.0.1:18089"

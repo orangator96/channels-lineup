@@ -1,5 +1,5 @@
-# Odd and hostile channel data reaches the page: names, call signs, IDs and logos with markup, quotes, unicode and
-# control characters (mock DVR). Nothing may run, everything shows as plain text, every channel is on the board.
+# Hostile channel data: names, call signs, IDs and logos with markup, quotes, unicode and control characters.
+# Nothing in them runs, they show as plain text, every channel is on the board and saves (mock DVR)
 import json
 from playwright.sync_api import sync_playwright
 ok = lambda c, m: print(("PASS " if c else "FAIL ") + m)

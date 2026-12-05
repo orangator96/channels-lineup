@@ -1,3 +1,4 @@
+# Adding groups where you want them; the Arrange groups dialog (mock DVR)
 from playwright.sync_api import sync_playwright
 def names(pg): return pg.locator(".col-head .name").all_inner_texts()
 with sync_playwright() as p:

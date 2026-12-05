@@ -1,3 +1,4 @@
+# New channels: the needs-review chip, the new-only view, reviewed by moving (mock DVR)
 import json
 from playwright.sync_api import sync_playwright
 def cols(pg):

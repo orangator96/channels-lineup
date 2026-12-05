@@ -1,3 +1,4 @@
+# Event sources set to dynamic: the Events group collapses, moves out are refused (mock DVR)
 import json, os
 from playwright.sync_api import sync_playwright
 def grp(pg,name): return pg.locator(f'.col:has(.name:text-is("{name}")) .nm').all_inner_texts()

@@ -1,3 +1,4 @@
+# Auto-file preview: untick to leave a channel; re-file every channel; declines remembered (mock DVR)
 from playwright.sync_api import sync_playwright
 def grp(pg,n): return pg.locator(f'.col:has(.name:text-is("{n}")) .nm').all_inner_texts()
 with sync_playwright() as p:

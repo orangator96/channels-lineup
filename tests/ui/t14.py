@@ -1,3 +1,4 @@
+# Default groups and filing (locals, classic TV, kids); the channel card; duplicate badge (mock DVR)
 from playwright.sync_api import sync_playwright
 def grp(pg,name): return pg.locator(f'.col:has(.name:text-is("{name}")) .nm').all_inner_texts()
 with sync_playwright() as p:

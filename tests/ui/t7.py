@@ -1,3 +1,4 @@
+# Channels removed from the DVR and coming back: missing, saved without them, back for review (mock DVR)
 import json, os
 from playwright.sync_api import sync_playwright
 def grp(pg,name): return [" ".join(x.split()) for x in pg.locator(f'.col:has(.name:text-is("{name}")) .ch').all_inner_texts()]

@@ -1,3 +1,4 @@
+# Duplicate dialog: keep a copy, not a duplicate; the server refuses writes to DVR settings (mock DVR)
 import json, urllib.request
 from playwright.sync_api import sync_playwright
 def grp(pg,name): return [" ".join(x.split()) for x in pg.locator(f'.col:has(.name:text-is("{name}")) .ch').all_inner_texts()]

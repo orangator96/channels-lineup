@@ -1,3 +1,4 @@
+# End to end with the server: updates, new and removed channels, saving, the layout file (mock DVR)
 import json, os, time, urllib.request, shutil
 from playwright.sync_api import sync_playwright
 B = "http://localhost:18090"; D = "http://127.0.0.1:18089"; LF = "/tmp/ld/channels_layout.json"

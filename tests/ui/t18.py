@@ -1,3 +1,4 @@
+# Stacked duplicates (the DVR's stack setting): antenna copies, guide and number modes (mock DVR)
 from playwright.sync_api import sync_playwright
 def rows(pg,n): return [" ".join(x.split()) for x in pg.locator(f'.col:has(.name:text-is("{n}")) .ch').all_inner_texts()]
 with sync_playwright() as p:

@@ -1,3 +1,4 @@
+# Sorting a group, channel numbers, moving to the bottom, hiding a source (mock DVR)
 import json
 from playwright.sync_api import sync_playwright
 def grp(pg,name): return pg.locator(f'.col:has(.name:text-is("{name}")) .nm').all_inner_texts()

@@ -1,5 +1,5 @@
-# Live-testing fixes: stale-channel banner, combined Status filters, toolbar + Group / Rules…, About in •••,
-# Channels' merge_mode setting, labels like "HD" never becoming groups
+# Stale-channel banner, combined Status filters, toolbar + Group and Rules…, About, Channels' merge_mode setting,
+# labels like "HD" never becoming groups
 import json, os, sys, importlib.util
 from playwright.sync_api import sync_playwright
 ok = lambda c, m: print(("PASS " if c else "FAIL ") + m)

@@ -1,3 +1,4 @@
+# Auto-file on a fresh lineup: every channel lands in a group (mock DVR)
 from playwright.sync_api import sync_playwright
 with sync_playwright() as p:
     b=p.chromium.launch(); pg=b.new_page(viewport={"width":1500,"height":850})

@@ -1,3 +1,4 @@
+# Basics: auto-file, drag to reorder, move with the selection bar, save to the DVR (mock DVR)
 import json
 from playwright.sync_api import sync_playwright
 with sync_playwright() as p:
