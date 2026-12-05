@@ -759,6 +759,10 @@ async function reapplyLayout() { S.dirty = true; persistLayout(); await engineOp
 // Forget missing channels entirely (they stop being saved)
 function forgetMissing(uids) {
   uids = uids.filter(u => S.channels.get(u)?.missing);
+  // remember their keys as dropped: otherwise re-reading the collection (before a save) brings them straight back
+  // as "in this collection but not on the DVR"
+  const keys = uids.map(u => { const c = S.channels.get(u); return Engine.jstr(c.key ?? u.slice(u.indexOf("|") + 1)); });
+  S.layout.droppedKeys = [...new Set([...(S.layout.droppedKeys || []), ...keys])].slice(-1000);
   { const gone = new Set(uids); for (const [g, l] of Object.entries(S.layout.members)) if (l.some(u => gone.has(u))) S.layout.members[g] = l.filter(u => !gone.has(u)); } // one pass per list
   for (const u of uids) { S.channels.delete(u); S.selected.delete(u); }
   S.layout.known = [...S.channels.keys()];
