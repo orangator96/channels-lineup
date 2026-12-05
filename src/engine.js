@@ -256,25 +256,84 @@ const pyFloat = v => { const s = String(v).trim(); const f = Number(s); if (s ==
 const affiliateOf = c => jstr(first(c.raw?.Affiliate, c.raw?.affiliate, c.raw?.AffiliateName, ""));
 // A condition left blank matches nothing (an empty "contains" would otherwise match every channel)
 const filled = v => String(v ?? "").trim() !== "";
+
+// How a text condition compares its value, in the words a person would use. Upper and lower case never matter,
+// and runs of spaces count as one. "matches" is the simple pattern most people know: * for anything, ? for one
+// character, matched against the whole text (ESPN* is "starts with ESPN"). "regex" is a JavaScript regular
+// expression for those who know them, found anywhere in the text.
+const TEXT_HOW = {
+  contains: "contains",
+  word: "has the word",
+  starts: "starts with",
+  exact: "is exactly",
+  wildcard: "matches",
+  regex: "matches regex",
+};
+const TEXT_HOW_NOT = {
+  contains: "doesn't contain",
+  word: "doesn't have the word",
+  starts: "doesn't start with",
+  exact: "isn't",
+  wildcard: "doesn't match",
+  regex: "doesn't match regex",
+};
+const squash = t => String(t ?? "").toLowerCase().replace(/\s+/g, " ").trim();
+function textMatcher(how, value) {
+  const v = squash(value);
+  if (!v) return null;
+  if (how === "regex") {
+    try { const rx = new RegExp(String(value).trim(), "i"); return t => rx.test(t); } catch { return null; }
+  }
+  if (how === "exact") return t => squash(t) === v;
+  if (how === "starts") return t => squash(t).startsWith(v);
+  if (how === "word") { const rx = new RegExp(`(?<![a-z0-9])${escapeTerm(v)}(?![a-z0-9])`, "i"); return t => rx.test(squash(t)); }
+  if (how === "wildcard") {
+    const rx = new RegExp("^" + v.split(/([*?])/).map(p => p === "*" ? ".*" : p === "?" ? "." : escapeTerm(p)).join("") + "$", "i");
+    return t => rx.test(squash(t));
+  }
+  return t => squash(t).includes(v);
+}
+// A text condition matches when any one of the channel's texts for it does (its name or its call sign, say), so
+// "is exactly CNN" means the name or the call sign is CNN.
+const textCond = texts => (c, v, x, how) => {
+  const m = textMatcher(how in TEXT_HOW ? how : "contains", v);
+  return !!m && texts(c).some(t => t != null && t !== "" && m(String(t)));
+};
+const TEXT_FIELDS = new Set(["name", "playlist", "category", "affiliate"]);
 const COND_FIELDS = {
-  name: ["name contains", (c, v) => filled(v) && `${c.name} ${c.callsign}`.toLowerCase().includes(v.toLowerCase())],
+  name: ["name", textCond(c => [c.name, c.callsign])],
   source: ["source is", (c, v) => c.deviceId === v],
-  playlist: ["playlist group contains", (c, v) => filled(v) && `${c.m3uGroup ?? ""} ${c.m3uGenres ?? ""}`.toLowerCase().includes(v.toLowerCase())],
+  playlist: ["playlist group", textCond(c => [c.m3uGroup, ...String(c.m3uGenres ?? "").split(/[;,]/).map(s => s.trim())])],
   guide: ["guide airs", (c, v, x) => filled(v) && guideShare(c, v) * 100 >= pyFloat(truthy(x) ? x : 50)],
   station: ["Gracenote ID is", (c, v) => String(v).split(",").map(s => s.trim()).filter(Boolean).includes(jstr(c.raw?.Station))],
   number: ["channel number between", (c, v, x) => (filled(v) || filled(x)) && (filled(v) ? numVal(v) : -1e18) <= numVal(c.number) && numVal(c.number) <= (filled(x) ? numVal(x) : 1e18)],
   antenna: ["antenna channel", (c, v) => !!c.hdhr === yes(v)],
-  affiliate: ["affiliate contains", (c, v) => filled(v) && affiliateOf(c).toLowerCase().includes(v.toLowerCase())],
+  affiliate: ["affiliate", textCond(c => [affiliateOf(c)])],
   hd: ["HD", (c, v) => truthy(c.hd) === yes(v)],
-  category: ["DVR category contains", (c, v) => filled(v) && (c.categories || []).map(jstr).join(" ").toLowerCase().includes(v.toLowerCase())],
+  category: ["DVR category", textCond(c => (c.categories || []).map(jstr))],
 };
+// Test one condition on a channel: its field's test, its "how" for text fields, turned round by "not". A blank
+// condition matches nothing either way, so an unfinished "not" doesn't match every channel.
+function condMatches(c, cd) {
+  const f = cd.field, v = String(cd.value ?? "");
+  if (!(f in COND_FIELDS)) return false;
+  if (!["antenna", "hd", "number", "source"].includes(f) && !filled(v)) return false;
+  if (f === "number" && !filled(v) && !filled(cd.value2)) return false;
+  const hit = !!COND_FIELDS[f][1](c, v, cd.value2, cd.how);
+  return cd.not ? !hit : hit;
+}
 function condText(cd, namesOfSources = null) {
   const f = cd.field; let v = cd.value ?? ""; const x = cd.value2 ?? "";
-  if (f === "guide") return `guide airs ${truthy(x) ? x : 50}%+ “${v}”`;
-  if (f === "number") return `channel number ${truthy(v) ? v : "…"}–${truthy(x) ? x : "…"}`;
-  if (f === "antenna" || f === "hd") return (yes(v) ? "" : "not ") + COND_FIELDS[f][0];
+  const not = cd.not ? "not " : "";
+  if (f === "guide") return `${not}guide airs ${truthy(x) ? x : 50}%+ “${v}”`;
+  if (f === "number") return `${not}channel number ${truthy(v) ? v : "…"}–${truthy(x) ? x : "…"}`;
+  if (f === "antenna" || f === "hd") return (yes(v) !== !cd.not ? "not " : "") + COND_FIELDS[f][0];
   if (f === "source" && namesOfSources) v = namesOfSources[v] ?? v;
-  return `${(COND_FIELDS[f] || [f])[0]} “${v}”`;
+  if (TEXT_FIELDS.has(f)) {
+    const how = cd.how in TEXT_HOW ? cd.how : "contains";
+    return `${COND_FIELDS[f][0]} ${(cd.not ? TEXT_HOW_NOT : TEXT_HOW)[how]} “${v}”`;
+  }
+  return `${not}${(COND_FIELDS[f] || [f])[0]} “${v}”`;
 }
 
 class Rules {
@@ -310,7 +369,7 @@ class Rules {
     for (const r of this.k.custom) {
       const conds = (r.conds || []).filter(cd => cd.field in COND_FIELDS);
       if (!conds.length) continue;
-      const test = cd => COND_FIELDS[cd.field][1](c, String(cd.value ?? ""), cd.value2);
+      const test = cd => condMatches(c, cd);
       let ok;
       try { ok = r.when === "any" ? conds.some(test) : conds.every(test); } catch { ok = false; }
       if (ok) return [r, conds.map(cd => condText(cd, this.srcNames)).join(r.when === "any" ? " or " : " and ")];
@@ -1621,7 +1680,7 @@ async function layoutOp(snap, L, op, body = {}, collections = null) {
 return {
   UNSORTED, EXCLUDED, PALETTE, DEFAULT_GROUPS, TYPE_DEFAULT_NAMES, RULE_KINDS, GUIDE_HOURS, chanName, SEED_RULES, SEED_BY_KEY, GENERIC_PLAYLIST, GUIDE_SKIP,
   jstr, numVal, nat, pyRound, pyDumps, sha1, seedHash, sortBy, newId, isHdhr, isM3u, normName, firstGroup, collName, quote,
-  termFrag, compileTerms, badTerm, patternTerms, condText, COND_FIELDS, Rules, seedLayoutRules, defaultRulesFor,
+  termFrag, compileTerms, badTerm, patternTerms, condText, condMatches, textMatcher, TEXT_HOW, TEXT_HOW_NOT, TEXT_FIELDS, COND_FIELDS, Rules, seedLayoutRules, defaultRulesFor,
   parseM3u, m3uForDevice, profilesFromXmltv, profilesFromJson, guideProfiles, guideSummary, guideCache,
   Snapshot, analyzeDups, guideAgree, gnId, unsortedIndex, betterKey, stationTable, CALL_SIGN, newLayout, Lineup, summarize, runUpdate, parseEvery, layoutOp, setIdGen,
 };

@@ -186,3 +186,37 @@ test("a copy set aside as a duplicate comes back when the kept copy is gone", as
   assert.ok(!(L.dupMoved || {})["M3U-B|b1"]);
   assert.ok((L.pendingNew || []).includes("M3U-B|b1"), "flagged for review");
 });
+
+test("rule conditions: ways of matching text, and not", () => {
+  const m = (how, v, t) => E.textMatcher(how, v)(t);
+  assert.equal(m("contains", "fx", "FXX"), true);
+  assert.equal(m("word", "FX", "FXX"), false);
+  assert.equal(m("word", "FX", "FX HD"), true);
+  assert.equal(m("word", "a&e", "A&E HD"), true);
+  assert.equal(m("starts", "espn", "ESPN2"), true);
+  assert.equal(m("exact", "cnn", "  CNN "), true);
+  assert.equal(m("exact", "cnn", "CNN International"), false);
+  assert.equal(m("exact", "fox  sports 1", "Fox Sports 1"), true, "runs of spaces count as one");
+  assert.equal(m("wildcard", "ESPN*", "ESPN News"), true);
+  assert.equal(m("wildcard", "ESPN*", "Watch ESPN"), false, "a pattern matches the whole text");
+  assert.equal(m("wildcard", "*sports*", "Fox Sports 1"), true);
+  assert.equal(m("wildcard", "fox ?", "FOX 5"), true);
+  assert.equal(m("wildcard", "c.n", "CNN"), false, "a dot is just a dot");
+  assert.equal(m("regex", "^espn\\d?$", "ESPN2"), true);
+  assert.equal(E.textMatcher("regex", "(["), null, "a broken regex matches nothing");
+  assert.equal(E.textMatcher("contains", "  "), null);
+
+  const espnDep = { name: "ESPN Deportes", callsign: "ESPNDEP", m3uGroup: "Sports", categories: [] };
+  const espn = { name: "ESPN", callsign: "ESPN", categories: [] };
+  const rule = { kind: "custom", group: "g", when: "all",
+    conds: [{ field: "name", how: "starts", value: "ESPN" }, { field: "name", how: "word", value: "Deportes", not: true }] };
+  const ok = c => rule.conds.every(cd => E.condMatches(c, cd));
+  assert.equal(ok(espn), true);
+  assert.equal(ok(espnDep), false);
+  assert.equal(E.condMatches(espn, { field: "name", value: "", not: true }), false, "a blank condition matches nothing, not or not");
+  assert.equal(E.condMatches(espn, { field: "name", how: "exact", value: "espn" }), true, "name or call sign, each whole");
+  assert.equal(E.condMatches(espnDep, { field: "name", how: "exact", value: "espndep" }), true);
+  assert.equal(E.condMatches(espn, { field: "name", value: "esp" }), true, "old rules (no how) still mean contains");
+  assert.equal(E.condText({ field: "name", how: "word", value: "Deportes", not: true }), "name doesn't have the word “Deportes”");
+  assert.equal(E.condText({ field: "name", value: "4K" }), "name contains “4K”");
+});

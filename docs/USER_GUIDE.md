@@ -160,18 +160,63 @@ A rule with conditions matches when **all** of its conditions match (or **any**,
 
 | Condition | Example |
 |---|---|
-| Name or call sign contains | `4K` |
+| Name or call sign | contains `4K` |
 | Source is | YouTube TV |
-| Playlist group contains | `Sports` |
+| Playlist group | contains `Sports` |
 | Guide airs at least N% of a category | 50% of `Sports` |
-| DVR category contains | `Movie` |
+| DVR category | contains `Movie` |
 | Gracenote ID is | `10035, 10036` |
 | Channel number between | 2 and 69.9 |
 | Antenna channel | yes / no |
-| Affiliate contains | `NBC` |
+| Affiliate | contains `NBC` |
 | HD | yes / no |
 
+Switch on **not** to match the channels a condition does *not* describe. For example, all ESPN channels except
+ESPN Deportes:
+
+| | Condition | | |
+|---|---|---|---|
+| | Name or call sign | starts with | `ESPN` |
+| **not** | Name or call sign | has the word | `Deportes` |
+
 These rules are checked before everything else, so they're the way to override the defaults for particular channels.
+
+#### Matching text
+
+Name, playlist group, DVR category and affiliate conditions can match their text several ways. Upper and lower case
+never matter, and extra spaces are ignored. A name condition checks the channel's name and its call sign separately,
+and matches if either does.
+
+| Way | Matches | Example | Matches | Doesn't match |
+|---|---|---|---|---|
+| **contains** | the text anywhere | `sports` | Fox Sports 1, NBC Sports Bay Area | |
+| **has the word** | a whole word | `FX` | FX, FX HD | FXX, FXM |
+| **starts with** | the beginning | `ESPN` | ESPN, ESPN2, ESPN News | Watch ESPN |
+| **is exactly** | the whole text, nothing more | `CNN` | CNN | CNN International |
+| **matches** | a simple pattern (below) | `ESPN*` | ESPN2, ESPN News | Watch ESPN |
+| **matches regex** | a regular expression (below) | `^ESPN\d?$` | ESPN, ESPN2 | ESPN News |
+
+**Simple patterns** (*matches*) work like file names on a computer, against the whole text:
+
+- `*` stands for any number of characters, including none: `ESPN*` matches ESPN, ESPN2 and ESPN News;
+  `*Sports*` matches anything with "sports" in it.
+- `?` stands for exactly one character: `FOX ?` matches FOX 5 and FOX 9, but not FOX 11.
+- Everything else means itself, including `.`, `(` and `+`.
+
+**Regular expressions** (*matches regex*) are for people who already know them; everything above covers most needs
+without one. They're JavaScript regular expressions, case-insensitive, found anywhere in the text unless you anchor
+them with `^` (start) and `$` (end). A few that come up:
+
+| Regex | Matches |
+|---|---|
+| `^ESPN\d?$` | ESPN, and ESPN followed by one digit (ESPN2) |
+| `^(CNN\|HLN)$` | exactly CNN or HLN |
+| `\b4K\b` | the word 4K anywhere |
+| `^(?!.*Deportes)` | anything without "Deportes" (the *not* switch does this more simply) |
+
+A regex that can't be read matches nothing, and the editor says so under it.
+
+The lists in the default rules match their words a little differently; see *The Rules dialog* above.
 
 ### Default rules
 

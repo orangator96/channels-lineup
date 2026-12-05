@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- Rules with conditions: text conditions (name, playlist group, DVR category, affiliate) can match by **contains**,
+  **has the word**, **starts with**, **is exactly**, **matches** (simple `*` and `?` patterns) or **matches regex**.
+  Any condition can be switched to **not**. Existing rules keep matching as before (contains).
 - Default rules tidied so each well-known network has one home: Bravo, Lifetime, E!, AMC, IFC, Sundance, MTV and
   ID are Entertainment; Hallmark is Movies; Discovery Family is Kids & Family; Spanish-language networks (ESPN
   Deportes, CNN en Español, TUDN…) are Spanish. Names with accents match without them. Rules you've edited keep

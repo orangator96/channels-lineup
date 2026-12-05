@@ -279,6 +279,8 @@ body.nochrome #moreBtn{display:none}
 .cond{display:flex;gap:6px;align-items:center;margin:5px 0;flex-wrap:wrap}
 .cond select,.cond input{width:auto!important;font-size:12px;min-height:28px}
 .cond input.num{width:70px!important}
+.cond input[type=checkbox]{width:26px!important;min-height:0;margin:0 5px 0 0}
+.cond .opt{margin:0;display:flex;align-items:center;font-size:12px;color:var(--dim)}
 .rule .opt{display:flex;align-items:center;font-size:12px;color:var(--dim);margin-top:8px}
 #rPrev{font-size:12px;color:var(--dim);flex:1;align-self:center}
 
@@ -1727,10 +1729,19 @@ const RULE_KIND_LABEL = {
 };
 const MODE_LABEL = { word: "whole word", prefix: "word starting with", contains: "contains", exact: "is exactly" };
 const COND_FIELDS = [
-  ["name", "Name or call sign contains"], ["source", "Source is"], ["playlist", "Playlist group contains"],
-  ["guide", "Guide airs at least…"], ["category", "DVR category contains"], ["station", "Gracenote ID is"],
-  ["number", "Channel number between"], ["antenna", "Antenna channel"], ["affiliate", "Affiliate contains"], ["hd", "HD"],
+  ["name", "Name or call sign"], ["source", "Source is"], ["playlist", "Playlist group"],
+  ["guide", "Guide airs at least…"], ["category", "DVR category"], ["station", "Gracenote ID is"],
+  ["number", "Channel number between"], ["antenna", "Antenna channel"], ["affiliate", "Affiliate"], ["hd", "HD"],
 ];
+// What each way of matching text does, shown as the "how" menu's tooltip and under a pattern that can't be read
+const HOW_HINT = {
+  contains: "Anywhere in the text: “sports” matches “Fox Sports 1”.",
+  word: "A whole word: “FX” matches “FX HD” but not “FXX”.",
+  starts: "The start of the text: “ESPN” matches “ESPN2” and “ESPN News”.",
+  exact: "The whole text: “CNN” matches “CNN” but not “CNN International”.",
+  wildcard: "* stands for anything, ? for one character: “ESPN*” is ESPN2 or ESPN News; “*sports*” is anything with sports in it.",
+  regex: "A regular expression, for those who know them: “^ESPN\\d?$” is ESPN, ESPN2 … ESPN9.",
+};
 // Earlier versions of a collection (kept by the server each time the app overwrote it): look, and put one back
 async function versionsDialog(slug) {
   const name = collName(S.collections.find(c => c.slug === slug) || { slug });
@@ -1785,12 +1796,21 @@ function rulesDialog(g, opts = {}) {
     const f = cd.field || "name";
     const fsel = `<select data-cf="${i}">${COND_FIELDS.map(([k, l]) => `<option value="${k}"${k === f ? " selected" : ""}>${esc(l)}</option>`).join("")}</select>`;
     let val;
+    const not = `<label class="opt" title="Match channels this condition does NOT describe" style="white-space:nowrap"><input type="checkbox" data-cnot="${i}"${cd.not ? " checked" : ""}>not</label>`;
+    if (Engine.TEXT_FIELDS.has(f)) {
+      const how = cd.how in Engine.TEXT_HOW ? cd.how : "contains";
+      const bad = how === "regex" && String(cd.value ?? "").trim() && !Engine.textMatcher("regex", cd.value);
+      val = `<select data-chow="${i}" title="${esc(HOW_HINT[how])}">${Object.entries(cd.not ? Engine.TEXT_HOW_NOT : Engine.TEXT_HOW).map(([k, l]) => `<option value="${k}"${k === how ? " selected" : ""}>${esc(l)}</option>`).join("")}</select>
+        <input type="text" data-cv="${i}" value="${esc(cd.value ?? "")}" placeholder="${how === "wildcard" ? "e.g. ESPN*" : how === "regex" ? "e.g. ^ESPN\\d?$" : "text"}"${how === "regex" ? ' style="font-family:var(--mono, monospace)"' : ""}>
+        ${how === "regex" ? `<span class="k" data-rxbad="${i}" style="color:var(--warn)"${bad ? "" : " hidden"}>not a valid regex</span>` : ""}`;
+      return `<div class="cond">${fsel}${not}${val}<button type="button" class="del" data-delcond="${i}" title="Remove condition">${ic("x")}</button></div>`;
+    }
     if (f === "source") val = `<select data-cv="${i}">${S.devices.map(d => `<option value="${esc(d.DeviceID)}"${d.DeviceID === cd.value ? " selected" : ""}>${esc(d.FriendlyName || d.DeviceID)}</option>`).join("")}</select>`;
     else if (f === "antenna" || f === "hd") val = `<select data-cv="${i}"><option value="yes">yes</option><option value="no"${String(cd.value) === "no" ? " selected" : ""}>no</option></select>`;
     else if (f === "number") val = `<input type="text" class="num" data-cv="${i}" value="${esc(cd.value ?? "")}" placeholder="from"> and <input type="text" class="num" data-cv2="${i}" value="${esc(cd.value2 ?? "")}" placeholder="to">`;
     else if (f === "guide") val = `<input type="text" class="num" data-cv2="${i}" value="${esc(cd.value2 ?? 50)}">% of <input type="text" data-cv="${i}" value="${esc(cd.value ?? "")}" placeholder="category, e.g. Sports">`;
     else val = `<input type="text" data-cv="${i}" value="${esc(cd.value ?? "")}" placeholder="${f === "station" ? "IDs, comma-separated" : "text"}">`;
-    return `<div class="cond">${fsel}${val}<button type="button" class="del" data-delcond="${i}" title="Remove condition">${ic("x")}</button></div>`;
+    return `<div class="cond">${fsel}${not}${val}<button type="button" class="del" data-delcond="${i}" title="Remove condition">${ic("x")}</button></div>`;
   };
   const ruleHtml = (r, ri) => {
     if (r.kind === "custom") return `<div class="rule" data-ri="${ri}"><div class="rhead"><b>Your rule</b>
@@ -1880,6 +1900,8 @@ function rulesDialog(g, opts = {}) {
     else if (t.dataset.when != null) R.rules[+t.dataset.when].when = t.value;
     else if (t.dataset.flag) R.rules[+t.dataset.fr][t.dataset.flag] = t.checked;
     else if (t.dataset.cf != null) { const [r, ci] = at(t.dataset.cf); r.conds[ci] = { field: t.value, value: t.value === "source" ? S.devices[0]?.DeviceID : t.value === "antenna" || t.value === "hd" ? "yes" : "" }; redraw(); return; }
+    else if (t.dataset.cnot != null) { const [r, ci] = at(t.dataset.cnot); if (t.checked) r.conds[ci].not = true; else delete r.conds[ci].not; redraw(); return; }
+    else if (t.dataset.chow != null) { const [r, ci] = at(t.dataset.chow); r.conds[ci].how = t.value; redraw(); return; }
     else if (t.dataset.cv != null) { const [r, ci] = at(t.dataset.cv); r.conds[ci].value = t.value; }
     else if (t.dataset.cv2 != null) { const [r, ci] = at(t.dataset.cv2); r.conds[ci].value2 = t.value; }
     else if (t.id === "rAddList" && t.value) { R.rules.push({ kind: t.value, mode: t.value === "names" ? "word" : t.value === "language" ? "exact" : "contains", terms: [] }); redraw(); return; }
@@ -1887,7 +1909,15 @@ function rulesDialog(g, opts = {}) {
     else if (t.dataset.addterm != null) return addTerm(t);
     preview();
   };
-  $("#modal").oninput = e => { const t = e.target; if (t.dataset.cv != null || t.dataset.cv2 != null) { const [r, ci] = at(t.dataset.cv ?? t.dataset.cv2); r.conds[ci][t.dataset.cv != null ? "value" : "value2"] = t.value; preview(); } };
+  $("#modal").oninput = e => {
+    const t = e.target;
+    if (t.dataset.cv == null && t.dataset.cv2 == null) return;
+    const key = t.dataset.cv ?? t.dataset.cv2, [r, ci] = at(key), cd = r.conds[ci];
+    cd[t.dataset.cv != null ? "value" : "value2"] = t.value;
+    const flag = $(`#modal [data-rxbad="${key}"]`);
+    if (flag) flag.hidden = !String(cd.value ?? "").trim() || !!Engine.textMatcher("regex", cd.value);
+    preview();
+  };
   preview();
 }
 async function saveRules(g, R) {
