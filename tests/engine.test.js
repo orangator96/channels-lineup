@@ -164,3 +164,25 @@ test("default rules added later reach an existing layout once", () => {
   E.seedLayoutRules(old);
   assert.ok(!old.rules.some(r => r.default === "channel:Movies"));
 });
+
+test("a copy set aside as a duplicate comes back when the kept copy is gone", async () => {
+  const devs = [{ DeviceID: "M3U-A", FriendlyName: "A" }, { DeviceID: "M3U-B", FriendlyName: "B" }];
+  const chA = [{ ID: "a1", GuideNumber: "1", GuideName: "CNN Originals" }], chB = [{ ID: "b1", GuideNumber: "2", GuideName: "CNN Originals" }];
+  let showA = true;
+  const io = {
+    json: async p => p === "/devices" ? devs : p.startsWith("/devices/M3U-A/channels") ? (showA ? chA : []) : p.startsWith("/devices/M3U-B/channels") ? chB
+      : p.startsWith("/dvr/collections") ? [] : p === "/settings" ? { "device.priority.M3U-A": "10", "device.priority.M3U-B": "5" } : {},
+    send: async () => ({}), m3u: async () => ({ entries: [], origin: null, notes: [] }), stations: async () => ({}),
+    guide: async () => ({ profiles: [] }), log: () => {}, progress: () => {},
+  };
+  let L = { ...E.seedLayoutRules(E.newLayout()), known: [], members: { __unsorted: [], __excluded: [] } };
+  const hooks = { locked: f => f(), revNow: async () => L.rev || 0, commit: async x => { L = x; } };
+  await E.runUpdate(io, L, hooks); // snapshot
+  L.members.__excluded = ["M3U-B|b1"]; L.members.__unsorted = L.members.__unsorted.filter(u => u !== "M3U-B|b1");
+  L.dupMoved = { "M3U-B|b1": "M3U-A|a1" };
+  chA[0].Hidden = true; // the kept copy is hidden in Channels
+  await E.runUpdate(io, L, hooks);
+  assert.ok(!L.members.__excluded.includes("M3U-B|b1"), "back in the lineup");
+  assert.ok(!(L.dupMoved || {})["M3U-B|b1"]);
+  assert.ok((L.pendingNew || []).includes("M3U-B|b1"), "flagged for review");
+});

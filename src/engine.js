@@ -1003,6 +1003,19 @@ class Lineup {
         }
       }
     }
+    // A copy set aside as a duplicate comes back when the copy it was set aside for is gone (removed, hidden, its
+    // source disabled): it's filed like a new arrival and flagged for review. Not while that source just didn't load.
+    const setAside = L.dupMoved || {};
+    for (const [u, k] of Object.entries(setAside)) {
+      const kc = this.ch.get(k);
+      if ((kc && !kc.missing) || devOf(k) in offline) continue;
+      delete setAside[u];
+      const c = this.ch.get(u);
+      if (!c || c.missing || !(L.members[EXCLUDED] || []).includes(u)) continue;
+      removeFirst(L.members[EXCLUDED], u); L.members[UNSORTED].push(u);
+      if (!this.dynCfg(c.deviceId)) this.justArrived.push(u);
+      if (this.log) this.log.notes.push(`${c.name}: the copy it was set aside for is gone, so it's back in the lineup`);
+    }
     const liveKeys = new Set([...this.ch.values()].filter(c => !c.missing).map(c => jstr(c.key)));
     L.droppedKeys = dropped.filter(k => !liveKeys.has(k)).slice(-1000);
     this.enforceDynamic();
