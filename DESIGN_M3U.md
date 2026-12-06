@@ -2,13 +2,17 @@
 
 ## Goal & Design Intent
 
+Extend the existing channels lineup functionality which currently expresses the users guide configuration as a Collection in Channels so that it can
+additionally produce m3u files that represent the guide. This will aloow the user to provide custom numbering in addition to the custom order that the 
+Collection approach supports.
+
 Channels DVR couples channel identity, hardware tuning, and Gracenote guide mapping to each source's native channel number (`GuideNumber`), preventing users from assigning custom channel numbers, leaving gaps between categories, or stacking channels across heterogeneous sources (e.g., OTA `10.1` + TVE `6002` + FAST feeds) under a single tunable number.
 
 Meanwhile, Channels DVR's Custom M3U engine *does* decouple channel numbers (`channel-number`), guide identity (`tvc-guide-stationid`), and stream URLs—and enforces concurrency (`Stream Limit`) and failover strictly at the **Source** level.
 
 **Design Intent:**
 1. **Let Channels DVR own runtime tuning & failover:** `channels-lineup` acts purely as a stateless manifest compiler and never proxies video bytes or tracks active tuner sessions. Each independent concurrency boundary (**Tuning Pool**) is emitted as its own `.m3u` endpoint (`/m3u/<slug>.m3u`) with matching channel numbers across pools so Channels DVR enforces exact per-pool `Stream Limit`s and failover natively.
-2. **Preserve Channels DVR's native strengths on ingestion:** HDHomeRun and TVE sources stay on Channels DVR (so Channels continues providing Gracenote OTA mapping, tuner sharing, and TVE authentication) and are ingested via Channels' device loopback URLs, while external M3U feeds (FastChannels, PrismCast, etc.) are ingested directly via conditional polling.
+2. **Preserve Channels DVR's native strengths on ingestion:** HDHomeRun and TVE sources stay on Channels DVR (so Channels continues providing Gracenote OTA mapping, tuner sharing, and TVE authentication) and are ingested via Channels' MPEG-TS device loopback URLs (`stream.mpg`), while external M3U feeds (FastChannels, PrismCast, etc.) are ingested directly via conditional polling.
 3. **One unified board, two optional outputs:** A single canonical channel graph compiles both **Pool M3U playlists** (with block-spaced + pinned channel numbers) and **Channels DVR Collections** (`0..N` many-to-many group mappings) with no mode toggles.
 
 ---
@@ -35,9 +39,8 @@ Normalized into `Snapshot.ch` during `Snapshot.load(L)`:
 
 * **Channels DVR Devices (Event-Driven via `/dvr/events/subscribe`):**
   * Read from `GET /devices` and `GET /devices/<id>/channels`.
-  * Loopback `streamUrl` attached to each channel:
-    * HDHomeRun (`isHdhr(dev)`): `http://<dvrHost>/devices/<deviceId>/channels/<GuideNumber>/stream.mpg`
-    * TVE / Other: `http://<dvrHost>/devices/<deviceId>/channels/<GuideNumber>/hls/master.m3u8`
+  * Loopback `streamUrl` attached to each channel across all Channels DVR devices:
+    `http://<dvrHost>/devices/<deviceId>/channels/<GuideNumber>/stream.mpg`
   * Output `M3U-*` devices on Channels DVR whose source URL points to `channels-lineup`'s `/m3u/<slug>.m3u` routes are skipped during `Snapshot.load()` and ignored in `server.js`'s DVR event listener to prevent sync loops.
 
 * **External M3U Feeds (`L.externalFeeds` — Conditional HTTP Polling):**
@@ -50,6 +53,7 @@ Normalized into `Snapshot.ch` during `Snapshot.load(L)`:
 A **Pool** represents an independent concurrency/tuner boundary.
 
 * **Properties:** `{ id, slug, name, streamLimit, feedOrder }` where array order in `L.pools` defines global Pool Priority.
+* **Stream Format Rule:** Pools backed purely by Channels DVR `.mpg` loopbacks use **`MPEG-TS`**; Pools containing external `.m3u8` feeds (`ext:*`) use **`HLS`**.
 * **Feed Assignment:** `L.devicePool[deviceId] = poolId` maps any DVR device (`131A2B3C`, `TVE-Provider`) or external feed (`ext:fastchannels`) to a Pool. Intra-pool priority follows `pool.feedOrder`.
 * Any active unmapped `deviceId` (not in `L.excludedSources`) resolves to an implicit single-device pool derived from `deviceId`.
 
@@ -126,7 +130,7 @@ Channel numbers apply to M3U outputs; Collections always follow board order.
 |---|---|
 | `GET /m3u/<slug>.m3u` | Serves compiled `#EXTM3U` playlist for Pool `<slug>` (`streams[0]` per canonical card in that pool) |
 | `GET /m3u/<slug>-2.m3u` | Serves Tier-2 backup `#EXTM3U` when `tier2Spillover` is enabled (`streams[1]` per canonical card) |
-| `POST /local/m3u/register` | Registers a Pool's `/m3u/<slug>.m3u` URL as a Custom Channel source on Channels DVR (`POST /providers/m3u/sources`) |
+| `POST /local/m3u/register` | Registers a Pool's `/m3u/<slug>.m3u` URL as a Custom Channel source on Channels DVR (`POST /providers/m3u/sources`), using `MPEG-TS` for DVR loopback pools and `HLS` for pools containing external feeds |
 | `POST /local/clients/hide-sources` | Updates Channels DVR Server Side Settings (`/settings`) to hide mirrored native `DeviceID`s on Apple clients |
 
 ### Sync Behavior (`save()` and `runUpdate()`)
@@ -144,7 +148,7 @@ Channel numbers apply to M3U outputs; Collections always follow board order.
 
 ### 1. `Sources…` Dialog (`Inputs → Tuning Pools → Outputs`)
 * **Input Feeds:** Lists Channels DVR devices (`HDHR`, `TVE`) and external M3U feeds (`URL`, `pollMinutes`). Each feed has a Pool selector (`+ New Pool`) and drag-to-order intra-pool priority.
-* **Tuning Pools & Output M3Us:** Lists Pools in global priority order (drag to reorder) with `Stream Limit` hint, copyable `http://<host>:8189/m3u/<slug>.m3u` URL, DVR registration status badge, and one-click registration (`POST /local/m3u/register`).
+* **Tuning Pools & Output M3Us:** Lists Pools in global priority order (drag to reorder) with `Stream Limit` hint, stream format indicator (`MPEG-TS` vs. `HLS`), copyable `http://<host>:8189/m3u/<slug>.m3u` URL, DVR registration status badge, and one-click registration (`POST /local/m3u/register`).
 * **Client Cleanup:** Button calling `POST /local/clients/hide-sources` to hide mirrored native `DeviceID`s via Server Side Settings for Apple clients, alongside a note for manual toggling on Android TV / Fire TV.
 * **Target Collections:** Add, create, or remove target Channels DVR Collections (`L.collections`).
 
