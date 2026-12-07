@@ -18,7 +18,7 @@ with sync_playwright() as p:
     pg.click('[data-act="autofile"]'); pg.wait_for_selector('#modalBg.show'); pg.click('#modal [data-ok]'); pg.wait_for_timeout(1300)
     save_to(pg, "News", "both")
     save_to(pg, "Sports", "own")
-    pg.click('#sourcesBtn'); pg.select_option('.srcrow[data-dev="M3U-Events"] .mode',"dynamic"); pg.click("[data-ok]"); pg.wait_for_timeout(300)
+    pg.click('#sourcesBtn'); pg.select_option('.srcrow[data-dev="M3U-Events"] .mode',"dynamic"); pg.click("[data-ok]"); pg.wait_for_timeout(200); print("sources confirm:", " ".join(pg.inner_text("#modal").split())[:240] if pg.locator("#modalBg.show").count() else "(none)"); pg.locator("#modalBg.show #modal [data-ok]").click() if pg.locator("#modalBg.show").count() else None; pg.wait_for_timeout(300)
     print("News sub:", pg.locator('.col:has(.name:text-is("News")) .col-sub').inner_text())
     pg.click("#saveBtn"); pg.wait_for_selector("#modalBg.show"); print("confirm 1:", " | ".join(x.strip() for x in pg.inner_text("#modal").split("\n") if x.strip()))
     pg.click("[data-ok]"); pg.wait_for_timeout(900); print("toast:", pg.inner_text("#toast"))

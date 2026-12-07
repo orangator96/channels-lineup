@@ -26,11 +26,11 @@ with sync_playwright() as p:
     pg.click(col+' .ch:has(.nm:text-is("Quirky TV"))'); pg.click("#toBottom"); pg.wait_for_timeout(100)
     print("Quirky to bottom:", grp(pg,"News"))
     # sources exclusion
-    pg.click('#sourcesBtn'); pg.select_option('.srcrow[data-dev="M3U-Pluto"] .mode', "exclude"); pg.click("[data-ok]"); pg.wait_for_timeout(200)
+    pg.click('#sourcesBtn'); pg.select_option('.srcrow[data-dev="M3U-Pluto"] .mode', "exclude"); pg.click("[data-ok]"); pg.wait_for_timeout(200); print("sources confirm:", " ".join(pg.inner_text("#modal").split())[:240] if pg.locator("#modalBg.show").count() else "(none)"); pg.locator("#modalBg.show #modal [data-ok]").click() if pg.locator("#modalBg.show").count() else None; pg.wait_for_timeout(200)
     print("News w/o Pluto:", grp(pg,"News"), "| toast:", pg.inner_text("#toast"))
     pg.click("#saveBtn"); pg.click("[data-ok]"); pg.wait_for_timeout(500)
     items=json.load(open("/tmp/last_put.json"))["items"]; print("pluto saved:", [k for k in items if k.startswith("pluto")], "| news order in save:", [k for k in items if k in ("cnn","msnbc","iptv-3","pluto1")])
-    pg.click('#sourcesBtn'); pg.select_option('.srcrow[data-dev="M3U-Pluto"] .mode', "include"); pg.click("[data-ok]"); pg.wait_for_timeout(200)
+    pg.click('#sourcesBtn'); pg.select_option('.srcrow[data-dev="M3U-Pluto"] .mode', "include"); pg.click("[data-ok]"); pg.wait_for_timeout(200); print("sources confirm:", " ".join(pg.inner_text("#modal").split())[:240] if pg.locator("#modalBg.show").count() else "(none)"); pg.locator("#modalBg.show #modal [data-ok]").click() if pg.locator("#modalBg.show").count() else None; pg.wait_for_timeout(200)
     print("News restored:", grp(pg,"News"))
     pg.screenshot(path="/tmp/shot2.png")
     print("why ESPN:", pg.locator('.ch:has(.nm:text-is("ESPN"))').get_attribute("title"))

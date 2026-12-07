@@ -10,5 +10,5 @@ with sync_playwright() as p:
     pg.screenshot(path="/tmp/shot3.png")
     pg.fill("#modal .srcfilter","events"); pg.wait_for_timeout(100)
     print("rows shown after filter:", sum(1 for r in pg.locator(".srcrow").all() if r.is_visible()))
-    pg.click("#modal [data-ok]"); pg.wait_for_timeout(200); print("toast:", pg.inner_text("#toast"))
+    pg.click("#modal [data-ok]"); pg.wait_for_timeout(200); print("sources confirm:", " ".join(pg.inner_text("#modal").split())[:240] if pg.locator("#modalBg.show").count() else "(none)"); pg.locator("#modalBg.show #modal [data-ok]").click() if pg.locator("#modalBg.show").count() else None; pg.wait_for_timeout(200); print("toast:", pg.inner_text("#toast"))
     print("errors:", errs); b.close()

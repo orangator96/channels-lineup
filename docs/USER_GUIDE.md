@@ -281,6 +281,13 @@ in, such as by channel number or by name. Rules and duplicate checks don't apply
 source's group is often saved as its own collection, giving an "Events" tab in the Channels apps (see
 [Saving a group to its own collection](#saving-a-group-to-its-own-collection)).
 
+When you change a source that already has channels on your board, **Apply** first lists what will happen, one
+line per source: for example, *Events: 12 channels move from Sports (10), Unsorted (2) into the "Events" group; 3
+missing channels (ended) are forgotten*. Choose **Apply** to go ahead or **Cancel** to leave everything as it was.
+
+If an event source was first filed like a regular source, its ended events show as missing until you switch it to
+**Include as dynamic**; switching forgets them.
+
 The source buttons in the filter bar only change what's on screen, not what's saved.
 
 ## Saving to the DVR

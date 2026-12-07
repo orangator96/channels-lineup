@@ -1462,6 +1462,38 @@ function looksLikeEvents(id) {
   const n = chs.filter(c => /airing|\bvs\.?\b|\bat\b.*\d|event/i.test(`${c.name} ${c.key}`)).length;
   return chs.length >= 10 && n / chs.length > 0.5 ? `${n} of its ${chs.length} channels are named like games or events (“A vs B”)` : "";
 }
+// What changing sources' modes (include / dynamic / exclude) does to channels already on the board, one line per
+// source that changes and has channels: shown for confirmation before the change is applied.
+function sourceModeChanges(picks) {
+  const ex = new Set(S.layout.excludedSources || []), dyn = S.layout.dynamicSources || {};
+  const groupName = gid => gid === UNSORTED ? "Unsorted" : gid === EXCLUDED ? "Excluded" : (S.layout.groups.find(g => g.id === gid) || {}).name || "?";
+  const where = uid => Object.keys(S.layout.members || {}).find(gid => S.layout.members[gid].includes(uid));
+  const n = (k, word) => `${k} ${word}${k === 1 ? "" : "s"}`;
+  const lines = [];
+  for (const { id, mode, group, name } of picks) {
+    const was = ex.has(id) ? "exclude" : dyn[id] ? "dynamic" : "include";
+    if (mode === was) continue;
+    const chs = [...S.channels.values()].filter(c => c.deviceId === id), live = chs.filter(c => !c.missing), gone = chs.filter(c => c.missing);
+    if (!chs.length) continue;
+    const src = `<b>${esc(devName(id))}</b>`;
+    if (mode === "dynamic") {
+      const target = group === "__new" ? (name || shortGroupName(devName(id))) : groupName(group);
+      const from = {};
+      for (const c of live) { const g = where(c.uid); if (g !== group) from[groupName(g)] = (from[groupName(g)] || 0) + 1; }
+      const fromTxt = Object.entries(from).map(([g, k]) => `${esc(g)} (${k})`).join(", ");
+      let l = `${src}: ${n(live.length, "channel")} ${fromTxt ? `move from ${fromTxt} into` : "stay in"} the “${esc(target)}” group, which keeps itself current`;
+      if (gone.length) l += `; ${n(gone.length, "missing channel")} (ended) ${gone.length === 1 ? "is" : "are"} forgotten`;
+      lines.push(l + ".");
+    } else if (mode === "exclude") {
+      lines.push(`${src}: ${n(live.length, "channel")} leave${live.length === 1 ? "s" : ""} your lineup.`);
+    } else if (was === "dynamic") {
+      lines.push(`${src}: ${n(live.length, "channel")} stay where ${live.length === 1 ? "it is" : "they are"}, but the group no longer keeps itself current; from now on channels that go away show as missing.`);
+    } else {
+      lines.push(`${src}: ${n(live.length, "channel")} come${live.length === 1 ? "s" : ""} back into your lineup.`);
+    }
+  }
+  return lines;
+}
 // Sources…: include / include as dynamic / exclude each source. opts: {intro, suggest (first run), onDone}
 $("#sourcesBtn").addEventListener("click", () => sourcesDialog());
 function sourcesDialog(opts = {}) {
@@ -1490,24 +1522,31 @@ function sourcesDialog(opts = {}) {
       <div class="dp-row"><button type="button" id="srcRef">${S.layout.refM3U ? "Change borrowed playlist…" : "Borrow categories from a playlist URL…"}</button> <span class="k">Use another playlist's categories for channels on <i>any</i> source, matched by Gracenote ID (e.g. a FastChannels feed to categorize your YouTube TV channels).${S.layout.refM3U ? ` Now using: <code>${esc(S.layout.refM3U)}</code>` : ""}</span></div>
     </details>
     <div class="row"><button data-cancel>${opts.onDone ? "Skip setup" : "Cancel"}</button><button class="primary" data-ok>${opts.onDone ? "Next" : "Apply"}</button></div>`, () => {
+    // read the form now: a confirmation (below) replaces the dialog before anything is applied
+    const picks = [...$("#modal").querySelectorAll(".srcrow")].map(row => ({ id: row.dataset.dev, mode: row.querySelector(".mode").value,
+      group: row.querySelector(".dgroup").value, name: row.querySelector(".dname").value.trim(), sort: row.querySelector(".dsort").value,
+      label: row.querySelector(".slabel")?.value.trim() }));
+    const lines = sourceModeChanges(picks);
+    if (!lines.length || opts.onDone) return applySources(picks);  // first-run setup: nothing is filed yet
+    confirm2("Change how sources are used?", `<ul style="margin:6px 0 0 18px;padding:0">${lines.map(l => `<li>${l}</li>`).join("")}</ul>`, "Apply", () => applySources(picks));
+  }, true);
+  function applySources(picks) {
     const off = [], nd = {};
-    for (const row of $("#modal").querySelectorAll(".srcrow")) {
-      const id = row.dataset.dev, mode = row.querySelector(".mode").value;
+    for (const { id, mode, group, name, sort } of picks) {
       if (mode === "exclude") off.push(id);
       if (mode === "dynamic") {
-        let gid = row.querySelector(".dgroup").value;
+        let gid = group;
         let fresh = false;
-        if (gid === "__new") { const before = S.layout.groups.length; gid = groupNamed(row.querySelector(".dname").value.trim() || shortGroupName(devName(id))).id; fresh = S.layout.groups.length > before; }
+        if (gid === "__new") { const before = S.layout.groups.length; gid = groupNamed(name || shortGroupName(devName(id))).id; fresh = S.layout.groups.length > before; }
         const prev = dyn[id] || {};
-        nd[id] = { group: gid, sort: row.querySelector(".dsort").value };
+        nd[id] = { group: gid, sort };
         const g = S.layout.groups.find(g => g.id === gid);
         if (g && (fresh || !prev.group)) { g.collapsed = true; if (!g.saveTo) g.saveTo = "own"; } // events: separate collection by default
       }
     }
     S.layout.excludedSources = off; S.layout.dynamicSources = nd;
     S.layout.srcLabels = {};
-    for (const row of $("#modal").querySelectorAll(".srcrow")) { const v = row.querySelector(".slabel")?.value.trim(); const id = row.dataset.dev;
-      if (v && v !== autoSrcLabel(id)) S.layout.srcLabels[id] = v; }
+    for (const { id, label } of picks) if (label && label !== autoSrcLabel(id)) S.layout.srcLabels[id] = label;
     S.sources = new Set([...S.sources].filter(d => !off.includes(d)));
     S.layout.pendingNew = (S.layout.pendingNew || []).filter(u => !nd[u.slice(0, u.indexOf("|"))]);
     renderChips();
@@ -1517,7 +1556,7 @@ function sourcesDialog(opts = {}) {
     if (off.length) parts.push(`excluded: ${fmtList(off.map(devName))}`);
     toast(parts.length ? "Sources updated — " + parts.join("; ") : "All sources included normally", "ok");
     if (opts.onDone) applied.finally(() => opts.onDone());
-  }, true);
+  }
   $("#srcImport").onclick = () => { $("#modalBg").classList.remove("show"); $("#m3uIn").click(); };
   $("#srcRef").onclick = () => { $("#modalBg").classList.remove("show"); tool(S.layout.refM3U ? "Change category playlist" : "Use a category playlist").run(); };
   $("#modal .srcfilter")?.addEventListener("input", e => { const q = e.target.value.trim().toLowerCase();

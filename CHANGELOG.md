@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- Changing how a source is used (Include, Include as dynamic, Exclude) now asks first when the source already has
+  channels on your board, and says what will happen: which groups its channels move out of and into, and that ended
+  events marked missing are forgotten when it becomes dynamic.
 - Each CI run publishes a test report (every test, what it covers, how many checks it makes), and release notes link
   to it. The README has a new section, *How it's tested*.
 - Sturdier with odd data: the DVR's event stream is read correctly when messages are split, span several lines, end
