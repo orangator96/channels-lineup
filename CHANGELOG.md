@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- Changes on the DVR are picked up again as they happen. Channels DVR sends its events as bare lines of JSON, not as
+  server-sent events' `data:` lines, so the app dropped them all and relied on its scheduled updates. It reads both
+  forms now.
 - Changing how a source is used (Include, Include as dynamic, Exclude) now asks first when the source already has
   channels on your board, and says what will happen: which groups its channels move out of and into, and that ended
   events marked missing are forgotten when it becomes dynamic.

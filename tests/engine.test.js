@@ -223,6 +223,8 @@ test("rule conditions: ways of matching text, and not", () => {
 
 test("DVR event stream: odd and broken input", () => {
   const all = (...chunks) => { const p = sseParser(200); return chunks.flatMap(c => p(c)); };
+  // Channels DVR itself sends each event as a bare JSON line, no data: prefix
+  assert.deepEqual(all('{"Type":"hello", "Version":"2026.10.24.0621"}\n{"Type":"devices.upd', 'ated"}\n'), [{ Type: "hello", Version: "2026.10.24.0621" }, { Type: "devices.updated" }]);
   const ev = t => ({ Type: t });
   assert.deepEqual(all('data: {"Type":"a"}\n\n'), [ev("a")]);
   assert.deepEqual(all('data: {"Type":"a"}\r\n\r\n'), [ev("a")], "CRLF");
